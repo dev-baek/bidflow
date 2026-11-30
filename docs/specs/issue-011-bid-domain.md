@@ -32,7 +32,7 @@
 | 500,000 ~ 999,999 | 10,000 |
 | 1,000,000 이상 | 50,000 |
 
-`minimumNextPrice(currentPrice) = currentPrice + incrementFor(currentPrice)`이다. 요청 금액은 이 값 이상이어야 하며, 금액 상한은 별도 정책이 생기기 전까지 두지 않는다.
+`minimumNextPrice(currentPrice) = currentPrice + incrementFor(currentPrice)`이다. 요청 금액은 이 값 이상이어야 한다. 금액 상한을 도입할 범위와 검증 기준은 [#418 원화 금액 계약](issue-418-won-amount-contract.md)에서 정의한다.
 
 ### 3.2 직접 입찰
 
