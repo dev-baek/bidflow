@@ -4,9 +4,10 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.bidflow.application.search.ProductSearchDocument;
-import com.bidflow.application.search.SearchListingsQuery;
-import com.bidflow.application.search.SearchSort;
-import com.bidflow.application.search.SearchUnavailableException;
+import com.bidflow.searchquery.SearchListingsQuery;
+import com.bidflow.searchquery.SearchSort;
+import com.bidflow.searchquery.SearchUnavailableException;
+import com.bidflow.searchquery.opensearch.OpenSearchProductSearchReader;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;

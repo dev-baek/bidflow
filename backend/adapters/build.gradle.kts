@@ -3,6 +3,7 @@ dependencies {
     implementation(project(":application"))
     implementation(project(":domain"))
     implementation(project(":event-contract"))
+    implementation(project(":search-query"))
     implementation(libs.flyway.core)
     implementation(libs.flyway.database.postgresql)
     implementation(libs.aws.sdk.s3)

@@ -123,7 +123,7 @@ make local-down
 
 환경변수 기본값은 [.env.example](.env.example)에 있으며, 이 값은 로컬 Docker 전용이다. AWS Secret이나 운영 자격 증명으로 재사용하지 않는다.
 
-독립 Search의 Kafka 소비·색인만 검증하려면 `make local-up-search-service`를 실행한다. 이 서비스는 Kafka와 OpenSearch만 사용하며 준비 상태는 [localhost:8081/actuator/health/readiness](http://127.0.0.1:8081/actuator/health/readiness)에서 확인한다. 초기 상품 이관과 기존 웹의 검색 경로 전환은 하지 않는다.
+독립 Search를 검증하려면 `make local-up-search-service`를 실행한다. Kafka와 OpenSearch만 사용하며 [준비 상태](http://127.0.0.1:8081/actuator/health/readiness)와 [검색 API](http://127.0.0.1:8081/api/v1/listings/search)를 별도로 확인할 수 있다. 아직 초기 상품을 이관하지 않으므로 보존 중인 Kafka 이벤트가 없으면 검색 결과는 비어 있다. 기존 웹은 계속 Auction의 검색 경로를 사용한다.
 
 ## 테스트와 검증
 

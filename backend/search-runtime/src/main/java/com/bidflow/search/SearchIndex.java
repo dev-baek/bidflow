@@ -1,5 +1,6 @@
 package com.bidflow.search;
 
+import com.bidflow.searchquery.opensearch.OpenSearchTransport;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.annotation.PostConstruct;
 
@@ -46,6 +47,11 @@ class SearchIndex implements SearchStateConsumer.IndexWriter {
         var indices = mapper.readTree(response.body());
         var aliases = indices.path(INDEX).path("aliases");
         return indices.size() == 1 && aliases.has(READ) && aliases.path(WRITE).path("is_write_index").asBoolean(false);
+    }
+
+    OpenSearchTransport.Response execute(String method, String path, String json) throws IOException, InterruptedException {
+        var response = request(method, path, json, REQUEST_TIMEOUT);
+        return new OpenSearchTransport.Response(response.statusCode(), response.body());
     }
 
     @Override

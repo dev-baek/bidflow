@@ -4,7 +4,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
 
 import com.bidflow.application.search.ProductSearchDocumentWriter;
-import com.bidflow.application.search.ProductSearchReader;
+import com.bidflow.searchquery.ProductSearchReader;
+import com.bidflow.searchquery.web.SearchController;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.ConfigDataApplicationContextInitializer;
@@ -36,7 +37,7 @@ class SearchConfigurationTest {
         }) {
             context.withPropertyValues(properties).run(result -> {
                 assertThat(result).hasNotFailed().hasSingleBean(ProductSearchReader.class)
-                        .hasSingleBean(ProductSearchDocumentWriter.class);
+                        .hasSingleBean(ProductSearchDocumentWriter.class).hasSingleBean(SearchController.class);
             });
         }
     }

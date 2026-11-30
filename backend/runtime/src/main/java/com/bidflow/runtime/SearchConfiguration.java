@@ -3,23 +3,26 @@ package com.bidflow.runtime;
 import com.bidflow.adapters.persistence.JdbcProductSearchDocumentSource;
 import com.bidflow.adapters.search.AwsOpenSearchTransport;
 import com.bidflow.adapters.search.OpenSearchProductDocumentWriter;
-import com.bidflow.adapters.search.OpenSearchProductSearchReader;
-import com.bidflow.adapters.search.OpenSearchTransport;
 import com.bidflow.application.search.ProductSearchDocumentSource;
 import com.bidflow.application.search.ProductSearchDocumentWriter;
 import com.bidflow.application.search.SearchIndexingService;
-import com.bidflow.application.search.ProductSearchReader;
-import com.bidflow.application.search.SearchListingsService;
+import com.bidflow.searchquery.ProductSearchReader;
+import com.bidflow.searchquery.SearchListingsService;
+import com.bidflow.searchquery.opensearch.OpenSearchProductSearchReader;
+import com.bidflow.searchquery.opensearch.OpenSearchTransport;
+import com.bidflow.searchquery.web.SearchController;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.JdbcTemplate;
 
 import java.net.URI;
 import java.net.http.HttpClient;
 
 @Configuration
+@Import(SearchController.class)
 class SearchConfiguration {
     @Bean ProductSearchDocumentSource productSearchDocumentSource(JdbcTemplate jdbc) { return new JdbcProductSearchDocumentSource(jdbc); }
     @Bean OpenSearchTransport openSearchTransport(@Value("${bidflow.search.mode}") String mode,

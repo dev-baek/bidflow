@@ -1,9 +1,9 @@
-package com.bidflow.adapters.search;
+package com.bidflow.searchquery.opensearch;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import com.bidflow.application.search.SearchListingsQuery;
-import com.bidflow.application.search.SearchSort;
+import com.bidflow.searchquery.SearchListingsQuery;
+import com.bidflow.searchquery.SearchSort;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.sun.net.httpserver.HttpServer;
 import java.net.InetSocketAddress;
@@ -16,6 +16,26 @@ import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
 
 class OpenSearchProductSearchReaderTest {
+    @Test
+    void projectionReadsThePublicThumbnailFlagWithoutRequestingTheObjectKey() {
+        var reader = OpenSearchProductSearchReader.forProjection((method, path, body) -> {
+            assertThat(method).isEqualTo("POST");
+            assertThat(path).isEqualTo("/bidflow-search-read/_search");
+            assertThat(body).contains("\"hasThumbnail\"").doesNotContain("thumbnailObjectKey", "sellerId");
+            return new OpenSearchTransport.Response(200, """
+                    {"hits":{"hits":[{"_source":{
+                        "productId":"f0ca6d75-b41f-4d09-a770-000000000001",
+                        "auctionId":"be097c54-09d1-45c9-8fff-56e133071b6a",
+                        "title":"카메라","categoryId":"DIGITAL","hasThumbnail":true,"currentPrice":100,
+                        "status":"ACTIVE","endsAt":"2030-01-01T12:30:00Z"
+                    }}]}}
+                    """);
+        }, new ObjectMapper(), "bidflow-search-read");
+
+        assertThat(reader.search(emptyQuery()).items()).singleElement().satisfies(item ->
+                assertThat(item.hasThumbnail()).isTrue());
+    }
+
     @Test
     void readsAuctionIdsWithoutDroppingLegacyDocuments() throws Exception {
         ObjectMapper mapper = new ObjectMapper();
@@ -41,14 +61,17 @@ class OpenSearchProductSearchReaderTest {
         try {
             var transport = OpenSearchTransport.local(HttpClient.newHttpClient(), URI.create("http://localhost:" + server.getAddress().getPort()));
             var reader = new OpenSearchProductSearchReader(transport, mapper);
-            var query = new SearchListingsQuery("", Optional.empty(), Optional.empty(), Optional.empty(),
-                    Optional.empty(), Optional.empty(), SearchSort.RELEVANCE, 20, Optional.empty());
-            var page = reader.search(query);
+            var page = reader.search(emptyQuery());
 
             assertThat(requestBody.get()).contains("\"auctionId\"");
             assertThat(page.items()).extracting("auctionId").containsExactly(auctionId, null);
         } finally {
             server.stop(0);
         }
+    }
+
+    private static SearchListingsQuery emptyQuery() {
+        return new SearchListingsQuery("", Optional.empty(), Optional.empty(), Optional.empty(),
+                Optional.empty(), Optional.empty(), SearchSort.RELEVANCE, 20, Optional.empty());
     }
 }

@@ -28,4 +28,11 @@ class ReadinessEndpointTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("UP"));
     }
+
+    @Test
+    void keepsTheExistingPublicSearchRouteInAuction() throws Exception {
+        mockMvc.perform(get("/api/v1/listings/search").param("sort", "invalid"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_SEARCH_QUERY"));
+    }
 }
