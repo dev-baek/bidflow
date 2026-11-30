@@ -57,6 +57,7 @@ val allowedProjectDependencies = mapOf(
     ":event-contract" to emptySet(),
     ":adapters" to setOf(":application", ":domain", ":event-contract"),
     ":runtime" to setOf(":application", ":domain", ":event-contract", ":adapters"),
+    ":search-runtime" to setOf(":event-contract"),
 )
 
 val dependencyConfigurations = setOf("api", "implementation", "compileOnly", "runtimeOnly")

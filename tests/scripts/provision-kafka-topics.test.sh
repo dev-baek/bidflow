@@ -30,8 +30,8 @@ output=$(env BIDFLOW_DOCKER_BIN="$tmp/docker" sh "$script")
 printf '%s' "$output" | grep -F "Kafka 토픽 정책 적용 완료: bid-command,bid-event,listing-event,search-state-event 및 기존 DLT" >/dev/null
 
 for topic in bid-command bid-event listing-event search-state-event bid-command.DLT bid-event.DLT listing-event.DLT; do
-  grep -F -- "--create --if-not-exists --topic $topic --partitions 3 --replication-factor 1 --config retention.ms=604800000" "$log" >/dev/null
-  grep -F -- "--describe --topic $topic" "$log" >/dev/null
+  grep -F -- "--bootstrap-server localhost:29092 --create --if-not-exists --topic $topic --partitions 3 --replication-factor 1 --config retention.ms=604800000" "$log" >/dev/null
+  grep -F -- "--bootstrap-server localhost:29092 --describe --topic $topic" "$log" >/dev/null
 done
 
 set +e

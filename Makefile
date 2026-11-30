@@ -5,7 +5,7 @@ COMPOSE = docker compose --env-file .env.example -f infra/local/compose.yaml
 help setup test test-backend test-web test-scripts build verify verify-integration:
 	sh scripts/verify.sh $@
 
-.PHONY: local-up local-up-search local-down local-reset local-topics local-search-index load-focused load-distributed failure-redis-stop failure-redis-start failure-opensearch-stop failure-opensearch-start consumer-lag
+.PHONY: local-up local-up-search local-up-search-service local-down local-reset local-topics local-search-index load-focused load-distributed failure-redis-stop failure-redis-start failure-opensearch-stop failure-opensearch-start consumer-lag
 local-up:
 	$(COMPOSE) up -d --wait postgres kafka redis object-storage
 	BIDFLOW_EXPECTED_SERVICES=postgres,kafka,redis,object-storage sh scripts/check-local-health.sh
@@ -16,6 +16,11 @@ local-up-search:
 	BIDFLOW_EXPECTED_SERVICES=postgres,kafka,redis,object-storage,opensearch sh scripts/check-local-health.sh
 	sh scripts/provision-kafka-topics.sh
 	sh scripts/provision-opensearch-index.sh
+
+local-up-search-service:
+	$(COMPOSE) --profile search up -d --wait kafka opensearch
+	sh scripts/provision-kafka-topics.sh
+	$(COMPOSE) --profile search --profile search-service up -d --build --wait search-service
 
 local-topics:
 	sh scripts/provision-kafka-topics.sh
@@ -45,7 +50,7 @@ consumer-lag:
 	sh scripts/check-kafka-consumer-lag.sh
 
 local-down:
-	$(COMPOSE) --profile search down
+	$(COMPOSE) --profile search --profile search-service down
 
 local-reset:
 	sh scripts/reset-local-services.sh

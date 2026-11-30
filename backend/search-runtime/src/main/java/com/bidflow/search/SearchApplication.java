@@ -1,0 +1,66 @@
+package com.bidflow.search;
+
+import com.bidflow.event.SearchStateEvent;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.apache.kafka.clients.admin.Admin;
+import org.apache.kafka.clients.admin.DescribeTopicsOptions;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.SpringApplication;
+import org.springframework.boot.actuate.health.Health;
+import org.springframework.boot.actuate.health.HealthIndicator;
+import org.springframework.boot.autoconfigure.SpringBootApplication;
+import org.springframework.context.annotation.Bean;
+import org.springframework.kafka.config.KafkaListenerEndpointRegistry;
+import org.springframework.kafka.core.KafkaAdmin;
+import org.springframework.kafka.listener.CommonContainerStoppingErrorHandler;
+
+import java.net.URI;
+import java.time.Clock;
+import java.util.List;
+import java.util.concurrent.TimeUnit;
+
+@SpringBootApplication
+public class SearchApplication {
+    public static void main(String[] args) {
+        SpringApplication.run(SearchApplication.class, args);
+    }
+
+    @Bean
+    SearchIndex searchIndex(ObjectMapper mapper, @Value("${bidflow.search.endpoint}") URI endpoint) {
+        return new SearchIndex(mapper, endpoint);
+    }
+
+    @Bean
+    SearchStateConsumer searchStateConsumer(ObjectMapper mapper, SearchIndex index) {
+        return new SearchStateConsumer(mapper, Clock.systemUTC(), index);
+    }
+
+    @Bean
+    CommonContainerStoppingErrorHandler searchConsumerErrorHandler() {
+        return new CommonContainerStoppingErrorHandler();
+    }
+
+    @Bean(destroyMethod = "close")
+    Admin searchKafkaAdmin(KafkaAdmin kafkaAdmin) {
+        return Admin.create(kafkaAdmin.getConfigurationProperties());
+    }
+
+    @Bean
+    HealthIndicator searchDependencies(KafkaListenerEndpointRegistry registry, Admin kafka, SearchIndex index) {
+        return () -> {
+            var listener = registry.getListenerContainer(SearchStateConsumer.LISTENER);
+            if (listener == null || !listener.isRunning() || listener.getAssignedPartitions() == null
+                    || listener.getAssignedPartitions().isEmpty()) return Health.down().build();
+            try {
+                kafka.describeTopics(List.of(SearchStateEvent.TOPIC), new DescribeTopicsOptions().timeoutMs(2_000))
+                        .allTopicNames().get(2, TimeUnit.SECONDS);
+                return index.aliasesReady() ? Health.up().build() : Health.down().build();
+            } catch (InterruptedException ignored) {
+                Thread.currentThread().interrupt();
+                return Health.down().build();
+            } catch (Exception ignored) {
+                return Health.down().build();
+            }
+        };
+    }
+}

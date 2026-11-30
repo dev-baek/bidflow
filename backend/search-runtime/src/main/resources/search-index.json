@@ -1,0 +1,23 @@
+{
+  "settings": {"number_of_shards": 1, "number_of_replicas": 0},
+  "aliases": {
+    "bidflow-search-read": {},
+    "bidflow-search-write": {"is_write_index": true}
+  },
+  "mappings": {
+    "dynamic": "strict",
+    "properties": {
+      "productId": {"type": "keyword"},
+      "searchVersion": {"type": "long"},
+      "searchable": {"type": "boolean"},
+      "auctionId": {"type": "keyword", "index": false},
+      "title": {"type": "text"},
+      "categoryId": {"type": "keyword"},
+      "hasThumbnail": {"type": "boolean", "index": false},
+      "currentPrice": {"type": "long"},
+      "status": {"type": "keyword"},
+      "startsAt": {"type": "date"},
+      "endsAt": {"type": "date"}
+    }
+  }
+}
