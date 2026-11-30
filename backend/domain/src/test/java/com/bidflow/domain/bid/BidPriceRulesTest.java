@@ -25,6 +25,7 @@ class BidPriceRulesTest {
 
     @Test
     void rejectsAPriceBelowTheDomainMinimum() {
-        assertThatThrownBy(() -> BidPriceRules.incrementFor(999L)).isInstanceOf(IllegalArgumentException.class);
+        assertThat(BidPriceRules.minimumNextPrice(10L)).isEqualTo(1_010L);
+        assertThatThrownBy(() -> BidPriceRules.incrementFor(9L)).isInstanceOf(IllegalArgumentException.class);
     }
 }

@@ -1,5 +1,7 @@
 package com.bidflow.application.bid;
 
+import com.bidflow.domain.bid.WonAmount;
+
 import java.time.Instant;
 import java.util.Objects;
 import java.util.UUID;
@@ -13,8 +15,6 @@ public record DirectBidCommand(UUID bidRequestId, UUID auctionId, String bidderI
         if (bidderId == null || bidderId.isBlank()) {
             throw new IllegalArgumentException("bidderId must not be blank");
         }
-        if (amount < 1_000L) {
-            throw new IllegalArgumentException("amount must be at least 1000");
-        }
+        WonAmount.require(amount);
     }
 }

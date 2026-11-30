@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { ApiClient } from "../../shared/api/api-client";
+import { ApiError, type ApiClient } from "../../shared/api/api-client";
 import { BidRequestForm } from "./BidRequestForm";
 
 afterEach(cleanup);
@@ -11,6 +11,17 @@ function submitBid(view: Pick<typeof screen, "getByRole">) {
 }
 
 describe("BidRequestForm", () => {
+  it("shows a server amount error without clearing the entered number", async () => {
+    const post = vi.fn().mockRejectedValue(new ApiError(400, "INVALID_WON_AMOUNT"));
+    render(<BidRequestForm auctionId="auction-1" client={{ get: vi.fn(), post }} />);
+    const amount = screen.getByLabelText("입찰 금액");
+    fireEvent.change(amount, { target: { value: "10" } });
+    submitBid(screen);
+    await waitFor(() => expect(amount).toHaveAttribute("aria-invalid", "true"));
+    expect(amount).toHaveValue("10");
+    expect(amount).toHaveAccessibleDescription(/10원 이상/);
+  });
+
   it.each([true, false])("labels an approved result as a past processing-time fact (highest=%s)", async (isHighestBidder) => {
     const client: ApiClient = { get: async <T,>() => ({} as T),
       post: async <T,>() => ({ bidRequestId: "request-1", status: "RECEIVED" } as T) };
@@ -19,12 +30,13 @@ describe("BidRequestForm", () => {
     fireEvent.change(form.getByLabelText("입찰 금액"), { target: { value: "12000" } });
     submitBid(form);
     await form.findByText(/요청 번호: request-1/);
-    rerender(<BidRequestForm auctionId="auction-1" actorId="bidder" client={client}
+    rerender(<BidRequestForm auctionId="auction-1" actorId="bidder" client={client} bidUnavailable
       settlement={{ bidRequestId: "request-1", decision: "ACCEPTED", isHighestBidder }} />);
     await waitFor(() => expect(form.getByRole("status")).toHaveTextContent(isHighestBidder
       ? "입찰이 승인되었습니다. 이 요청 처리 당시 최고 입찰자였습니다."
       : "입찰이 승인되었습니다. 이 요청 처리 당시 최고 입찰자가 아니었습니다."));
     expect(form.queryByText(/현재 최고 입찰자/)).not.toBeInTheDocument();
+    expect(form.getByRole("button", { name: "입찰 내용 확인" })).toBeDisabled();
   });
 
   it("never describes a rejected request as an approval even if the flag is true", async () => {
@@ -130,9 +142,9 @@ describe("BidRequestForm", () => {
     const post = vi.fn().mockImplementationOnce(() => new Promise(() => {}));
     render(<BidRequestForm auctionId="auction-1" actorId="bidder" client={{ get: vi.fn(), post }} />);
     const amount = screen.getByLabelText("입찰 금액");
-    fireEvent.change(amount, { target: { value: "999" } });
+    fireEvent.change(amount, { target: { value: "9" } });
     fireEvent.click(screen.getByRole("button", { name: "입찰 내용 확인" }));
-    expect(amount).toHaveAccessibleDescription(/1,000원 이상/);
+    expect(amount).toHaveAccessibleDescription(/10원 이상/);
     expect(amount).toHaveFocus();
     expect(post).not.toHaveBeenCalled();
 

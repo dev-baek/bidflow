@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import com.bidflow.application.bid.AuctionRedisKeys;
 import com.bidflow.application.bid.AuctionRedisState;
 import com.bidflow.application.bid.AutoBidCommand;
+import com.bidflow.application.bid.DirectBidCommand;
 import com.bidflow.application.bid.DirectBidResultCode;
 import com.bidflow.domain.listing.AuctionStatus;
 import java.time.Duration;
@@ -13,6 +14,8 @@ import java.util.UUID;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.data.redis.connection.lettuce.LettuceConnectionFactory;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.testcontainers.containers.GenericContainer;
@@ -47,6 +50,25 @@ class RedisAutoBidProcessorIntegrationTest {
         assertThat(result.winnerId()).isEqualTo("bidder-2");
         assertThat(result.winnerMaximum()).isEqualTo(20_000L);
         assertThat(template().opsForZSet().score(AuctionRedisKeys.auto(auctionId), "bidder-2")).isEqualTo(20_000D);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"10,1010,ACCEPTED", "999950000,1000000000,ACCEPTED", "999950001,1000000000,BID_TOO_LOW"})
+    void directAndAutomaticBidsRoundTripAtTheAmountBoundaries(long current, long amount, DirectBidResultCode expected) {
+        for (boolean automatic : new boolean[]{false, true}) {
+            UUID auctionId = UUID.randomUUID();
+            UUID requestId = UUID.randomUUID();
+            states().save(new AuctionRedisState(auctionId, AuctionStatus.ACTIVE, current, "", current,
+                    NOW.minusSeconds(600), NOW.plusSeconds(600), 1L), Duration.ofHours(25));
+            var result = automatic
+                    ? processor().execute(new AutoBidCommand(requestId, auctionId, "bidder-1", amount, NOW))
+                    : new RedisDirectBidProcessor(template()).execute(new DirectBidCommand(requestId, auctionId, "bidder-1", amount, NOW));
+
+            assertThat(result.code()).isEqualTo(expected);
+            long price = expected == DirectBidResultCode.ACCEPTED ? amount : current;
+            assertThat(result.currentPrice()).isEqualTo(price);
+            assertThat(states().findByAuctionId(auctionId)).get().extracting(AuctionRedisState::currentPrice).isEqualTo(price);
+        }
     }
 
     @Test

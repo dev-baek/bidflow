@@ -1,12 +1,13 @@
 import { useEffect, useReducer, useRef, type FormEvent } from "react";
 import { bidRequestReducer, createBidRequestState, parseBidAmount, type BidSettlement, type BidKind } from "../../features/bid-request/bid-request-state";
-import { type ApiClient } from "../../shared/api/api-client";
+import { ApiError, type ApiClient } from "../../shared/api/api-client";
+import { WON_AMOUNT_MESSAGE } from "../../shared/won-amount";
 import { Button } from "../../shared/ui/Button";
 import { Field } from "../../shared/ui/Field";
 import { StatusMessage } from "../../shared/ui/Feedback";
 
 type BidResponse = Readonly<{ bidRequestId: string; status: "RECEIVED" }>;
-export type BidRequestFormProps = Readonly<{ auctionId: string; actorId?: string; client: ApiClient; settlement?: BidSettlement }>;
+export type BidRequestFormProps = Readonly<{ auctionId: string; actorId?: string; client: ApiClient; settlement?: BidSettlement; bidUnavailable?: boolean }>;
 
 const kinds = { DIRECT: "직접 입찰", AUTO_MAX: "자동 입찰 최대가" } satisfies Record<BidKind, string>;
 const rejectionReasons: Readonly<Record<string, string>> = {
@@ -17,7 +18,7 @@ const rejectionReasons: Readonly<Record<string, string>> = {
   NOT_ACTIVE: "현재 입찰할 수 없는 경매입니다.",
 };
 
-export function BidRequestForm({ auctionId, actorId, client, settlement }: BidRequestFormProps) {
+export function BidRequestForm({ auctionId, actorId, client, settlement, bidUnavailable }: BidRequestFormProps) {
   const [state, dispatch] = useReducer(bidRequestReducer, undefined, createBidRequestState);
   const idempotencyKey = useRef<string | undefined>(undefined);
   const inFlight = useRef(false);
@@ -38,7 +39,7 @@ export function BidRequestForm({ auctionId, actorId, client, settlement }: BidRe
 
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (inFlight.current) return;
+    if (inFlight.current || bidUnavailable) return;
     if (!reviewing || amount === undefined) {
       dispatch({ type: "REVIEW_REQUESTED" });
       if (state.mode === "INVALID") amountInput.current?.focus();
@@ -54,13 +55,15 @@ export function BidRequestForm({ auctionId, actorId, client, settlement }: BidRe
       idempotencyKey.current = undefined;
       dispatch({ type: "RECEIVED", bidRequestId: response.bidRequestId });
     })
-      .catch(() => dispatch({ type: "FAILED" }))
+      .catch((error: unknown) => {
+        dispatch({ type: error instanceof ApiError && error.code === "INVALID_WON_AMOUNT" ? "INVALID_AMOUNT" : "FAILED" });
+      })
       .finally(() => { inFlight.current = false; });
   };
   const reason = state.settlement?.reason;
   const rejection = reason && Object.hasOwn(rejectionReasons, reason) ? rejectionReasons[reason] : "";
   return <form className="bid-request-form" onSubmit={submit} aria-label="입찰 요청" noValidate>
-    <fieldset className="bid-request-form__fields" disabled={reviewing || submitting}>
+    <fieldset className="bid-request-form__fields" disabled={reviewing || submitting || bidUnavailable}>
       <legend>입찰하기</legend>
       <Field id="bid-kind" label="입찰 방식">
         {control => <select {...control} value={state.kind} onChange={event => {
@@ -70,8 +73,9 @@ export function BidRequestForm({ auctionId, actorId, client, settlement }: BidRe
           {Object.entries(kinds).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
         </select>}
       </Field>
-      <Field id="bid-amount" label="입찰 금액" error={state.mode === "INVALID" ? "입찰 금액은 1,000원 이상의 정수로 입력하세요." : undefined}
-        description={state.kind === "AUTO_MAX" ? "자동 입찰에 사용할 최대 한도예요." : undefined}>
+      <Field id="bid-amount" label="입찰 금액" error={state.mode === "INVALID" ? WON_AMOUNT_MESSAGE : undefined}
+        description={state.kind === "AUTO_MAX" ? `자동 입찰에 사용할 최대 한도예요. ${state.mode !== "INVALID" ? WON_AMOUNT_MESSAGE : ""}`
+          : state.mode !== "INVALID" ? WON_AMOUNT_MESSAGE : undefined}>
         {control => <input {...control} ref={amountInput} inputMode="numeric" value={state.amount} onChange={event => {
           idempotencyKey.current = undefined;
           dispatch({ type: "AMOUNT_CHANGED", amount: event.target.value });
@@ -92,7 +96,7 @@ export function BidRequestForm({ auctionId, actorId, client, settlement }: BidRe
     {state.mode === "ERROR" && <StatusMessage kind="error">입찰 요청의 접수 여부를 확인하지 못했어요. 같은 내용으로 다시 시도할 수 있습니다.</StatusMessage>}
     <div className="bid-request-form__buttons">
       {reviewing && <Button variant="secondary" onClick={() => { refocusAmount.current = true; dispatch({ type: "REVIEW_CANCELLED" }); }}>수정하기</Button>}
-      <Button type="submit" pendingLabel={submitting ? "요청 보내는 중…" : undefined}>{reviewing ? "입찰 요청" : "입찰 내용 확인"}</Button>
+      <Button type="submit" disabled={bidUnavailable} pendingLabel={submitting ? "요청 보내는 중…" : undefined}>{reviewing ? "입찰 요청" : "입찰 내용 확인"}</Button>
     </div>
   </form>;
 }

@@ -8,6 +8,7 @@ public final class BidRequestIdempotencyService {
     private final BidRequestRepository repository; private final Supplier<UUID> ids;
     public BidRequestIdempotencyService(BidRequestRepository repository, Supplier<UUID> ids) { this.repository = repository; this.ids = ids; }
     public UUID receive(String bidderId, String key, String correlationId, BidRequestCommand command) {
+        BidRequestValidation.validate(command);
         String hash = hash(command);
         return repository.find(bidderId, key, hash).orElseGet(() -> {
             UUID id = ids.get();

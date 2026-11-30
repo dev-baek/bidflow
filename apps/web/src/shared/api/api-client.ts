@@ -10,11 +10,13 @@ export type AccessTokenSource = Readonly<{
 
 export class ApiError extends Error {
   readonly status: number;
+  readonly code?: string;
 
-  constructor(status: number) {
+  constructor(status: number, code?: string) {
     super(`API request failed with status ${status}`);
     this.name = "ApiError";
     this.status = status;
+    this.code = code;
   }
 }
 
@@ -41,7 +43,17 @@ export function createApiClient(baseUrl: string, request: typeof fetch): ApiClie
         headers: { accept: "application/json", "content-type": "application/json", ...headers },
         body: JSON.stringify(body),
       });
-      if (!response.ok) throw new ApiError(response.status);
+      if (!response.ok) {
+        if (response.status === 400) {
+          let code: string | undefined;
+          try {
+            const body = await response.json();
+            if (typeof body?.code === "string") code = body.code;
+          } catch { /* An error may have no JSON body. */ }
+          throw new ApiError(response.status, code);
+        }
+        throw new ApiError(response.status);
+      }
       return response.json() as Promise<T>;
     },
   };

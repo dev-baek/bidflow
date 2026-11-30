@@ -3,6 +3,7 @@ package com.bidflow.domain.listing;
 public enum AuctionViolation {
     PRODUCT_NOT_PUBLISHED,
     STARTING_PRICE_TOO_LOW,
+    STARTING_PRICE_TOO_HIGH,
     STARTS_TOO_SOON,
     PERIOD_TOO_SHORT,
     PERIOD_TOO_LONG,
