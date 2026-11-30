@@ -79,7 +79,7 @@ services:
 
   opensearch:
     image: opensearchproject/opensearch:2.19.2
-    profiles: ["search"]
+    profiles: ["search", "search-service"]
     environment:
       discovery.type: single-node
       DISABLE_SECURITY_PLUGIN: "true"
@@ -98,6 +98,23 @@ services:
       retries: 30
     volumes:
       - opensearch-data:/usr/share/opensearch/data
+    networks: [backend]
+
+  search-service:
+    profiles: ["search-service"]
+    build:
+      context: ../..
+      dockerfile: backend/search-runtime/Dockerfile
+    environment:
+      KAFKA_BOOTSTRAP_SERVERS: kafka:29092
+      BIDFLOW_SEARCH_ENDPOINT: http://opensearch:9200
+    ports:
+      - "127.0.0.1:${SEARCH_SERVICE_PORT:-8081}:8080"
+    depends_on:
+      kafka:
+        condition: service_healthy
+      opensearch:
+        condition: service_healthy
     networks: [backend]
 
 networks:

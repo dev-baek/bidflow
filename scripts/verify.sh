@@ -44,7 +44,7 @@ web() { run web-unit npm --prefix apps/web run test:run; }
 scripts() { run script-unit node --test tests/scripts/*.test.mjs; }
 tests() { backend; web; scripts; }
 build() {
-  run backend-build ./backend/gradlew -p backend :runtime:bootJar
+  run backend-build ./backend/gradlew -p backend :runtime:bootJar :search-runtime:bootJar
   run web-build npm --prefix apps/web run build
 }
 
@@ -59,6 +59,7 @@ case "${1:-help}" in
       'make verify                 tools -> static -> test -> build (no Docker/AWS)' \
       'make verify-integration     full backend check; Docker + local services required' \
       'make local-up[-search]      start local services (Docker required)' \
+      'make local-up-search-service start isolated Search with Kafka and OpenSearch' \
       'make local-down             stop local services; retain volumes' \
       'make local-reset            explicit local volume reset' \
       'load-*/failure-*/consumer-lag  existing local load and recovery commands' ;;

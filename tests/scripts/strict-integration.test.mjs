@@ -7,7 +7,7 @@ import {spawnSync} from 'node:child_process';
 
 test('strict integration uses real Gradle results and rejects skip, empty, missing, filtered and stale execution', {timeout:600000}, async t=>{
   const root=mkdtempSync(join(tmpdir(),'bidflow-strict-gradle.'));
-  const modules=['domain','application','event-contract','adapters','runtime'];
+  const modules=['domain','application','event-contract','adapters','runtime','search-runtime'];
   writeFileSync(join(root,'settings.gradle'),`rootProject.name='strict-fixture'\ninclude ${modules.map(m=>`'${m}'`).join(',')}`);
   const guard='backend/gradle/strict-integration.gradle';
   writeFileSync(join(root,'guard.gradle'),existsSync(guard)?readFileSync(guard):'');
@@ -45,7 +45,7 @@ project(':adapters').tasks.named('test') {
   }
   await t.test('Disabled tests must not produce strict success',()=>{const r=run('disabled');assert.notEqual(r.status,0,r.output);assert.match(r.output,/STRICT_INTEGRATION/);});
   await t.test('normal and repeated cached inputs execute all modules freshly',()=>{
-    for(let i=0;i<2;i++){const r=run('normal',['-Pbidflow.strictIntegration=true','--build-cache']);assert.equal(r.status,0,r.output);assert.match(r.output,/STRICT_INTEGRATION_COMPLETE/);assert.equal((r.output.match(/STRICT_INTEGRATION_RESULT/g)||[]).length,5);assert.doesNotMatch(r.output,/:test (?:UP-TO-DATE|FROM-CACHE)/);}
+    for(let i=0;i<2;i++){const r=run('normal',['-Pbidflow.strictIntegration=true','--build-cache']);assert.equal(r.status,0,r.output);assert.match(r.output,/STRICT_INTEGRATION_COMPLETE/);assert.equal((r.output.match(/STRICT_INTEGRATION_RESULT/g)||[]).length,modules.length);assert.doesNotMatch(r.output,/:test (?:UP-TO-DATE|FROM-CACHE)/);}
   });
   for(const mode of ['abort','failure','empty','missing','no-source','only-if','tag-filter','pattern-filter','ignore-failures'])await t.test(mode+' cannot pass strict check',()=>{const r=run(mode);assert.notEqual(r.status,0,r.output);assert.doesNotMatch(r.output,/STRICT_INTEGRATION_COMPLETE/);});
   await t.test('command line filtering and excluded task cannot pass',()=>{

@@ -14,7 +14,7 @@ compose() {
 create_topic() {
   topic=$1
   compose exec -T kafka /opt/kafka/bin/kafka-topics.sh \
-    --bootstrap-server localhost:9092 \
+    --bootstrap-server localhost:29092 \
     --create --if-not-exists \
     --topic "$topic" \
     --partitions "$partitions" \
@@ -25,7 +25,7 @@ create_topic() {
 verify_topic() {
   topic=$1
   description=$(compose exec -T kafka /opt/kafka/bin/kafka-topics.sh \
-    --bootstrap-server localhost:9092 \
+    --bootstrap-server localhost:29092 \
     --describe --topic "$topic")
 
   if ! printf '%s\n' "$description" | grep -E "PartitionCount:[[:space:]]*$partitions" >/dev/null ||
