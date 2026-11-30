@@ -17,6 +17,9 @@ public final class EventContractValidator {
         if (contract.isEmpty()) {
             return List.of(new EventContractViolation(EventContractViolationType.EVENT_CONTRACT_UNKNOWN, event.eventType()));
         }
+        if (SearchStateEvent.TYPE.equals(event.eventType()) && !SearchStateEvent.valid(event)) {
+            return List.of(new EventContractViolation(EventContractViolationType.INVALID_SEARCH_STATE, "payload"));
+        }
 
         List<EventContractViolation> violations = new ArrayList<>();
         if (partitionKey == null || partitionKey.isBlank()) {

@@ -79,6 +79,7 @@ public final class JdbcBidLedgerRepository implements BidLedgerRepository {
             if (!before.endsAt().equals(command.result().endsAt())) {
                 insertOutbox(command, "AuctionExtended", extensionPayload(command, before.endsAt()));
             }
+            JdbcSearchStateOutbox.append(jdbc, command.auctionId(), ids.get(), command.correlationId(), command.processedAt());
         } else {
             long version = endedBeforeSettlement ? before.version() : command.result().version();
             insertOutbox(command, "BidRejected", rejectedPayload(command, decision, version));
