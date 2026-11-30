@@ -1,6 +1,9 @@
 package com.bidflow.search;
 
 import com.bidflow.event.SearchStateEvent;
+import com.bidflow.searchquery.SearchListingsService;
+import com.bidflow.searchquery.opensearch.OpenSearchProductSearchReader;
+import com.bidflow.searchquery.web.SearchController;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.apache.kafka.clients.admin.Admin;
 import org.apache.kafka.clients.admin.DescribeTopicsOptions;
@@ -10,6 +13,7 @@ import org.springframework.boot.actuate.health.Health;
 import org.springframework.boot.actuate.health.HealthIndicator;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
 import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Import;
 import org.springframework.kafka.config.KafkaListenerEndpointRegistry;
 import org.springframework.kafka.core.KafkaAdmin;
 import org.springframework.kafka.listener.CommonContainerStoppingErrorHandler;
@@ -20,6 +24,7 @@ import java.util.List;
 import java.util.concurrent.TimeUnit;
 
 @SpringBootApplication
+@Import(SearchController.class)
 public class SearchApplication {
     public static void main(String[] args) {
         SpringApplication.run(SearchApplication.class, args);
@@ -33,6 +38,11 @@ public class SearchApplication {
     @Bean
     SearchStateConsumer searchStateConsumer(ObjectMapper mapper, SearchIndex index) {
         return new SearchStateConsumer(mapper, Clock.systemUTC(), index);
+    }
+
+    @Bean
+    SearchListingsService searchListingsService(ObjectMapper mapper, SearchIndex index) {
+        return new SearchListingsService(OpenSearchProductSearchReader.forProjection(index::execute, mapper, SearchIndex.READ));
     }
 
     @Bean

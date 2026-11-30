@@ -2,6 +2,7 @@ package com.bidflow.adapters.search;
 
 import com.bidflow.application.search.ProductSearchDocument;
 import com.bidflow.application.search.ProductSearchDocumentWriter;
+import com.bidflow.searchquery.opensearch.OpenSearchTransport;
 
 public final class OpenSearchProductDocumentWriter implements ProductSearchDocumentWriter {
     private final OpenSearchTransport transport;

@@ -1,4 +1,4 @@
-package com.bidflow.adapters.search;
+package com.bidflow.searchquery.opensearch;
 
 import java.io.IOException;
 import java.net.URI;
@@ -11,7 +11,7 @@ public interface OpenSearchTransport {
     Response execute(String method, String path, String json) throws IOException, InterruptedException;
 
     record Response(int status, String body) {
-        boolean successful() { return status >= 200 && status < 300; }
+        public boolean successful() { return status >= 200 && status < 300; }
     }
 
     static OpenSearchTransport local(HttpClient client, URI endpoint) {

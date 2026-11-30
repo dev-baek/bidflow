@@ -1,4 +1,4 @@
-package com.bidflow.application.search;
+package com.bidflow.searchquery;
 
 import java.util.List;
 import java.util.Optional;

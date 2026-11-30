@@ -1,4 +1,4 @@
-package com.bidflow.application.search;
+package com.bidflow.searchquery;
 
 import java.time.Instant;
 import java.util.UUID;
@@ -8,7 +8,7 @@ public record SearchListingItem(
         UUID auctionId,
         String title,
         String categoryId,
-        String thumbnailObjectKey,
+        boolean hasThumbnail,
         long currentPrice,
         String status,
         Instant endsAt

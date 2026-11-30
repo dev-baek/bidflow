@@ -1,5 +1,6 @@
 package com.bidflow.adapters.search;
 
+import com.bidflow.searchquery.opensearch.OpenSearchTransport;
 import java.io.IOException;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;

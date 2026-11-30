@@ -1,5 +1,6 @@
 package com.bidflow.adapters.search;
 
+import com.bidflow.searchquery.opensearch.OpenSearchTransport;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.bidflow.application.search.ProductSearchDocument;

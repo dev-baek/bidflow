@@ -1,4 +1,4 @@
-package com.bidflow.application.search;
+package com.bidflow.searchquery;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;

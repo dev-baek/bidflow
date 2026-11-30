@@ -1,4 +1,4 @@
-package com.bidflow.application.search;
+package com.bidflow.searchquery;
 
 public final class SearchUnavailableException extends RuntimeException {
     public SearchUnavailableException(Throwable cause) { super(cause); }

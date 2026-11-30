@@ -1,6 +1,6 @@
-package com.bidflow.adapters.search;
+package com.bidflow.searchquery.opensearch;
 
-import com.bidflow.application.search.*;
+import com.bidflow.searchquery.*;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.nio.charset.StandardCharsets;
@@ -9,11 +9,28 @@ import java.time.Instant;
 import java.util.*;
 
 public final class OpenSearchProductSearchReader implements ProductSearchReader {
-    private final OpenSearchTransport transport; private final ObjectMapper mapper;
-    public OpenSearchProductSearchReader(OpenSearchTransport transport, ObjectMapper mapper) { this.transport = transport; this.mapper = mapper; }
+    private final OpenSearchTransport transport;
+    private final ObjectMapper mapper;
+    private final String readAlias;
+    private final String thumbnailField;
+
+    public OpenSearchProductSearchReader(OpenSearchTransport transport, ObjectMapper mapper) {
+        this(transport, mapper, "bidflow-products-read", "thumbnailObjectKey");
+    }
+
+    public static OpenSearchProductSearchReader forProjection(OpenSearchTransport transport, ObjectMapper mapper, String readAlias) {
+        return new OpenSearchProductSearchReader(transport, mapper, readAlias, "hasThumbnail");
+    }
+
+    private OpenSearchProductSearchReader(OpenSearchTransport transport, ObjectMapper mapper, String readAlias, String thumbnailField) {
+        this.transport = transport;
+        this.mapper = mapper;
+        this.readAlias = readAlias;
+        this.thumbnailField = thumbnailField;
+    }
     @Override public SearchListingsPage search(SearchListingsQuery query) {
         try {
-            var response = transport.execute("POST", "/bidflow-products-read/_search", mapper.writeValueAsString(body(query)));
+            var response = transport.execute("POST", "/" + readAlias + "/_search", mapper.writeValueAsString(body(query)));
             if (!response.successful()) throw new SearchUnavailableException("OpenSearch status " + response.status());
             return page(query, mapper.readTree(response.body()));
         } catch (SearchUnavailableException | InvalidSearchQueryException exception) { throw exception;
@@ -34,7 +51,7 @@ public final class OpenSearchProductSearchReader implements ProductSearchReader 
         Map<String, Object> bool = new LinkedHashMap<>(); bool.put("filter", filters);
         if (!query.keyword().trim().isEmpty()) bool.put("must", List.of(Map.of("match", Map.of("title", query.keyword().trim()))));
         Map<String, Object> body = new LinkedHashMap<>(); body.put("query", Map.of("bool", bool)); body.put("size", query.size()); body.put("sort", sort(query.sort()));
-        body.put("_source", List.of("productId", "auctionId", "title", "categoryId", "thumbnailObjectKey", "currentPrice", "status", "endsAt"));
+        body.put("_source", List.of("productId", "auctionId", "title", "categoryId", thumbnailField, "currentPrice", "status", "endsAt"));
         query.cursor().ifPresent(cursor -> body.put("search_after", decodeCursor(query, cursor)));
         return body;
     }
@@ -45,12 +62,16 @@ public final class OpenSearchProductSearchReader implements ProductSearchReader 
             String auctionId = source.path("auctionId").asText(null);
             items.add(new SearchListingItem(UUID.fromString(source.path("productId").asText()),
                     auctionId == null ? null : UUID.fromString(auctionId), source.path("title").asText(),
-                    source.path("categoryId").asText(), source.path("thumbnailObjectKey").asText(null),
+                    source.path("categoryId").asText(), hasThumbnail(source.path(thumbnailField)),
                     source.path("currentPrice").asLong(), source.path("status").asText(),
                     Instant.parse(source.path("endsAt").asText())));
             lastSort = values(hit.path("sort"));
         }
         return new SearchListingsPage(items, items.size() == query.size() ? Optional.of(encodeCursor(query, lastSort)) : Optional.empty());
+    }
+    private boolean hasThumbnail(JsonNode value) {
+        return "hasThumbnail".equals(thumbnailField)
+                ? value.booleanValue() : value.isTextual() && !value.textValue().isBlank();
     }
     private static Optional<Map<String, Object>> range(Optional<Long> min, Optional<Long> max) { if (min.isEmpty() && max.isEmpty()) return Optional.empty(); Map<String, Object> value = new LinkedHashMap<>(); min.ifPresent(v -> value.put("gte", v)); max.ifPresent(v -> value.put("lte", v)); return Optional.of(value); }
     private static List<Map<String, Object>> sort(SearchSort sort) { String field = switch (sort) { case RELEVANCE -> "_score"; case ENDING_SOON -> "endsAt"; case PRICE_ASC, PRICE_DESC -> "currentPrice"; case NEWEST -> "startsAt"; }; String order = switch (sort) { case PRICE_DESC, NEWEST, RELEVANCE -> "desc"; default -> "asc"; }; return List.of(Map.of(field, Map.of("order", order)), Map.of("productId", Map.of("order", "asc"))); }

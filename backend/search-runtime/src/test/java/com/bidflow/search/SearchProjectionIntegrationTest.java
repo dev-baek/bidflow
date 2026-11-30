@@ -1,6 +1,11 @@
 package com.bidflow.search;
 
 import com.bidflow.event.SearchStateEvent;
+import com.bidflow.searchquery.SearchListingsService;
+import com.bidflow.searchquery.opensearch.OpenSearchProductSearchReader;
+import com.bidflow.searchquery.opensearch.OpenSearchTransport;
+import com.bidflow.searchquery.web.SearchController;
+import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.apache.kafka.clients.admin.Admin;
@@ -13,10 +18,13 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.client.TestRestTemplate;
 import org.springframework.http.MediaType;
+import org.springframework.http.converter.json.MappingJackson2HttpMessageConverter;
 import org.springframework.kafka.config.KafkaListenerEndpointRegistry;
 import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.client.RestClient;
 import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.containers.wait.strategy.Wait;
@@ -26,6 +34,8 @@ import org.testcontainers.kafka.KafkaContainer;
 import org.testcontainers.utility.DockerImageName;
 
 import java.net.URI;
+import java.net.http.HttpClient;
+import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Duration;
 import java.util.List;
@@ -37,6 +47,7 @@ import static com.bidflow.search.SearchStateConsumerTest.PRODUCT;
 import static com.bidflow.search.SearchStateConsumerTest.event;
 import static com.bidflow.search.SearchStateConsumerTest.visible;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 
 @Tag("integration")
 @Testcontainers
@@ -53,6 +64,8 @@ class SearchProjectionIntegrationTest {
             .waitingFor(Wait.forHttp("/_cluster/health").forStatusCode(200).withStartupTimeout(Duration.ofMinutes(2)));
     private static final TopicPartition PARTITION = new TopicPartition(SearchStateEvent.TOPIC, 0);
     private static final String GROUP = "search-service-v1";
+    private static final String SEARCH_PATH = "/api/v1/listings/search";
+    private static final String LEGACY_INDEX = "bidflow-products-v1";
 
     @DynamicPropertySource
     static void properties(DynamicPropertyRegistry registry) throws Exception {
@@ -68,6 +81,126 @@ class SearchProjectionIntegrationTest {
     @Autowired SearchIndex index;
     @Autowired TestRestTemplate http;
     @Autowired KafkaListenerEndpointRegistry listeners;
+    @Autowired ObjectMapper mapper;
+
+    @Test
+    void emptySearchMatchesThePublicContract() {
+        var result = http.getForEntity(SEARCH_PATH + "?q=nonexistent", JsonNode.class);
+        assertThat(result.getStatusCode().value()).isEqualTo(200);
+        assertThat(result.getBody().path("items").isArray()).isTrue();
+        assertThat(result.getBody().path("items")).isEmpty();
+        assertThat(result.getBody().path("nextCursor").isNull()).isTrue();
+    }
+
+    @Test
+    void independentSearchMatchesLegacyFiltersSortPaginationAndErrors() throws Exception {
+        var os = RestClient.create(openSearchUrl());
+        put(os, "/" + LEGACY_INDEX, resource("/products-v1.json"));
+        os.post().uri("/_aliases").contentType(MediaType.APPLICATION_JSON)
+                .body(resource("/products-aliases.json")).retrieve().toBodilessEntity();
+        var legacy = MockMvcBuilders.standaloneSetup(new SearchController(new SearchListingsService(
+                new OpenSearchProductSearchReader(OpenSearchTransport.local(HttpClient.newHttpClient(),
+                        URI.create(openSearchUrl())), mapper))))
+                .setMessageConverters(new MappingJackson2HttpMessageConverter(mapper)).build();
+
+        var first = fixtureId(1);
+        var second = fixtureId(2);
+        seed(os, first, "DIGITAL", "ACTIVE", 100, "2031-01-02T00:00:00Z", true, true);
+        seed(os, second, "DIGITAL", "ACTIVE", 100, "2031-01-02T00:00:00Z", false, true);
+        seed(os, fixtureId(3), "HOBBY", "ACTIVE", 100, "2031-01-02T00:00:00Z", true, true);
+        seed(os, fixtureId(4), "DIGITAL", "ACTIVE", 100, "2031-01-02T00:00:00Z", true, false);
+        seed(os, fixtureId(5), "DIGITAL", "SCHEDULED", 100, "2031-01-02T00:00:00Z", true, true);
+        seed(os, fixtureId(6), "DIGITAL", "ACTIVE", 110, "2031-01-02T00:00:00Z", true, true);
+        seed(os, fixtureId(7), "DIGITAL", "ACTIVE", 100, "2031-01-04T00:00:00Z", true, true);
+        os.post().uri("/" + LEGACY_INDEX + "," + SearchIndex.READ + "/_refresh").retrieve().toBodilessEntity();
+
+        String filters = "?q=compatfixture&categoryId=DIGITAL&status=ACTIVE&minPrice=90&maxPrice=100"
+                + "&endsBefore=2031-01-03T00:00:00Z";
+        for (String sort : List.of("PRICE_ASC", "ENDING_SOON", "RELEVANCE", "PRICE_DESC", "NEWEST")) {
+            String query = filters + "&size=1&sort=" + sort;
+            var oldFirst = callLegacy(legacy, query, 200);
+            var newFirst = callSearch(query, 200);
+            assertCard(newFirst, first, true);
+            assertThat(newFirst.path("items")).isEqualTo(oldFirst.path("items"));
+            assertThat(oldFirst.path("nextCursor").asText()).isNotBlank();
+            assertThat(newFirst.path("nextCursor").asText()).isNotBlank();
+
+            var oldSecond = callLegacy(legacy, query + "&cursor=" + oldFirst.path("nextCursor").asText(), 200);
+            var newSecond = callSearch(query + "&cursor=" + newFirst.path("nextCursor").asText(), 200);
+            assertCard(newSecond, second, false);
+            assertThat(newSecond.path("items")).isEqualTo(oldSecond.path("items"));
+        }
+        assertThat(callSearch("?q=nonexistent", 200)).isEqualTo(callLegacy(legacy, "?q=nonexistent", 200));
+
+        for (String query : List.of("?sort=bad", "?size=bad", "?minPrice=100&maxPrice=10", "?cursor=bad", "?endsBefore=bad")) {
+            var actual = callSearch(query, 400);
+            assertThat(actual).isEqualTo(callLegacy(legacy, query, 400));
+            assertThat(actual.path("code").asText()).isEqualTo("INVALID_SEARCH_QUERY");
+        }
+        var indices = "/" + LEGACY_INDEX + "," + SearchIndex.INDEX + "/_settings";
+        put(os, indices, "{\"index.blocks.read\":true}");
+        try {
+            var actual = callSearch(filters, 503);
+            assertThat(actual).isEqualTo(callLegacy(legacy, filters, 503));
+            assertThat(actual.path("code").asText()).isEqualTo("SEARCH_UNAVAILABLE");
+        } finally {
+            put(os, indices, "{\"index.blocks.read\":false}");
+        }
+    }
+
+    private void seed(RestClient os, String id, String category, String status, long price, String ends,
+                      boolean thumbnail, boolean visible) throws Exception {
+        var publicState = mapper.createObjectNode().put("productId", id)
+                .put("auctionId", "be097c54-09d1-45c9-8fff-56e133071b6a")
+                .put("title", "compatfixture").put("categoryId", category).put("status", status)
+                .put("currentPrice", price).put("startsAt", "2031-01-01T00:00:00Z").put("endsAt", ends)
+                .put("searchable", visible);
+        var legacyState = publicState.deepCopy().put("sellerId", "internal-seller");
+        if (thumbnail) legacyState.put("thumbnailObjectKey", "internal-key/" + id);
+        put(os, "/" + LEGACY_INDEX + "/_doc/" + id, legacyState.toString());
+        if (visible) {
+            var projection = publicState.put("hasThumbnail", thumbnail).put("searchVersion", 1);
+            index.write(id, 2, mapper.convertValue(projection, new TypeReference<Map<String, Object>>() {}));
+        } else {
+            index.write(id, 2, Map.of("productId", id, "searchVersion", 1, "searchable", false));
+        }
+    }
+
+    private static void assertCard(JsonNode body, String id, boolean thumbnail) {
+        var items = body.path("items");
+        assertThat(items.size()).isEqualTo(1);
+        var card = items.get(0);
+        assertThat(card.path("productId").asText()).isEqualTo(id);
+        assertThat(card.path("hasThumbnail").booleanValue()).isEqualTo(thumbnail);
+        assertThat(card.propertyStream().map(Map.Entry::getKey)).containsExactlyInAnyOrder(
+                "productId", "auctionId", "title", "categoryId", "hasThumbnail", "currentPrice", "status", "endsAt");
+    }
+
+    private JsonNode callLegacy(MockMvc legacy, String query, int expectedStatus) throws Exception {
+        var response = legacy.perform(get(SEARCH_PATH + query)).andReturn().getResponse();
+        assertThat(response.getStatus()).as("legacy request %s", query).isEqualTo(expectedStatus);
+        return mapper.readTree(response.getContentAsByteArray());
+    }
+
+    private JsonNode callSearch(String query, int expectedStatus) {
+        var response = http.getForEntity(SEARCH_PATH + query, JsonNode.class);
+        assertThat(response.getStatusCode().value()).as("Search request %s", query).isEqualTo(expectedStatus);
+        return response.getBody();
+    }
+
+    private static String fixtureId(int sequence) {
+        return "f0ca6d75-b41f-4d09-a770-00000000000" + sequence;
+    }
+
+    private static String resource(String path) throws Exception {
+        try (var stream = SearchProjectionIntegrationTest.class.getResourceAsStream(path)) {
+            return new String(stream.readAllBytes(), StandardCharsets.UTF_8);
+        }
+    }
+
+    private static void put(RestClient os, String path, String json) {
+        os.put().uri(path).contentType(MediaType.APPLICATION_JSON).body(json).retrieve().toBodilessEntity();
+    }
 
     @Test
     void replaysUncommittedWritePreservesHiddenVersionAndDoesNotCommitFailures() throws Exception {
@@ -98,7 +231,9 @@ class SearchProjectionIntegrationTest {
         os.post().uri("/" + SearchIndex.READ + "/_refresh").retrieve().toBodilessEntity();
         var found = os.post().uri("/" + SearchIndex.READ + "/_count")
                 .contentType(MediaType.APPLICATION_JSON)
-                .body("{\"query\":{\"term\":{\"searchable\":true}}}")
+                .body("""
+                        {"query":{"bool":{"filter":[{"term":{"searchable":true}},{"term":{"productId":"%s"}}]}}}
+                        """.formatted(PRODUCT))
                 .retrieve().body(JsonNode.class);
         assertThat(found.path("count").asInt()).isZero();
 
