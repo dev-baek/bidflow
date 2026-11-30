@@ -106,9 +106,36 @@ class ListingAuctionSchemaMigrationTest {
                 productId,
                 "SCHEDULED",
                 Instant.parse("2026-11-12T01:00:00Z"),
-                Instant.parse("2026-11-12T01:00:00Z"),
-                999L
+                Instant.parse("2026-11-12T02:00:00Z"),
+                9L
         )).isInstanceOf(SQLException.class);
+        insertAuction(productId, "SCHEDULED", Instant.parse("2026-11-12T01:00:00Z"), Instant.parse("2026-11-12T02:00:00Z"), 10L);
+    }
+
+    @Test
+    void preflightDoesNotRewriteOutOfRangeAuctionsAndAllowsClosedHistory() {
+        var dataSource = new org.springframework.jdbc.datasource.DriverManagerDataSource(
+                POSTGRES.getJdbcUrl(), POSTGRES.getUsername(), POSTGRES.getPassword());
+        dataSource.setSchema("legacy_won");
+        Flyway.configure().dataSource(dataSource).schemas("legacy_won").target("10").load().migrate();
+        var jdbc = new org.springframework.jdbc.core.JdbcTemplate(dataSource);
+        UUID productId = UUID.randomUUID();
+        UUID auctionId = UUID.randomUUID();
+        jdbc.update("""
+                insert into product (product_id,seller_id,title,description,category_id,condition_grade,status,version,created_at,updated_at)
+                values (?,'seller','테스트 상품','테스트를 위한 충분한 설명입니다.','DIGITAL','GOOD','PUBLISHED',1,now(),now())
+                """, productId);
+        jdbc.update("""
+                insert into auction (auction_id,product_id,seller_id,status,starting_price,current_price,starts_at,ends_at,created_at,updated_at)
+                values (?,?,'seller','ACTIVE',1000000001,1000000001,now(),now()+interval '1 hour',now(),now())
+                """, auctionId, productId);
+        var upgrade = Flyway.configure().dataSource(dataSource).schemas("legacy_won").load();
+
+        assertThatThrownBy(upgrade::migrate).hasMessageContaining("WON_AMOUNT_RANGE_PREFLIGHT_FAILED");
+        assertThat(jdbc.queryForObject("select current_price from auction where auction_id = ?", Long.class, auctionId)).isEqualTo(1_000_000_001L);
+        jdbc.update("update auction set status = 'ENDED' where auction_id = ?", auctionId);
+        upgrade.migrate();
+        assertThat(jdbc.queryForObject("select current_price from auction where auction_id = ?", Long.class, auctionId)).isEqualTo(1_000_000_001L);
     }
 
     @Test

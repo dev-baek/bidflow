@@ -1,3 +1,5 @@
+import { parseWonAmount, WON_AMOUNT_MESSAGE } from "../../shared/won-amount";
+
 export type ImageUploadStatus = "PENDING" | "UPLOADING" | "UPLOADED" | "FAILED";
 
 export type ListingImage = Readonly<{
@@ -49,7 +51,7 @@ export type ListingFormAction =
   | Readonly<{ type: "IMAGE_REMOVED"; localId: string }>
   | Readonly<{ type: "SUBMIT_REQUESTED"; now: Date }>
   | Readonly<{ type: "SUBMIT_SUCCEEDED"; auctionId: string }>
-  | Readonly<{ type: "SUBMIT_FAILED" }>;
+  | Readonly<{ type: "SUBMIT_FAILED"; invalidAmount?: boolean }>;
 
 const initialDraft: ListingDraft = {
   title: "",
@@ -112,7 +114,9 @@ export function listingFormReducer(
         : { ...state, mode: "VALIDATION_ERROR", errors };
     }
     case "SUBMIT_SUCCEEDED": return { ...state, mode: "SUCCEEDED", auctionId: action.auctionId };
-    case "SUBMIT_FAILED": return { ...state, mode: "SUBMIT_ERROR" };
+    case "SUBMIT_FAILED": return action.invalidAmount
+      ? { ...state, mode: "VALIDATION_ERROR", errors: { startingPrice: WON_AMOUNT_MESSAGE } }
+      : { ...state, mode: "SUBMIT_ERROR" };
   }
 }
 
@@ -144,8 +148,8 @@ export function validateListingDraft(draft: ListingDraft, now: Date): ListingErr
   if (!allowedConditionGrades.has(draft.conditionGrade)) {
     errors.conditionGrade = "상품 상태를 선택하세요.";
   }
-  if (!/^\d+$/.test(draft.startingPrice) || Number(draft.startingPrice) < 1000) {
-    errors.startingPrice = "시작가는 1,000원 이상의 정수여야 합니다.";
+  if (parseWonAmount(draft.startingPrice) === undefined) {
+    errors.startingPrice = WON_AMOUNT_MESSAGE;
   }
   if (start === undefined || start.getTime() < now.getTime() + tenMinutesInMilliseconds) {
     errors.startsAt = "시작 시각은 현재 기준 10분 뒤부터 설정할 수 있습니다.";

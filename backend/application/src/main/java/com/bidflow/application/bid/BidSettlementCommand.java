@@ -1,5 +1,7 @@
 package com.bidflow.application.bid;
 
+import com.bidflow.domain.bid.WonAmount;
+
 import java.time.Instant;
 import java.util.Objects;
 import java.util.UUID;
@@ -22,9 +24,7 @@ public record BidSettlementCommand(
         if (bidderId == null || bidderId.isBlank() || correlationId == null || correlationId.isBlank()) {
             throw new IllegalArgumentException("bidderId and correlationId must not be blank");
         }
-        if (requestedAmount < 1_000L) {
-            throw new IllegalArgumentException("requestedAmount must be at least 1000");
-        }
+        WonAmount.require(requestedAmount);
         if (result.code() == DirectBidResultCode.NOT_ACTIVE) {
             throw new IllegalArgumentException("NOT_ACTIVE must be recovered before settlement");
         }

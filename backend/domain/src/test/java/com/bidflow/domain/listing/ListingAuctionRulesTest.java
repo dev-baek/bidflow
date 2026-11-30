@@ -86,7 +86,7 @@ class ListingAuctionRulesTest {
                 AUCTION_ID,
                 PRODUCT_ID,
                 SELLER_ID,
-                999L,
+                9L,
                 NOW.plus(Duration.ofMinutes(9)).plusSeconds(59),
                 NOW.plus(Duration.ofDays(14)).plus(Duration.ofMinutes(11))
         );

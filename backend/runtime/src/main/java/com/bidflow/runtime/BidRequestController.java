@@ -1,5 +1,7 @@
 package com.bidflow.runtime;
 import com.bidflow.application.bid.*;
+import com.bidflow.domain.bid.WonAmount;
+import com.fasterxml.jackson.databind.JsonNode;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.UUID;
 import java.util.Map;
@@ -21,8 +23,7 @@ class BidRequestController {
     Response create(Principal actor, @RequestHeader("Idempotency-Key") String key, @PathVariable UUID auctionId,
             @RequestBody Request request, HttpServletRequest servletRequest) {
         if (key.isBlank()) throw new IllegalArgumentException("invalid request headers");
-        var command = new BidRequestCommand(auctionId, request.bidKind(), request.amount());
-        BidRequestValidation.validate(command);
+        var command = new BidRequestCommand(auctionId, request.bidKind(), WonAmountJson.read(request.amount()));
         String correlationId = MDC.get("correlationId");
         if (correlationId == null) correlationId = java.util.UUID.randomUUID().toString();
         String bidder = actor.getName();
@@ -39,9 +40,11 @@ class BidRequestController {
         }
         return new Response(bidRequestId, "RECEIVED");
     }
-    record Request(String bidKind, long amount) {}
+    record Request(String bidKind, JsonNode amount) {}
     record Response(UUID bidRequestId, String status) {}
     @ExceptionHandler(IllegalArgumentException.class) @ResponseStatus(HttpStatus.BAD_REQUEST) Error invalid() { return new Error("INVALID_BID_REQUEST"); }
+    @ExceptionHandler(WonAmount.Invalid.class) @ResponseStatus(HttpStatus.BAD_REQUEST)
+    Error invalidAmount() { return new Error("INVALID_WON_AMOUNT"); }
     @ExceptionHandler(BidRequestPayloadMismatchException.class) @ResponseStatus(HttpStatus.CONFLICT)
     Error payloadMismatch() { return new Error("IDEMPOTENCY_KEY_PAYLOAD_MISMATCH"); }
     record Error(String code) {}

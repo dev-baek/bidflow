@@ -1,5 +1,7 @@
 package com.bidflow.domain.listing;
 
+import com.bidflow.domain.bid.WonAmount;
+
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -13,7 +15,6 @@ public final class ListingAuctionRules {
     private static final int MAX_DESCRIPTION_LENGTH = 5_000;
     private static final int MIN_IMAGE_COUNT = 1;
     private static final int MAX_IMAGE_COUNT = 10;
-    private static final long MIN_STARTING_PRICE = 1_000L;
     private static final Duration MIN_START_DELAY = Duration.ofMinutes(10);
     private static final Duration MIN_AUCTION_PERIOD = Duration.ofMinutes(10);
     private static final Duration MAX_AUCTION_PERIOD = Duration.ofDays(14);
@@ -68,8 +69,11 @@ public final class ListingAuctionRules {
             violations.add(AuctionViolation.REQUIRED_FIELD_MISSING);
             return RuleResult.failure(violations);
         }
-        if (draft.startingPrice() < MIN_STARTING_PRICE) {
+        if (draft.startingPrice() < WonAmount.MIN) {
             violations.add(AuctionViolation.STARTING_PRICE_TOO_LOW);
+        }
+        if (draft.startingPrice() > WonAmount.MAX) {
+            violations.add(AuctionViolation.STARTING_PRICE_TOO_HIGH);
         }
         if (draft.startsAt().isBefore(now.plus(MIN_START_DELAY))) {
             violations.add(AuctionViolation.STARTS_TOO_SOON);

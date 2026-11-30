@@ -10,7 +10,8 @@ import {
   validateListingDraft,
   validatePhotoSelection,
 } from "../../features/listing-form/listing-form-state";
-import { createApiClient, createProtectedApiClient, type AccessTokenSource, type ApiClient } from "../../shared/api/api-client";
+import { ApiError, createApiClient, createProtectedApiClient, type AccessTokenSource, type ApiClient } from "../../shared/api/api-client";
+import { MAX_WON_AMOUNT, MIN_WON_AMOUNT, WON_AMOUNT_MESSAGE } from "../../shared/won-amount";
 import { Button } from "../../shared/ui/Button";
 import { StatusMessage } from "../../shared/ui/Feedback";
 import { Field } from "../../shared/ui/Field";
@@ -137,9 +138,9 @@ export function ListingCreatePage({ now = () => new Date(), apiBaseUrl = "", loc
       images: state.draft.images.map((image) => ({ uploadId: image.uploadId })),
     }, { "Idempotency-Key": state.idempotencyKey, ...actorHeaders })
       .then((result) => dispatch({ type: "SUBMIT_SUCCEEDED", auctionId: result.auctionId }))
-      .catch(() => {
+      .catch((error: unknown) => {
         submitLocked.current = false;
-        dispatch({ type: "SUBMIT_FAILED" });
+        dispatch({ type: "SUBMIT_FAILED", invalidAmount: error instanceof ApiError && error.code === "INVALID_WON_AMOUNT" });
       });
   };
 
@@ -207,8 +208,8 @@ export function ListingCreatePage({ now = () => new Date(), apiBaseUrl = "", loc
         <fieldset className="listing-create-section" disabled={formLocked}>
           <legend>경매 조건</legend>
           <div className="listing-create-fields">
-            <Field id="listing-starting-price" label="시작가 (원)" error={state.errors.startingPrice}>
-              {(control) => <input {...control} type="number" min="1000" step="1" value={state.draft.startingPrice} onChange={changeField("startingPrice")} />}
+            <Field id="listing-starting-price" label="시작가 (원)" error={state.errors.startingPrice} description={state.errors.startingPrice ? undefined : WON_AMOUNT_MESSAGE}>
+              {(control) => <input {...control} type="number" min={MIN_WON_AMOUNT} max={MAX_WON_AMOUNT} step="1" value={state.draft.startingPrice} onChange={changeField("startingPrice")} />}
             </Field>
             <div className="listing-create-pair">
               <Field id="listing-starts-at" label="시작 시각 (UTC)" error={state.errors.startsAt}>

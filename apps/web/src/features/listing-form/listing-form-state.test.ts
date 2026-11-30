@@ -61,7 +61,7 @@ describe("validateListingDraft", () => {
       title: "제목은 2자 이상 100자 이하여야 합니다.",
       description: "설명은 10자 이상 5,000자 이하여야 합니다.",
       categoryId: "카테고리를 선택하세요.",
-      startingPrice: "시작가는 1,000원 이상의 정수여야 합니다.",
+      startingPrice: "10원 이상 1,000,000,000원 이하의 정수를 입력하세요.",
       startsAt: "시작 시각은 현재 기준 10분 뒤부터 설정할 수 있습니다.",
       endsAt: "종료 시각은 시작 후 10분 이상이어야 합니다.",
       images: "이미지는 1장 이상 10장 이하로 등록하세요.",

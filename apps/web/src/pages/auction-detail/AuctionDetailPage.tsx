@@ -9,6 +9,7 @@ import { AuctionPhoto } from "../../shared/ui/AuctionPhoto";
 import { Button } from "../../shared/ui/Button";
 import { PageLayout } from "../../shared/ui/PageLayout";
 import { remainingTime } from "../../shared/auction-time";
+import { exceedsBidCeiling } from "../../shared/won-amount";
 
 export type AuctionDetailPageProps = Readonly<{ auctionId: string; apiBaseUrl: string; wsBaseUrl: string; client?: ApiClient; localActorId?: string; cognitoAccess?: AccessTokenSource }>;
 
@@ -95,9 +96,12 @@ function AuctionDetailContent({ auctionId, apiBaseUrl, wsBaseUrl, client, localA
           <Button variant="secondary" onClick={load}>다시 조회</Button>
         </div>}
         <div className="auction-detail__actions">
+          {detail.status !== "ENDED" && detail.status !== "CANCELLED" && exceedsBidCeiling(detail.currentPrice) &&
+            <StatusMessage kind="warning">최대 금액 범위 안에서 더 이상 입찰할 수 없어요.</StatusMessage>}
           {detail.status === "ENDED" ? <StatusMessage kind={detail.outcome === "SOLD" ? "success" : "empty"}>{outcome}</StatusMessage>
             : detail.status === "CANCELLED" ? <StatusMessage kind="warning">취소된 경매입니다.</StatusMessage>
-            : credential ? <BidRequestForm key={actorId} auctionId={auctionId} actorId={actorId} client={protectedClient} settlement={bidResult} />
+            : credential ? <BidRequestForm key={actorId} auctionId={auctionId} actorId={actorId} client={protectedClient}
+              settlement={bidResult} bidUnavailable={exceedsBidCeiling(detail.currentPrice)} />
             : <a className="ui-button ui-button--primary ui-button--md" href="/login">로그인하고 입찰하기</a>}
           {credential && detail.status === "ENDED" && detail.outcome === "SOLD" &&
             <PrivateAuctionOutcome key={actorId} auctionId={auctionId} actorId={actorId} client={protectedClient} />}

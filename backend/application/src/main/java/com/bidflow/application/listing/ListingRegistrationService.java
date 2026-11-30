@@ -1,5 +1,7 @@
 package com.bidflow.application.listing;
 
+import com.bidflow.domain.bid.WonAmount;
+
 import com.bidflow.application.storage.ObjectStorage;
 import com.bidflow.application.storage.ProductImagePolicy;
 import com.bidflow.domain.listing.Auction;
@@ -33,6 +35,7 @@ public final class ListingRegistrationService {
             Instant now,
             IdentifierGenerator identifiers
     ) {
+        WonAmount.require(command.startingPrice());
         String payloadHash = payloadHash(command);
         var existing = repository.findIdempotency(sellerId, command.idempotencyKey());
         if (existing.isPresent()) {

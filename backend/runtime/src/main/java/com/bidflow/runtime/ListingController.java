@@ -5,6 +5,8 @@ import com.bidflow.application.listing.ListingRegistrationCommand;
 import com.bidflow.application.listing.ListingRegistrationResult;
 import com.bidflow.application.listing.ListingRegistrationService;
 import com.bidflow.application.listing.UploadNotReadyException;
+import com.bidflow.domain.bid.WonAmount;
+import com.fasterxml.jackson.databind.JsonNode;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.*;
 
@@ -22,16 +24,21 @@ class ListingController {
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
     ListingResponse create(Principal actor, @RequestHeader("Idempotency-Key") String key, @RequestBody CreateListingRequest request) {
-        ListingRegistrationResult result = service.register(new ListingRegistrationCommand(key, request.title(), request.description(), request.categoryId(), request.conditionGrade(), request.startingPrice(), request.startsAt(), request.endsAt(), request.images().stream().map(ImageRequest::uploadId).toList()), actor.getName(), Instant.now(clock), ids);
+        long startingPrice = WonAmountJson.read(request.startingPrice());
+        ListingRegistrationResult result = service.register(new ListingRegistrationCommand(key, request.title(), request.description(), request.categoryId(), request.conditionGrade(), startingPrice, request.startsAt(), request.endsAt(), request.images().stream().map(ImageRequest::uploadId).toList()), actor.getName(), Instant.now(clock), ids);
         return new ListingResponse(result.productId(), result.auctionId(), result.auctionStatus());
     }
-    record CreateListingRequest(String title, String description, String categoryId, String conditionGrade, long startingPrice, Instant startsAt, Instant endsAt, List<ImageRequest> images) {}
+    record CreateListingRequest(String title, String description, String categoryId, String conditionGrade, JsonNode startingPrice, Instant startsAt, Instant endsAt, List<ImageRequest> images) {}
     record ImageRequest(UUID uploadId) {}
     record ListingResponse(UUID productId, UUID auctionId, String status) {}
 
     @ExceptionHandler(UploadNotReadyException.class)
     @ResponseStatus(HttpStatus.CONFLICT)
     ListingError uploadNotReady() { return new ListingError("UPLOAD_NOT_READY"); }
+
+    @ExceptionHandler(WonAmount.Invalid.class)
+    @ResponseStatus(HttpStatus.BAD_REQUEST)
+    ListingError invalidAmount() { return new ListingError("INVALID_WON_AMOUNT"); }
 
     record ListingError(String code) {}
 }

@@ -2,8 +2,9 @@ import { describe, expect, it } from "vitest";
 import { bidRequestReducer, createBidRequestState, parseBidAmount } from "./bid-request-state";
 
 it("accepts only a whole-won amount the client can send exactly", () => {
-  expect(parseBidAmount("1000")).toBe(1000);
-  for (const invalid of ["", "999", "1e3", "1000.5", "9007199254740992"]) {
+  expect(parseBidAmount("10")).toBe(10);
+  expect(parseBidAmount("1000000000")).toBe(1000000000);
+  for (const invalid of ["", "9", "1e3", "1000.5", "1000000001", "9007199254740992"]) {
     expect(parseBidAmount(invalid)).toBeUndefined();
   }
 });

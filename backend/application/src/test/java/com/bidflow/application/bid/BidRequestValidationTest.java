@@ -12,6 +12,6 @@ class BidRequestValidationTest {
     }
     @Test void rejectsUnknownKindAndAmountsBelowTheDomainMinimum() {
         assertThatThrownBy(() -> BidRequestValidation.validate(new BidRequestCommand(UUID.randomUUID(), "OTHER", 1_000L))).isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> BidRequestValidation.validate(new BidRequestCommand(UUID.randomUUID(), "DIRECT", 999L))).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> BidRequestValidation.validate(new BidRequestCommand(UUID.randomUUID(), "DIRECT", 9L))).isInstanceOf(IllegalArgumentException.class);
     }
 }

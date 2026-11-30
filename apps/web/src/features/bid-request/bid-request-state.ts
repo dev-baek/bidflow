@@ -1,3 +1,5 @@
+import { parseWonAmount } from "../../shared/won-amount";
+
 export type BidKind = "DIRECT" | "AUTO_MAX";
 export type BidSettlement = Readonly<{ bidRequestId: string; decision: "ACCEPTED" | "REJECTED"; isHighestBidder: boolean; reason?: string | null }>;
 export type BidRequestState = Readonly<{ kind: BidKind; amount: string; mode: "EDITING" | "INVALID" | "REVIEW" | "SUBMITTING" | "RECEIVED" | "SETTLED" | "ERROR"; bidRequestId?: string; settlement?: BidSettlement }>;
@@ -9,13 +11,13 @@ export type BidRequestEvent =
   | Readonly<{ type: "SUBMIT_REQUESTED"; retry?: boolean }>
   | Readonly<{ type: "RECEIVED"; bidRequestId: string }>
   | Readonly<{ type: "SETTLED"; settlement: BidSettlement }>
+  | Readonly<{ type: "INVALID_AMOUNT" }>
   | Readonly<{ type: "FAILED" }>;
 
 export function createBidRequestState(): BidRequestState { return { kind: "DIRECT", amount: "", mode: "EDITING" }; }
 
 export function parseBidAmount(raw: string): number | undefined {
-  const amount = Number(raw);
-  return /^\d+$/.test(raw) && Number.isSafeInteger(amount) && amount >= 1000 ? amount : undefined;
+  return parseWonAmount(raw);
 }
 
 export function bidRequestReducer(state: BidRequestState, event: BidRequestEvent): BidRequestState {
@@ -33,6 +35,7 @@ export function bidRequestReducer(state: BidRequestState, event: BidRequestEvent
     case "SETTLED": return state.bidRequestId !== undefined && state.bidRequestId !== event.settlement.bidRequestId
       ? state
       : { ...state, settlement: event.settlement, mode: state.bidRequestId === event.settlement.bidRequestId ? "SETTLED" : state.mode };
+    case "INVALID_AMOUNT": return { ...state, mode: "INVALID" };
     case "FAILED": return { ...state, mode: "ERROR" };
   }
 }

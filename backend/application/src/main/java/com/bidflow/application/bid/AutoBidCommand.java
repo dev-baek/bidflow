@@ -1,5 +1,7 @@
 package com.bidflow.application.bid;
 
+import com.bidflow.domain.bid.WonAmount;
+
 import java.time.Instant;
 import java.util.Objects;
 import java.util.UUID;
@@ -11,6 +13,6 @@ public record AutoBidCommand(UUID bidRequestId, UUID auctionId, String bidderId,
         Objects.requireNonNull(auctionId, "auctionId must not be null");
         Objects.requireNonNull(now, "now must not be null");
         if (bidderId == null || bidderId.isBlank()) throw new IllegalArgumentException("bidderId must not be blank");
-        if (maximum < 1_000L) throw new IllegalArgumentException("maximum must be at least 1000");
+        WonAmount.require(maximum);
     }
 }
