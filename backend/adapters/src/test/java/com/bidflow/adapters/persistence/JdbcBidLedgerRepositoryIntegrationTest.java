@@ -130,6 +130,9 @@ class JdbcBidLedgerRepositoryIntegrationTest {
         BidSettlementCommand command = acceptedCommand(fixture);
 
         assertThat(repository.persist(command)).contains(DirectBidResultCode.ACCEPTED);
+        assertThat(jdbc.queryForObject("""
+                select count(*) from outbox_event where topic = 'search-state-event' and payload->>'auctionId' = ?
+                """, Integer.class, fixture.auctionId().toString())).isEqualTo(1);
 
         assertThat(jdbc.queryForObject("select status from bid_request where bid_request_id = ?", String.class, fixture.requestId())).isEqualTo("ACCEPTED");
         assertThat(jdbc.queryForMap("select current_price, current_winner_id, effective_winner_maximum, ends_at, version from auction where auction_id = ?", fixture.auctionId()))

@@ -67,6 +67,7 @@ public final class JdbcAuctionCloseRepository implements AuctionCloseRepository 
                 values (?, 'Auction', ?, 'bid-event', ?, ?, 'AuctionEnded', 1, cast(? as jsonb), ?)
                 """, ids.get(), auction.auctionId(), auction.auctionId().toString(), auction.auctionId().toString(),
                 endedPayload(auction, sold, nextVersion, now), Timestamp.from(now));
+        JdbcSearchStateOutbox.append(jdbc, auction.auctionId(), ids.get(), auction.auctionId().toString(), now);
     }
 
     private String endedPayload(ExpiredAuction auction, boolean sold, long version, Instant now) {
