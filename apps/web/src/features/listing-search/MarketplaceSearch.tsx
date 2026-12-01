@@ -30,6 +30,10 @@ export function MarketplaceSearch({ placement }: Readonly<{ placement: "home" | 
         setError(undefined);
       }} />}
     </Field>
-    <Button type="submit">검색</Button>
+    {header ? <Button type="submit" variant="ghost" className="site-header__search-submit" aria-label="검색">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true" focusable="false">
+        <circle cx="11" cy="11" r="6" /><path d="m16 16 4 4" />
+      </svg>
+    </Button> : <Button type="submit">검색</Button>}
   </form>;
 }

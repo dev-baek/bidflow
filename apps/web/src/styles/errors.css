@@ -1,6 +1,6 @@
 .error-panel {
   padding: var(--space-6);
-  border: 1px solid var(--color-divider);
+  border-block-start: var(--brand-stripe-mobile) solid var(--color-brand-stripe);
   border-radius: var(--radius-panel);
   background: var(--color-surface);
   overflow-wrap: anywhere;
