@@ -40,3 +40,5 @@
 | 로컬 전환·롤백 | 전환 전후 요청 목적지, 이전 커서 거절, Search 장애 시 503, 원본으로 최신화한 기존 경로 복원을 테스트한다. 기존 검색 소비자가 새 운영 경로와 함께 쓰지 않는지 확인한다. |
 
 구현은 위 순서대로 나누어 진행한다. `make verify`, `make verify-integration`과 로컬 Compose 검증을 실행하고, 실행 명령·통과 기준·실패 복구 결과를 보고서에 남긴다. 보고서에는 데이터 행의 비공개 필드나 인증값을 넣지 않는다.
+
+재구축(#434)은 [#447 Auction 공개 스냅샷 읽기](https://github.com/dev-baek/bidflow/issues/447) → [#448 Kafka 시작점·스냅샷 매니페스트](https://github.com/dev-baek/bidflow/issues/448) → [#449 후보 적재·재생·재시작](https://github.com/dev-baek/bidflow/issues/449) 순서다. #447의 읽기 기능만으로는 재생 기준을 보장하지 않으므로, #448에서 Kafka 경계 확보와 완료 파일 검증을 연결하기 전에는 독립 명령으로 노출하지 않는다.
