@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useMemo, useReducer, useRef, useState, type ChangeEvent, type FormEvent } from "react";
-import { Link, useLocation, useSearchParams } from "react-router-dom";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type ChangeEvent, type FormEvent, type MouseEvent } from "react";
+import { Link, useLocation, useNavigationType, useSearchParams } from "react-router-dom";
 import {
   createSearchState, readSearchFilters, searchCategories, searchParamsFrom, searchReducer,
-  searchSorts, searchStatuses, type SearchFilters, type SearchItem,
+  searchSorts, searchStatuses, type SearchFilters, type SearchItem, type SearchState,
 } from "../../features/listing-search/search-state";
 import { ApiError, createApiClient, joinApiUrl, type ApiClient } from "../../shared/api/api-client";
 import { Badge, StatusMessage } from "../../shared/ui/Feedback";
@@ -14,18 +14,30 @@ import { remainingTime } from "../../shared/auction-time";
 
 type ApiResponse = { items: SearchItem[]; nextCursor: string | null };
 const dateFormat = new Intl.DateTimeFormat("ko-KR", { timeZone: "UTC", dateStyle: "medium", timeStyle: "short", hourCycle: "h23" });
-export type ListingSearchPageProps = Readonly<{ apiBaseUrl: string; client?: ApiClient }>;
+type SearchReturn = Readonly<{ key: string; state: SearchState; scrollY: number; filtersOpen: boolean }>;
+export type SearchReturnSlot = { current?: SearchReturn };
+export type ListingSearchPageProps = Readonly<{ apiBaseUrl: string; client?: ApiClient; returnSlot?: SearchReturnSlot }>;
 
-export function ListingSearchPage({ apiBaseUrl, client }: ListingSearchPageProps) {
+export function ListingSearchPage({ apiBaseUrl, client, returnSlot }: ListingSearchPageProps) {
   const location = useLocation();
+  const navigationType = useNavigationType();
   const defaultClient = useMemo(() => createApiClient(apiBaseUrl, fetch), [apiBaseUrl]);
-  return <SearchResults key={location.key} search={location.search} apiBaseUrl={apiBaseUrl} client={client ?? defaultClient} />;
+  const previous = returnSlot?.current;
+  const restored = navigationType === "POP" && previous?.key === location.key ? previous : undefined;
+  return <SearchResults key={location.key} search={location.search} apiBaseUrl={apiBaseUrl} client={client ?? defaultClient}
+    restored={restored} saveReturn={returnSlot ? (state, filtersOpen) => {
+      returnSlot.current = { key: location.key, state, filtersOpen, scrollY: window.scrollY };
+    } : undefined} />;
 }
 
-function SearchResults({ search, apiBaseUrl, client }: { search: string; apiBaseUrl: string; client: ApiClient }) {
+function SearchResults({ search, apiBaseUrl, client, restored, saveReturn }: {
+  search: string; apiBaseUrl: string; client: ApiClient; restored?: SearchReturn;
+  saveReturn?: (state: SearchState, filtersOpen: boolean) => void;
+}) {
   const [, setSearchParams] = useSearchParams();
-  const [state, dispatch] = useReducer(searchReducer, search, value => createSearchState(readSearchFilters(new URLSearchParams(value))));
-  const [filtersOpen, setFiltersOpen] = useState(false);
+  const [state, dispatch] = useReducer(searchReducer, search, value =>
+    restored?.state ?? createSearchState(readSearchFilters(new URLSearchParams(value))));
+  const [filtersOpen, setFiltersOpen] = useState(restored?.filtersOpen ?? false);
   const [now, setNow] = useState(Date.now);
   const inFlight = useRef<symbol | undefined>(undefined);
   const load = useCallback(async (filters: SearchFilters, cursor?: string) => {
@@ -57,9 +69,13 @@ function SearchResults({ search, apiBaseUrl, client }: { search: string; apiBase
   }, [client]);
 
   useEffect(() => {
-    if (search) void load(readSearchFilters(new URLSearchParams(search)));
+    if (search && !restored) void load(readSearchFilters(new URLSearchParams(search)));
     return () => { inFlight.current = undefined; };
-  }, [load, search]);
+  }, [load, restored, search]);
+
+  useLayoutEffect(() => {
+    if (restored) window.scrollTo({ top: restored.scrollY, behavior: "instant" });
+  }, [restored]);
 
   const change = (field: keyof SearchFilters) => (event: ChangeEvent<HTMLInputElement | HTMLSelectElement>) => {
     inFlight.current = undefined;
@@ -85,6 +101,10 @@ function SearchResults({ search, apiBaseUrl, client }: { search: string; apiBase
   }, [hasItems]);
 
   const applied = readSearchFilters(new URLSearchParams(search));
+  const rememberResults = (event: MouseEvent<HTMLAnchorElement>) => {
+    if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    if (mode === "RESULTS" || mode === "ERROR") saveReturn?.(state, filtersOpen);
+  };
   const appliedConditions = search && searchParamsFrom(applied).params ? [
     applied.keyword && `검색어: ${applied.keyword}`,
     searchCategories[applied.categoryId as keyof typeof searchCategories],
@@ -140,7 +160,7 @@ function SearchResults({ search, apiBaseUrl, client }: { search: string; apiBase
             <div className="market-search__result-header">
               <div>
                 <h2 id="search-results-title">검색 결과</h2>
-                {hasItems && <p>표시 중 {items.length}개</p>}
+                {hasItems && <p>표시 중 {items.length}건</p>}
               </div>
               <div className="market-search__sort">
                 <Field id="search-sort" label="정렬">
@@ -158,8 +178,8 @@ function SearchResults({ search, apiBaseUrl, client }: { search: string; apiBase
             {mode === "LOADING" && <StatusMessage kind="loading">검색 중입니다.</StatusMessage>}
             {mode === "EMPTY" && <StatusMessage kind="empty">조건에 맞는 상품이 없습니다.</StatusMessage>}
             {mode === "ERROR" && <StatusMessage kind="error">{state.message ?? "검색 결과를 불러오지 못했습니다."}</StatusMessage>}
-            {hasItems && <ul className="market-search__list" role="list">
-              {items.map(item => <ResultCard key={item.productId} item={item} apiBaseUrl={apiBaseUrl} now={now} />)}
+            {hasItems && <ul className="market-search__list" role="list" aria-label="경매 상품">
+              {items.map(item => <ResultCard key={item.productId} item={item} apiBaseUrl={apiBaseUrl} now={now} onOpen={rememberResults} />)}
             </ul>}
             {(retry || nextCursor) && <div className="market-search__next">
               {retry && <Button variant="secondary" onClick={() => void load(filters, retry.cursor)}>다시 시도</Button>}
@@ -172,18 +192,22 @@ function SearchResults({ search, apiBaseUrl, client }: { search: string; apiBase
   );
 }
 
-function ResultCard({ item, apiBaseUrl, now }: Readonly<{ item: SearchItem; apiBaseUrl: string; now: number }>) {
+function ResultCard({ item, apiBaseUrl, now, onOpen }: Readonly<{
+  item: SearchItem; apiBaseUrl: string; now: number; onOpen: (event: MouseEvent<HTMLAnchorElement>) => void;
+}>) {
   const deadline = Date.parse(item.endsAt);
   const remaining = remainingTime(deadline, now);
   const status = Object.hasOwn(searchStatuses, item.status) ? searchStatuses[item.status as keyof typeof searchStatuses] : undefined;
   const category = Object.hasOwn(searchCategories, item.categoryId) ? searchCategories[item.categoryId as keyof typeof searchCategories] : undefined;
-  return <li className="market-search__card">
-    <AuctionPhoto
+  const photo = <AuctionPhoto
       src={item.hasThumbnail && item.auctionId
         ? joinApiUrl(apiBaseUrl, `/api/v1/auctions/${encodeURIComponent(item.auctionId)}/images/thumbnail`) : undefined}
-      alt={`${item.title} 대표 사진`} />
+      alt={`${item.title} 대표 사진`} />;
+  const name = <h3 className="market-search__title">{item.title}</h3>;
+  return <li className="market-search__card">
+    {item.auctionId ? <Link className="market-search__product" onClick={onOpen}
+      to={`/auctions/${encodeURIComponent(item.auctionId)}`} aria-label={item.title}>{photo}{name}</Link> : <>{photo}{name}</>}
     <div className="market-search__trade">
-      <h3>{item.auctionId ? <Link to={`/auctions/${encodeURIComponent(item.auctionId)}`}>{item.title}</Link> : item.title}</h3>
       <p className="market-search__price">현재가 <strong>{item.currentPrice.toLocaleString("ko-KR")}원</strong></p>
       {remaining && <p><span>{deadline > now ? `남은 시간 ${remaining}` : remaining}</span>
         <time dateTime={item.endsAt}>{dateFormat.format(deadline)} UTC</time></p>}

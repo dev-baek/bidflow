@@ -2,6 +2,7 @@ import { expect, test, type Locator, type Page } from "@playwright/test";
 import { auctionPhoto, auctionPhotoWidth } from "../e2e-fixtures/auction-photo";
 
 const title = "회귀 테스트 카메라";
+const comparisonKeyword = "빈티지 디지털 카메라";
 const auction = {
   productId: "photo-fixture", auctionId: "test-camera", title, categoryId: "DIGITAL",
   currentPrice: 32_000, status: "ACTIVE", endsAt: "2026-12-01T12:30:00Z",
@@ -10,6 +11,16 @@ const auction = {
 
 async function fixture(page: Page) {
   await page.clock.setFixedTime(new Date("2026-12-01T12:12:00Z"));
+  const comparisonAuctions = Array.from({ length: 100 }, (_, index) => ({
+    ...auction,
+    productId: `camera-${index + 1}`,
+    auctionId: `camera-${index + 1}`,
+    title: `${comparisonKeyword} ${index + 1}번${index === 1 ? " 스트랩과 정품 케이스 포함" : ""}`,
+    currentPrice: 30_000 + index * 500,
+    endsAt: new Date(Date.parse(auction.endsAt) + index * 60_000).toISOString(),
+    hasThumbnail: index !== 4,
+  }));
+  const comparisonCursors: Array<string | null> = [];
   let searchUnavailable = true;
   await page.routeWebSocket("**/ws", socket => {
     socket.onMessage(frame => {
@@ -20,10 +31,24 @@ async function fixture(page: Page) {
     const url = new URL(route.request().url());
     if (url.pathname === "/api/v1/listings/search") {
       const q = url.searchParams.get("q");
+      if (q === comparisonKeyword) {
+        const cursor = url.searchParams.get("cursor");
+        comparisonCursors.push(cursor);
+        const offset = cursor ? Number(cursor) : 0;
+        return route.fulfill({ json: {
+          items: comparisonAuctions.slice(offset, offset + 20),
+          nextCursor: offset + 20 < comparisonAuctions.length ? String(offset + 20) : null,
+        } });
+      }
       if (q === "재시도" && searchUnavailable) {
         return route.fulfill({ status: 503, json: {} });
       }
       return route.fulfill({ json: { items: q === "빈 결과" ? [] : [auction], nextCursor: null } });
+    }
+    const matchedAuction = comparisonAuctions.find(item => url.pathname === `/api/v1/auctions/${item.auctionId}`);
+    if (matchedAuction) return route.fulfill({ json: matchedAuction });
+    if (/^\/api\/v1\/auctions\/camera-\d+\/images\/thumbnail$/.test(url.pathname)) {
+      return route.fulfill({ contentType: auctionPhoto.mimeType, body: auctionPhoto.buffer });
     }
     if (url.pathname === "/api/v1/auctions/test-camera") return route.fulfill({ json: auction });
     if (url.pathname === "/api/v1/auctions/test-camera/images") return route.fulfill({ json: { imageIds: ["front", "back"] } });
@@ -32,7 +57,7 @@ async function fixture(page: Page) {
     }
     return route.fulfill({ status: url.pathname.endsWith("/failed") ? 503 : 404, json: {} });
   });
-  return { recoverSearch: () => { searchUnavailable = false; } };
+  return { recoverSearch: () => { searchUnavailable = false; }, comparisonCursors };
 }
 
 async function noHorizontalOverflow(page: Page) {
@@ -68,7 +93,7 @@ for (const width of [320, 390, 768, 1280]) {
     const titleLink = page.getByRole("link", { name: title });
     await expect(titleLink).toBeVisible();
     await noHorizontalOverflow(page);
-    if (width < 768) {
+    if (width < 900) {
       const toggle = page.getByRole("button", { name: "검색 조건", exact: true });
       await expect(page.getByLabel("카테고리")).toBeHidden();
       await toggle.press("Enter");
@@ -134,6 +159,72 @@ for (const width of [320, 390, 768, 1280]) {
     await noHorizontalOverflow(page);
   });
 }
+
+const comparisonQuery = "/listings?" + new URLSearchParams({ q: comparisonKeyword, categoryId: "DIGITAL", sort: "PRICE_ASC" });
+
+for (const [width, columns] of [[320, 2], [390, 2], [899, 2], [900, 3], [1199, 3], [1200, 4], [1280, 4]]) {
+  test(`${width}px: 여러 출품의 사진·가격·마감을 비교할 수 있다`, async ({ page }, testInfo) => {
+    await page.setViewportSize({ width, height: 900 });
+    await fixture(page);
+    await page.goto(comparisonQuery);
+    const results = page.getByRole("list", { name: "경매 상품" });
+    const cards = results.getByRole("listitem");
+    await expect(cards).toHaveCount(20);
+    await expect(page.getByText("표시 중 20건")).toBeVisible();
+    await noHorizontalOverflow(page);
+    const firstRow = await cards.evaluateAll(elements => {
+      const top = elements[0].getBoundingClientRect().top;
+      return elements.filter(element => element.getBoundingClientRect().top === top).length;
+    });
+    expect(firstRow).toBe(columns);
+    await expect(cards.first().getByRole("img")).toHaveJSProperty("naturalWidth", auctionPhotoWidth);
+    const photo = (await cards.first().getByRole("img").boundingBox())!;
+    const placeholder = (await cards.nth(4).getByText("사진 없음").locator("..").boundingBox())!;
+    expect(photo.width).toBeCloseTo(photo.height, 0);
+    expect(placeholder.width).toBeCloseTo(placeholder.height, 0);
+    expect((await cards.first().getByText("30,000원").boundingBox())!.y)
+      .toBeCloseTo((await cards.nth(1).getByText("30,500원").boundingBox())!.y, 0);
+    if (columns === 4) {
+      await expect(cards.nth(3).getByText("남은 시간 21분")).toBeInViewport();
+    }
+    if (width === 390 || width === 1280) {
+      await testInfo.attach(`search-${width}`, {
+        body: await page.screenshot({ type: "jpeg", quality: 85 }),
+        contentType: "image/jpeg",
+      });
+    }
+  });
+}
+
+test("상세에서 뒤로 가면 정렬·필터·다음 결과·읽던 위치가 복구된다", async ({ page }) => {
+  const { comparisonCursors } = await fixture(page);
+  await page.goto(comparisonQuery);
+  await page.getByRole("button", { name: "다음 결과" }).click();
+  await expect(page.getByText("표시 중 40건")).toBeVisible();
+  const requestsBeforeDetail = [...comparisonCursors];
+  expect(requestsBeforeDetail.at(-1)).toBe("20");
+  const itemTitle = `${comparisonKeyword} 32번`;
+  const item = page.getByRole("link", { name: itemTitle });
+  await item.scrollIntoViewIfNeeded();
+  const scrollY = await page.evaluate(() => window.scrollY);
+  expect(scrollY).toBeGreaterThan(0);
+  await item.click();
+  await expect(page.getByRole("heading", { name: itemTitle })).toBeVisible();
+  await page.goBack();
+  await expect(page.getByText("표시 중 40건")).toBeVisible();
+  await expect(page.getByLabel("정렬", { exact: true })).toHaveValue("PRICE_ASC");
+  expect(new URL(page.url()).searchParams.get("categoryId")).toBe("DIGITAL");
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(scrollY);
+  await expect(item).toBeInViewport();
+  expect(comparisonCursors).toEqual(requestsBeforeDetail);
+  const next = page.getByRole("button", { name: "다음 결과" });
+  for (const count of [60, 80, 100]) {
+    await next.click();
+    await expect(page.getByText(`표시 중 ${count}건`)).toBeVisible();
+  }
+  await expect(next).toHaveCount(0);
+  expect(comparisonCursors.slice(requestsBeforeDetail.length)).toEqual(["40", "60", "80"]);
+});
 
 test("공통 헤더에서 Enter로 검색해도 기존 검색 경로를 사용한다", async ({ page }) => {
   await fixture(page);

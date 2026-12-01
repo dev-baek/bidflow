@@ -1,7 +1,7 @@
 import { createBrowserRouter, useParams } from "react-router-dom";
 import { HomePage } from "../pages/home/HomePage";
 import { ListingCreatePage } from "../pages/listing-create/ListingCreatePage";
-import { ListingSearchPage } from "../pages/listing-search/ListingSearchPage";
+import { ListingSearchPage, type SearchReturnSlot } from "../pages/listing-search/ListingSearchPage";
 import { NotFoundPage } from "../pages/not-found/NotFoundPage";
 import { LoginPage } from "../pages/auth/LoginPage";
 import { CognitoCallbackPage } from "../pages/auth/CognitoCallbackPage";
@@ -11,6 +11,7 @@ import { useAuth } from "../features/auth/auth-context";
 import { SiteLayout } from "./SiteLayout";
 
 export function createAppRouter(apiBaseUrl: string, wsBaseUrl: string) {
+  const searchReturn: SearchReturnSlot = {};
   return createBrowserRouter([
     {
       path: "/login",
@@ -21,7 +22,7 @@ export function createAppRouter(apiBaseUrl: string, wsBaseUrl: string) {
       element: <SiteLayout />,
       children: [
         { path: "/", element: <HomePage /> },
-        { path: "/listings", element: <ListingSearchPage apiBaseUrl={apiBaseUrl} /> },
+        { path: "/listings", element: <ListingSearchPage apiBaseUrl={apiBaseUrl} returnSlot={searchReturn} /> },
         { path: "/auctions/:auctionId", element: <AuctionDetailRoute apiBaseUrl={apiBaseUrl} wsBaseUrl={wsBaseUrl} /> },
         { element: <RequireAuthenticated />, children: [
           { path: "/listings/new", element: <ListingCreateRoute apiBaseUrl={apiBaseUrl} /> },
