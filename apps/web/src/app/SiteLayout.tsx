@@ -14,15 +14,17 @@ export function SiteLayout() {
     <header className="site-header">
       <div className="ui-page site-header__inner">
         <BrandLink />
-        {!home && !listingSearch && <MarketplaceSearch key={key} placement="header" />}
         <nav aria-label="주 메뉴" className="site-header__nav">
           <NavLink to="/" end>홈</NavLink>
           {auctionDetail ? <Link to="/listings" aria-current="location">경매</Link> : <NavLink to="/listings" end>경매</NavLink>}
-          <NavLink to="/listings/new" end>상품 등록</NavLink>
         </nav>
-        {state.mode === "AUTHENTICATED"
-          ? <Button variant="ghost" onClick={signOut}>로그아웃</Button>
-          : <Link className="site-header__login" to="/login">로그인</Link>}
+        {!home && !listingSearch && <MarketplaceSearch key={key} placement="header" />}
+        <div className="site-header__actions">
+          {state.mode === "AUTHENTICATED"
+            ? <Button variant="ghost" onClick={signOut}>로그아웃</Button>
+            : <Link className="site-header__login" to="/login">로그인</Link>}
+          <NavLink className="ui-button ui-button--primary" to="/listings/new" end>상품 등록</NavLink>
+        </div>
       </div>
     </header>
     <Outlet />

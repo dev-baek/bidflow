@@ -29,7 +29,9 @@ test('control and typography sizes match the design contract without duplicate d
     'control-height-sm': '2.25rem', 'control-height-md': '2.75rem',
     'control-height-lg': '3.25rem', 'input-min-height': 'var(--control-height-md)',
     'touch-target-min': 'var(--control-height-md)', 'type-body-size': '1rem',
-    'type-body-leading': '1.5rem', 'layout-max': '75rem',
+    'type-body-leading': '1.5rem', 'layout-max': '90rem',
+    'color-page': '#ffffff', 'color-action': '#171a1f', 'color-brand-stripe': '#153cfa',
+    'brand-stripe-mobile': '0.25rem', 'brand-stripe-desktop': '0.375rem',
   })) {
     assert.equal(tokens.get(key), value, key);
   }

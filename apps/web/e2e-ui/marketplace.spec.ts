@@ -80,6 +80,16 @@ for (const width of [320, 390, 768, 1280]) {
       await toggle.press("Space");
     }
     await titleLink.press("Enter");
+    const header = page.getByRole("banner");
+    await expect(header).toHaveCSS("border-top-width", width < 768 ? "4px" : "6px");
+    const headerSearch = header.getByRole("search", { name: "전체 경매 검색" });
+    const headerInput = headerSearch.getByRole("searchbox");
+    const headerSubmit = headerSearch.getByRole("button", { name: "검색" });
+    await headerInput.focus();
+    await page.keyboard.press("Tab");
+    await visibleFocus(headerSubmit);
+    expect((await headerSubmit.boundingBox())!.width).toBeGreaterThanOrEqual(44);
+    expect(await headerInput.evaluate(input => getComputedStyle(input).borderTopLeftRadius)).toBe("9999px");
     const gallery = page.getByRole("region", { name: "출품 사진" });
     const summary = page.getByRole("region", { name: "경매 정보" });
     await expect(gallery.getByRole("img", { name: `${title} 사진 1` })).toHaveJSProperty("naturalWidth", auctionPhotoWidth);
@@ -106,10 +116,11 @@ for (const width of [320, 390, 768, 1280]) {
     await summary.getByRole("link", { name: "로그인하고 입찰하기" }).press("Enter");
     const actor = page.getByLabel("로컬 개발자 ID");
     await expect(actor).toBeVisible();
+    await expect(page.getByRole("banner")).toHaveCSS("border-top-width", width < 768 ? "4px" : "6px");
     await noHorizontalOverflow(page);
     await actor.fill("ui-fixture-seller");
     await actor.press("Enter");
-    await page.getByRole("navigation", { name: "주 메뉴" }).getByRole("link", { name: "상품 등록" }).click();
+    await page.getByRole("banner").getByRole("link", { name: "상품 등록" }).click();
     await expect(page.getByRole("heading", { name: "상품 등록" })).toBeVisible();
     await noHorizontalOverflow(page);
     await page.getByRole("button", { name: "상품 등록", exact: true }).press("Enter");
@@ -123,6 +134,18 @@ for (const width of [320, 390, 768, 1280]) {
     await noHorizontalOverflow(page);
   });
 }
+
+test("공통 헤더에서 Enter로 검색해도 기존 검색 경로를 사용한다", async ({ page }) => {
+  await fixture(page);
+  await page.goto("/unknown");
+  const search = page.getByRole("search", { name: "전체 경매 검색" });
+  const input = search.getByRole("searchbox");
+  await input.fill("카메라 + 렌즈");
+  await input.press("Enter");
+  await expect(page.getByRole("heading", { name: "상품 검색" })).toBeVisible();
+  expect(new URL(page.url()).searchParams.get("q")).toBe("카메라 + 렌즈");
+  await expect(page.getByRole("searchbox")).toHaveCount(1);
+});
 
 test("검색 빈 결과·일시 실패, 상세 404·일시 실패를 구분한다", async ({ page }) => {
   const { recoverSearch } = await fixture(page);

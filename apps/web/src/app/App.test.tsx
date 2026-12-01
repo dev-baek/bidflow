@@ -56,6 +56,7 @@ describe("App", () => {
     render(<App configResult={validConfig} />);
     const header = within(screen.getByRole("banner"));
     const search = header.getByRole("search", { name: "전체 경매 검색" });
+    expect(within(search).getByRole("button", { name: "검색" })).toHaveClass("site-header__search-submit");
     fireEvent.change(within(search).getByRole("searchbox"), { target: { value: "가".repeat(101) } });
     fireEvent.submit(search);
     expect(within(search).getByRole("alert")).toHaveTextContent("100자 이하");
@@ -71,7 +72,9 @@ describe("App", () => {
     render(<App configResult={validConfig} />);
     const nav = within(screen.getByRole("navigation", { name: "주 메뉴" }));
     expect(nav.getByRole("link", { name: "경매" })).toHaveAttribute("aria-current", "page");
-    fireEvent.click(nav.getByRole("link", { name: "상품 등록" }));
+    const sell = within(screen.getByRole("banner")).getByRole("link", { name: "상품 등록" });
+    expect(sell).toHaveClass("ui-button--primary");
+    fireEvent.click(sell);
     expect(await screen.findByText("상품을 등록하려면 먼저 로그인해 주세요.")).toBeVisible();
     expect(screen.queryByRole("navigation", { name: "주 메뉴" })).not.toBeInTheDocument();
   });
