@@ -22,9 +22,17 @@ async function fixture(page: Page) {
   }));
   const comparisonCursors: Array<string | null> = [];
   let searchUnavailable = true;
+  const subscriptions = new Map<string, (payload: unknown) => void>();
   await page.routeWebSocket("**/ws", socket => {
     socket.onMessage(frame => {
-      if (String(frame).startsWith("CONNECT\n")) socket.send("CONNECTED\nversion:1.2\nheart-beat:0,0\n\n\0");
+      const text = String(frame);
+      if (text.startsWith("CONNECT\n")) socket.send("CONNECTED\nversion:1.2\nheart-beat:0,0\n\n\0");
+      if (text.startsWith("SUBSCRIBE\n")) {
+        const destination = /^destination:(.+)$/m.exec(text)?.[1];
+        const id = /^id:(.+)$/m.exec(text)?.[1];
+        if (destination && id) subscriptions.set(destination, payload =>
+          socket.send(`MESSAGE\ndestination:${destination}\nsubscription:${id}\nmessage-id:fixture\n\n${JSON.stringify(payload)}\0`));
+      }
     });
   });
   await page.route("**/api/v1/**", async route => {
@@ -57,7 +65,7 @@ async function fixture(page: Page) {
     }
     return route.fulfill({ status: url.pathname.endsWith("/failed") ? 503 : 404, json: {} });
   });
-  return { recoverSearch: () => { searchUnavailable = false; }, comparisonCursors };
+  return { recoverSearch: () => { searchUnavailable = false; }, comparisonCursors, subscriptions };
 }
 
 async function noHorizontalOverflow(page: Page) {
@@ -124,6 +132,10 @@ for (const width of [320, 390, 768, 1280]) {
     const photoBox = (await gallery.boundingBox())!;
     const tradeBox = (await summary.boundingBox())!;
     expect(width < 1024 ? photoBox.y < tradeBox.y : photoBox.x < tradeBox.x && photoBox.y === tradeBox.y).toBe(true);
+    const priceBox = (await summary.getByText("32,000원").boundingBox())!;
+    const deadlineBox = (await summary.getByText("남은 시간 18분").boundingBox())!;
+    const actionBox = (await summary.getByRole("link", { name: "로그인하고 입찰하기" }).boundingBox())!;
+    expect(priceBox.y < deadlineBox.y && deadlineBox.y < actionBox.y).toBe(true);
     await noHorizontalOverflow(page);
     await gallery.getByRole("button", { name: "사진 1 보기" }).focus();
     await page.keyboard.press("Tab");
@@ -159,6 +171,98 @@ for (const width of [320, 390, 768, 1280]) {
     await noHorizontalOverflow(page);
   });
 }
+
+test("입찰 재시도·승인·거절과 공개 종료·개인 낙찰 결과를 구분한다", async ({ page }, testInfo) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  const { subscriptions } = await fixture(page);
+  let snapshot = { ...auction, outcome: null as string | null, finalPrice: null as number | null };
+  const bidRequests: Array<{ key: string | null; actor: string | null; body: unknown }> = [];
+  await page.route("**/api/v1/auctions/test-camera", route => route.fulfill({ json: snapshot }));
+  await page.route("**/api/v1/auctions/test-camera/bid-requests", async route => {
+    const request = route.request();
+    bidRequests.push({
+      key: await request.headerValue("Idempotency-Key"),
+      actor: await request.headerValue("X-Actor-Id"),
+      body: request.postDataJSON(),
+    });
+    return bidRequests.length === 1 ? route.fulfill({ status: 503, json: {} })
+      : route.fulfill({ status: 202, json: { bidRequestId: `bid-${bidRequests.length}`, status: "RECEIVED" } });
+  });
+  let outcomeAvailable = false;
+  await page.route("**/api/v1/me/auctions/test-camera/outcome", async route => {
+    expect(await route.request().headerValue("X-Actor-Id")).toBe("ui-fixture-bidder");
+    return outcomeAvailable ? route.fulfill({ json: { auctionId: auction.auctionId, outcome: "WON" } })
+      : route.fulfill({ status: 503, json: {} });
+  });
+
+  await page.goto("/login");
+  const actor = page.getByLabel("로컬 개발자 ID");
+  await actor.fill("ui-fixture-bidder");
+  await actor.press("Enter");
+  await expect(page).toHaveURL(/\/$/);
+  await page.getByRole("search", { name: "홈 상품 검색" }).getByRole("searchbox").press("Enter");
+  await page.getByRole("link", { name: title }).click();
+  const info = page.getByRole("region", { name: "경매 정보" });
+  const form = info.getByRole("form", { name: "입찰 요청" });
+  const amount = form.getByLabel("입찰 금액");
+  const feedback = form.getByRole("region", { name: "내 입찰 요청 상태" });
+  const privateDestination = "/user/queue/bid-results";
+  const publicDestination = "/topic/auctions/test-camera";
+  await expect.poll(() => subscriptions.has(privateDestination) && subscriptions.has(publicDestination)).toBe(true);
+  const publishBid = (id: string, decision: "ACCEPTED" | "REJECTED", reason: string | null) =>
+    subscriptions.get(privateDestination)!({
+      type: "bid.result", auctionId: auction.auctionId, bidRequestId: id, decision, reason,
+      auctionVersion: snapshot.auctionVersion, currentPrice: snapshot.currentPrice, endsAt: snapshot.endsAt,
+      isHighestBidder: decision === "ACCEPTED",
+    });
+  const submit = async () => {
+    await form.getByRole("button", { name: "입찰 내용 확인" }).click();
+    await expect(form.getByRole("heading", { name: "제출할 입찰" })).toBeFocused();
+    await form.getByRole("button", { name: "입찰 요청" }).click();
+  };
+
+  await amount.fill("35000");
+  await submit();
+  await expect(feedback.getByRole("alert")).toContainText("같은 내용으로 다시 시도");
+  await expect(amount).toHaveValue("35000");
+  await submit();
+  await expect(feedback.getByRole("status")).toContainText("요청 번호: bid-2");
+  expect(bidRequests[0]).toEqual(bidRequests[1]);
+  expect(bidRequests[1]).toMatchObject({ actor: "ui-fixture-bidder", body: { bidKind: "DIRECT", amount: 35000 } });
+  expect(bidRequests[1].key).toBeTruthy();
+  publishBid("bid-2", "ACCEPTED", null);
+  await expect(feedback.getByRole("status")).toContainText("이 요청 처리 당시 최고 입찰자였습니다.");
+  await expect(info.getByText("32,000원")).toBeVisible();
+
+  snapshot = { ...snapshot, currentPrice: 35000, auctionVersion: 4, endsAt: "2026-12-01T12:35:00Z" };
+  subscriptions.get(publicDestination)!({ type: "auction.updated", auctionId: auction.auctionId, auctionVersion: 4 });
+  await expect(info.getByText("35,000원")).toBeVisible();
+  await expect(info.locator("time")).toHaveAttribute("datetime", snapshot.endsAt);
+
+  await amount.fill("34000");
+  await submit();
+  await expect(feedback.getByRole("status")).toContainText("요청 번호: bid-3");
+  expect(bidRequests[2].key).not.toBe(bidRequests[1].key);
+  publishBid("bid-3", "REJECTED", "BID_TOO_LOW");
+  await expect(feedback.getByRole("alert")).toContainText("입찰 금액이 낮습니다.");
+
+  snapshot = { ...snapshot, status: "ENDED", outcome: "SOLD", finalPrice: 35000, auctionVersion: 5 };
+  subscriptions.get(publicDestination)!({ type: "auction.ended", auctionId: auction.auctionId, auctionVersion: 5 });
+  await expect(form).toHaveCount(0);
+  const publicResult = info.getByRole("region", { name: "공개 경매 결과" });
+  const myResult = info.getByRole("region", { name: "본인 입찰 결과" });
+  await expect(publicResult).toContainText("낙찰 · 35,000원");
+  await expect(myResult.getByRole("alert")).toContainText("본인 결과를 불러오지 못했습니다.");
+  outcomeAvailable = true;
+  await myResult.getByRole("button", { name: "본인 결과 재조회" }).click();
+  await expect(myResult).toContainText("내가 낙찰받았습니다.");
+  await expect(publicResult).not.toContainText("내가 낙찰받았습니다.");
+  await noHorizontalOverflow(page);
+  await testInfo.attach("detail-result-1280", {
+    body: await page.screenshot({ type: "jpeg", quality: 85 }),
+    contentType: "image/jpeg",
+  });
+});
 
 const comparisonQuery = "/listings?" + new URLSearchParams({ q: comparisonKeyword, categoryId: "DIGITAL", sort: "PRICE_ASC" });
 

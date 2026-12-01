@@ -83,12 +83,12 @@ function AuctionDetailContent({ auctionId, apiBaseUrl, wsBaseUrl, client, localA
     <div className="auction-detail__workspace">
       {detail.hasThumbnail
         ? <AuctionPhotos detail={detail} client={resolvedClient} apiBaseUrl={apiBaseUrl} />
-        : <div className="auction-detail__gallery"><AuctionPhoto alt={detail.title} /></div>}
+        : <section className="auction-detail__gallery" aria-label="출품 사진"><AuctionPhoto alt={detail.title} /></section>}
       <section className="auction-detail__trade" aria-label="경매 정보">
         <dl className="auction-summary">
           <div><dt>현재가</dt><dd className="auction-detail__price">{detail.currentPrice.toLocaleString("ko-KR")}원</dd></div>
-          <div><dt>경매 상태</dt><dd data-auction-status={detail.status}><Badge tone={status?.tone}>{status?.text ?? "상태 확인 불가"}</Badge></dd></div>
-          <div><dt>마감 시각</dt><dd><AuctionDeadline endsAt={detail.endsAt} showRemaining={detail.status === "ACTIVE" || detail.status === "SCHEDULED"} /></dd></div>
+          <div className="auction-summary__status"><dt>경매 상태</dt><dd data-auction-status={detail.status}><Badge tone={status?.tone}>{status?.text ?? "상태 확인 불가"}</Badge></dd></div>
+          <div className="auction-summary__deadline"><dt>마감 시각</dt><dd><AuctionDeadline endsAt={detail.endsAt} showRemaining={detail.status === "ACTIVE" || detail.status === "SCHEDULED"} /></dd></div>
         </dl>
         {credential && reconnecting && <StatusMessage kind="warning">실시간 연결을 다시 시도하고 있어요.</StatusMessage>}
         {state.refreshFailed && <div className="auction-detail-message">
@@ -98,14 +98,19 @@ function AuctionDetailContent({ auctionId, apiBaseUrl, wsBaseUrl, client, localA
         <div className="auction-detail__actions">
           {detail.status !== "ENDED" && detail.status !== "CANCELLED" && exceedsBidCeiling(detail.currentPrice) &&
             <StatusMessage kind="warning">최대 금액 범위 안에서 더 이상 입찰할 수 없어요.</StatusMessage>}
-          {detail.status === "ENDED" ? <StatusMessage kind={detail.outcome === "SOLD" ? "success" : "empty"}>{outcome}</StatusMessage>
-            : detail.status === "CANCELLED" ? <StatusMessage kind="warning">취소된 경매입니다.</StatusMessage>
+          {detail.status === "ENDED" || detail.status === "CANCELLED" ?
+            <section className="auction-result" aria-labelledby="public-auction-result-title">
+              <h2 id="public-auction-result-title">공개 경매 결과</h2>
+              <StatusMessage kind={detail.status === "CANCELLED" ? "warning" : detail.outcome === "SOLD" ? "success" : "empty"}>
+                {detail.status === "CANCELLED" ? "취소된 경매입니다." : outcome}
+              </StatusMessage>
+            </section>
             : credential ? <BidRequestForm key={actorId} auctionId={auctionId} actorId={actorId} client={protectedClient}
               settlement={bidResult} bidUnavailable={exceedsBidCeiling(detail.currentPrice)} />
             : <a className="ui-button ui-button--primary ui-button--md" href="/login">로그인하고 입찰하기</a>}
-          {credential && detail.status === "ENDED" && detail.outcome === "SOLD" &&
-            <PrivateAuctionOutcome key={actorId} auctionId={auctionId} actorId={actorId} client={protectedClient} />}
         </div>
+        {credential && detail.status === "ENDED" && detail.outcome === "SOLD" &&
+          <PrivateAuctionOutcome key={actorId} auctionId={auctionId} actorId={actorId} client={protectedClient} />}
       </section>
     </div>
   </section></PageLayout>;

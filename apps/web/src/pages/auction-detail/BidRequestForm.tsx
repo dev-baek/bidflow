@@ -87,13 +87,18 @@ export function BidRequestForm({ auctionId, actorId, client, settlement, bidUnav
       <p>{kinds[state.kind]} · <strong>{amount?.toLocaleString("ko-KR")}원</strong></p>
       <p>{state.kind === "AUTO_MAX" ? "입력한 한도와 실제 현재가는 다를 수 있어요." : "입력한 금액 그대로 직접 입찰을 요청해요."}</p>
     </section>}
-    {state.mode === "RECEIVED" &&
-      <StatusMessage kind="loading">{`입찰 요청을 접수했습니다. 요청 번호: ${state.bidRequestId} · 아직 입찰 결과가 확정되지 않았어요.`}</StatusMessage>}
-    {state.mode === "SETTLED" && state.settlement?.decision === "ACCEPTED" &&
-      <StatusMessage kind="success">{`입찰이 승인되었습니다. ${state.settlement.isHighestBidder ? "이 요청 처리 당시 최고 입찰자였습니다." : "이 요청 처리 당시 최고 입찰자가 아니었습니다."}`}</StatusMessage>}
-    {state.mode === "SETTLED" && state.settlement?.decision === "REJECTED" &&
-      <StatusMessage kind="error">{`입찰이 거절되었습니다.${rejection ? ` ${rejection}` : ""}`}</StatusMessage>}
-    {state.mode === "ERROR" && <StatusMessage kind="error">입찰 요청의 접수 여부를 확인하지 못했어요. 같은 내용으로 다시 시도할 수 있습니다.</StatusMessage>}
+    {(state.mode === "RECEIVED" || state.mode === "SETTLED" || state.mode === "ERROR") &&
+      <section className="auction-result" aria-labelledby="bid-request-status-title">
+        <h3 id="bid-request-status-title">내 입찰 요청 상태</h3>
+        {state.mode === "RECEIVED" &&
+          <StatusMessage kind="loading">{`입찰 요청을 접수했습니다. 요청 번호: ${state.bidRequestId} · 아직 입찰 결과가 확정되지 않았어요.`}</StatusMessage>}
+        {state.mode === "SETTLED" && state.settlement?.decision === "ACCEPTED" &&
+          <StatusMessage kind="success">{`입찰이 승인되었습니다. ${state.settlement.isHighestBidder ? "이 요청 처리 당시 최고 입찰자였습니다." : "이 요청 처리 당시 최고 입찰자가 아니었습니다."}`}</StatusMessage>}
+        {state.mode === "SETTLED" && state.settlement?.decision === "REJECTED" &&
+          <StatusMessage kind="error">{`입찰이 거절되었습니다.${rejection ? ` ${rejection}` : ""}`}</StatusMessage>}
+        {state.mode === "ERROR" &&
+          <StatusMessage kind="error">입찰 요청의 접수 여부를 확인하지 못했어요. 같은 내용으로 다시 시도할 수 있습니다.</StatusMessage>}
+      </section>}
     <div className="bid-request-form__buttons">
       {reviewing && <Button variant="secondary" onClick={() => { refocusAmount.current = true; dispatch({ type: "REVIEW_CANCELLED" }); }}>수정하기</Button>}
       <Button type="submit" disabled={bidUnavailable} pendingLabel={submitting ? "요청 보내는 중…" : undefined}>{reviewing ? "입찰 요청" : "입찰 내용 확인"}</Button>
