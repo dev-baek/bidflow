@@ -94,9 +94,12 @@ describe("AuctionDetailPage", () => {
     render(<AuctionDetailPage auctionId="auction-1" apiBaseUrl="http://api" wsBaseUrl="ws://api" client={client} />);
     expect(screen.getByRole("status")).toHaveTextContent("불러오는 중");
     expect(await screen.findByRole("heading", { name: "카메라" })).toBeInTheDocument();
-    expect(screen.getByText("21,000원")).toBeInTheDocument();
-    expect(screen.getByText("진행 중")).toHaveClass("ui-badge");
-    expect(screen.getByText(/2030/).closest("time")).toHaveAttribute("datetime", detail.endsAt);
+    const info = within(screen.getByRole("region", { name: "경매 정보" }));
+    expect(info.getByText("21,000원")).toBeVisible();
+    expect(info.getByText("진행 중")).toHaveClass("ui-badge");
+    expect(info.getByText(/2030/).closest("time")).toHaveAttribute("datetime", detail.endsAt);
+    expect(info.getByRole("link", { name: "로그인하고 입찰하기" })).toBeVisible();
+    expect(screen.getByRole("region", { name: "출품 사진" })).toHaveTextContent("사진 없음");
   });
 
   it("shows a distinct not-found state", async () => {
@@ -132,7 +135,9 @@ describe("AuctionDetailPage", () => {
     expect(page.getByText("본인 결과를 조회하고 있습니다.")).toBeVisible();
     await act(async () => { rejectLookup(new ApiError(503)); });
     expect(await page.findByRole("alert")).toHaveTextContent("본인 결과를 불러오지 못했습니다.");
-    expect(page.getByText("낙찰 · 21,000원")).toBeVisible();
+    const publicResult = within(page.getByRole("region", { name: "공개 경매 결과" }));
+    expect(publicResult.getByText("낙찰 · 21,000원")).toBeVisible();
+    expect(publicResult.queryByText("본인 결과를 불러오지 못했습니다.")).not.toBeInTheDocument();
     fireEvent.click(page.getByRole("button", { name: "본인 결과 재조회" }));
     expect(await page.findByRole("link", { name: "다시 로그인" })).toHaveAttribute("href", "/login");
     expect(outcome.mock.calls).toEqual([

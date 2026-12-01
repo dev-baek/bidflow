@@ -35,7 +35,7 @@ export function PrivateAuctionOutcome({ auctionId, actorId, client }: Props) {
     return () => { active = false; };
   }, [actorId, attempt, auctionId, client]);
 
-  return <section className="auction-private-result" aria-labelledby="auction-private-result-title">
+  return <section className="auction-result auction-result--private" aria-labelledby="auction-private-result-title">
     <h2 id="auction-private-result-title">본인 입찰 결과</h2>
     {result.status === "LOADING" && <StatusMessage kind="loading">본인 결과를 조회하고 있습니다.</StatusMessage>}
     {result.status === "READY" && <StatusMessage kind={result.outcome === "WON" ? "success" : "empty"}>{messages[result.outcome]}</StatusMessage>}

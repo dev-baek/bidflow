@@ -49,7 +49,8 @@ describe("BidRequestForm", () => {
     await form.findByText(/요청 번호: rejected/);
     rerender(<BidRequestForm auctionId="auction-1" actorId="bidder" client={client}
       settlement={{ bidRequestId: "rejected", decision: "REJECTED", isHighestBidder: true, reason: "BID_TOO_LOW" }} />);
-    expect(await form.findByRole("alert")).toHaveTextContent("입찰이 거절되었습니다. 입찰 금액이 낮습니다.");
+    const feedback = within(await form.findByRole("region", { name: "내 입찰 요청 상태" }));
+    expect(feedback.getByRole("alert")).toHaveTextContent("입찰이 거절되었습니다. 입찰 금액이 낮습니다.");
     expect(form.queryByText(/입찰이 승인되었습니다|처리 당시|현재 최고 입찰자/)).not.toBeInTheDocument();
   });
 
