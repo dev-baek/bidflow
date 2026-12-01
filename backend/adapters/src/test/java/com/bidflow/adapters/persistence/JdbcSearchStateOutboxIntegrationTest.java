@@ -19,8 +19,12 @@ import com.bidflow.event.EventContractValidator;
 import com.bidflow.event.EventEnvelope;
 import com.bidflow.event.SearchStateEvent;
 import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import java.sql.SQLException;
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -46,10 +50,12 @@ class JdbcSearchStateOutboxIntegrationTest {
     private static final ObjectMapper MAPPER = new ObjectMapper();
     private static final UUID LEGACY_PRODUCT = UUID.randomUUID();
     private static JdbcTemplate jdbc;
+    private static DriverManagerDataSource dataSource;
     private static TransactionTemplate transaction;
 
     @BeforeAll static void migrate() {
         var ds = new DriverManagerDataSource(POSTGRES.getJdbcUrl(), POSTGRES.getUsername(), POSTGRES.getPassword());
+        dataSource = ds;
         jdbc = new JdbcTemplate(ds);
         transaction = new TransactionTemplate(new DataSourceTransactionManager(ds));
         Flyway.configure().dataSource(ds).target("11").load().migrate();
@@ -63,6 +69,66 @@ class JdbcSearchStateOutboxIntegrationTest {
     @Test void existingProductStartsAtZeroWithoutRepublishingHistory() {
         assertThat(jdbc.queryForObject("select search_version from product where product_id=?", Long.class, LEGACY_PRODUCT)).isZero();
         assertThat(searchRows(LEGACY_PRODUCT)).isEmpty();
+    }
+
+    @Test void snapshotPreservesZeroVersionsAndUsesTheSamePublicProjectionAsTheOutbox() throws Exception {
+        var listing = register();
+        var cancelled = register();
+        var unpublished = register();
+        var legacyVisible = register();
+        jdbc.update("""
+                insert into auction (auction_id,product_id,seller_id,status,starting_price,current_price,
+                                     starts_at,ends_at,created_at,updated_at)
+                select ?,product_id,'private-seller','CANCELLED',starting_price,current_price,
+                       starts_at,ends_at,created_at + interval '1 second',updated_at from auction where auction_id=?
+                """, UUID.randomUUID(), cancelled.auction().auctionId());
+        jdbc.update("update product set status='UNPUBLISHED' where product_id=?", unpublished.auction().productId());
+        jdbc.update("update product set search_version=0 where product_id=?", legacyVisible.auction().productId());
+        var lines = new ArrayList<String>();
+        assertThat(new JdbcSearchSnapshot(dataSource).read(lines::add)).isEqualTo(lines.size());
+        var documents = new LinkedHashMap<String, Map<String, Object>>();
+        for (String line : lines) {
+            Map<String, Object> row = MAPPER.readValue(line, new TypeReference<>() {});
+            assertThat(documents.put(row.get("productId").toString(), row)).isNull();
+        }
+        assertThat(documents.keySet()).containsExactlyElementsOf(documents.keySet().stream().sorted().toList());
+        assertThat(documents.get(LEGACY_PRODUCT.toString())).isEqualTo(
+                Map.of("productId", LEGACY_PRODUCT.toString(), "searchVersion", 0, "searchable", false));
+        assertThat(documents.get(legacyVisible.auction().productId().toString()))
+                .containsEntry("searchVersion", 0).containsEntry("searchable", true);
+        UUID publicId = listing.auction().productId();
+        assertThat(MAPPER.<JsonNode>valueToTree(documents.get(publicId.toString())))
+                .isEqualTo(MAPPER.readTree(searchRows(publicId).getFirst().get("payload").toString()));
+        for (var hidden : List.of(cancelled, unpublished)) {
+            String id = hidden.auction().productId().toString();
+            assertThat(documents.get(id)).isEqualTo(Map.of("productId", id, "searchVersion", 1, "searchable", false));
+        }
+        assertThat(String.join("\n", lines)).doesNotContain("private-seller", "test-object", "sellerId", "objectKey");
+    }
+
+    @Test void snapshotUsesOneReadOnlyRepeatableReadTransactionAcrossConcurrentChanges() throws Exception {
+        var listing = register();
+        UUID productId = listing.auction().productId();
+        var lines = new ArrayList<String>();
+        new JdbcSearchSnapshot(dataSource).read(line -> {
+            if (lines.isEmpty()) {
+                assertThat(jdbc.queryForObject("show transaction_isolation", String.class)).isEqualTo("repeatable read");
+                assertThat(jdbc.queryForObject("show transaction_read_only", String.class)).isEqualTo("on");
+                try (var connection = dataSource.getConnection();
+                     var statement = connection.prepareStatement("update product set search_version=2 where product_id=?")) {
+                    statement.setObject(1, productId);
+                    assertThat(statement.executeUpdate()).isEqualTo(1);
+                } catch (SQLException failure) {
+                    throw new AssertionError(failure);
+                }
+                assertThat(jdbc.queryForObject("select search_version from product where product_id=?", Long.class, productId))
+                        .isEqualTo(1L);
+            }
+            lines.add(line);
+        });
+        var snapshot = lines.stream().filter(line -> line.contains(productId.toString())).findFirst().orElseThrow();
+        assertThat(MAPPER.readTree(snapshot).path("searchVersion").longValue()).isEqualTo(1L);
+        assertThat(jdbc.queryForObject("select search_version from product where product_id=?", Long.class, productId)).isEqualTo(2L);
     }
 
     @Test void publishesFullPublicStatesThenOneHiddenStateAndIgnoresDuplicatesAndRejections() throws Exception {
