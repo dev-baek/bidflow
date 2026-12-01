@@ -149,11 +149,15 @@ export function ListingCreatePage({ now = () => new Date(), apiBaseUrl = "", loc
       <form className="listing-create-form" ref={form} noValidate onSubmit={submit} aria-labelledby="listing-create-title">
         <h1 id="listing-create-title">상품 등록</h1>
 
-        <section className="listing-photos" aria-labelledby="listing-photos-title">
-          <h2 id="listing-photos-title">사진</h2>
-          <p id="listing-photos-help" className="listing-photos-help">JPEG·PNG·WebP, 각 10 MiB 이하 · {state.draft.images.length}/{listingImageLimit}장</p>
-          {photosError && <p id="listing-photos-error" className="ui-field__error" role="alert">{photosError}</p>}
-          <ul className="listing-photo-grid" role="list" aria-label="출품 사진">
+        <section className="listing-create-section" aria-labelledby="listing-photos-title">
+          <div className="listing-create-heading">
+            <h2 id="listing-photos-title">상품 사진</h2>
+            <p>첫 번째 사진이 검색 결과의 대표 사진으로 표시돼요.</p>
+          </div>
+          <div>
+            <p id="listing-photos-help" className="listing-photos-help">JPEG·PNG·WebP, 각 10 MiB 이하 · {state.draft.images.length}/{listingImageLimit}장</p>
+            {photosError && <p id="listing-photos-error" className="ui-field__error" role="alert">{photosError}</p>}
+            <ul className="listing-photo-grid" role="list" aria-label="출품 사진">
               <li className="listing-photo-picker">
                 <label htmlFor="listing-images">사진 추가<span aria-hidden="true" /></label>
                 <input id="listing-images" type="file" accept={listingImageAccept} multiple onChange={selectImages}
@@ -176,12 +180,16 @@ export function ListingCreatePage({ now = () => new Date(), apiBaseUrl = "", loc
                     aria-label={`${image.fileName} 삭제`} onClick={() => removePhoto(image.localId)}>삭제</Button>
                 </li>
               ))}
-          </ul>
+            </ul>
+          </div>
         </section>
 
-        <fieldset className="listing-create-section" disabled={formLocked}>
-          <legend>상품 정보</legend>
-          <div className="listing-create-fields">
+        <section className="listing-create-section" aria-labelledby="listing-product-title">
+          <div className="listing-create-heading">
+            <h2 id="listing-product-title">상품 정보</h2>
+            <p>상품명과 상태를 입력하고, 구매자에게 구성품이나 사용감을 알려주세요.</p>
+          </div>
+          <fieldset className="listing-create-fields" disabled={formLocked} aria-labelledby="listing-product-title">
             <Field id="listing-title" label="상품 제목" error={state.errors.title}>
               {(control) => <input {...control} value={state.draft.title} onChange={changeField("title")} />}
             </Field>
@@ -202,12 +210,15 @@ export function ListingCreatePage({ now = () => new Date(), apiBaseUrl = "", loc
             <Field id="listing-description" label="상품 설명" error={state.errors.description}>
               {(control) => <textarea {...control} value={state.draft.description} onChange={changeField("description")} rows={3} />}
             </Field>
-          </div>
-        </fieldset>
+          </fieldset>
+        </section>
 
-        <fieldset className="listing-create-section" disabled={formLocked}>
-          <legend>경매 조건</legend>
-          <div className="listing-create-fields">
+        <section className="listing-create-section" aria-labelledby="listing-schedule-title">
+          <div className="listing-create-heading">
+            <h2 id="listing-schedule-title">경매 조건</h2>
+            <p id="listing-schedule-help">시작과 마감의 날짜와 시·분을 UTC 기준으로 입력하세요.</p>
+          </div>
+          <fieldset className="listing-create-fields" disabled={formLocked} aria-labelledby="listing-schedule-title" aria-describedby="listing-schedule-help">
             <Field id="listing-starting-price" label="시작가 (원)" error={state.errors.startingPrice} description={state.errors.startingPrice ? undefined : WON_AMOUNT_MESSAGE}>
               {(control) => <input {...control} type="number" min={MIN_WON_AMOUNT} max={MAX_WON_AMOUNT} step="1" value={state.draft.startingPrice} onChange={changeField("startingPrice")} />}
             </Field>
@@ -219,8 +230,8 @@ export function ListingCreatePage({ now = () => new Date(), apiBaseUrl = "", loc
                 {(control) => <input {...control} type="datetime-local" step={60} value={state.draft.endsAt} onChange={changeField("endsAt")} />}
               </Field>
             </div>
-          </div>
-        </fieldset>
+          </fieldset>
+        </section>
 
         <div className="listing-create-actions">
           {state.mode === "SUBMIT_ERROR" && <StatusMessage kind="error">등록 요청에 실패했어요. 입력한 내용은 그대로 유지됩니다. 다시 시도하세요.</StatusMessage>}

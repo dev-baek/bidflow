@@ -77,6 +77,7 @@
   --layout-max: 90rem;
   --layout-auth-max: 27.5rem;
   --layout-form-max: 47.5rem;
+  --layout-seller-max: 64rem;
   --layout-gutter-mobile: var(--space-3);
   --layout-gutter-tablet: var(--space-6);
   --layout-gutter-desktop: var(--space-8);

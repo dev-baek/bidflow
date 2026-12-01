@@ -80,6 +80,17 @@ describe("ListingCreatePage", () => {
     expect(screen.getByLabelText("사진 추가")).toHaveAccessibleDescription(/이미지는 1장 이상 10장 이하/);
   });
 
+  it("explains the shared UTC convention while leaving both dates editable to the minute", () => {
+    render(<ListingCreatePage />);
+    const schedule = screen.getByRole("group", { name: "경매 조건" });
+    expect(schedule).toHaveAccessibleDescription(/시작과 마감.*날짜와 시·분.*UTC/);
+    for (const label of ["시작 시각 (UTC)", "마감 시각 (UTC)"]) {
+      const control = within(schedule).getByLabelText(label);
+      expect(control).toHaveAttribute("type", "datetime-local");
+      expect(control).toHaveAttribute("step", "60");
+    }
+  });
+
   it("authenticates presign and listing creation but not the object storage PUT", async () => {
     const request = vi.fn<typeof fetch>()
       .mockResolvedValueOnce(Response.json({

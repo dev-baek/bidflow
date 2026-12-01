@@ -266,6 +266,101 @@ test("입찰 재시도·승인·거절과 공개 종료·개인 낙찰 결과를
 
 const comparisonQuery = "/listings?" + new URLSearchParams({ q: comparisonKeyword, categoryId: "DIGITAL", sort: "PRICE_ASC" });
 
+test.describe("출품 화면", () => {
+  test.use({ timezoneId: "Asia/Tokyo" });
+
+  for (const width of [390, 1280]) {
+    test(`${width}px: 사진·경매 시각을 보존하고 실패한 요청만 재시도한다`, async ({ page }, testInfo) => {
+      await page.setViewportSize({ width, height: 900 });
+      await fixture(page);
+      const uploaded: string[] = [];
+      let detailPresigns = 0;
+      await page.route("**/api/v1/uploads/presign", route => {
+        const { contentLength } = route.request().postDataJSON();
+        const uploadId = contentLength === auctionPhoto.buffer.length ? "cover" : `detail-${++detailPresigns}`;
+        return route.fulfill({ json: {
+          uploadId, objectKey: uploadId, uploadUrl: new URL(`/fixture-uploads/${uploadId}`, route.request().url()).href,
+          requiredHeaders: { "Content-Type": auctionPhoto.mimeType },
+        } });
+      });
+      await page.route("**/fixture-uploads/*", route => {
+        const uploadId = new URL(route.request().url()).pathname.split("/").at(-1)!;
+        uploaded.push(uploadId);
+        return route.fulfill({ status: uploadId === "detail-1" ? 503 : 200 });
+      });
+      const submissions: Array<{ body: unknown; key: string | null; actor: string | null }> = [];
+      await page.route("**/api/v1/listings", async route => {
+        const request = route.request();
+        submissions.push({ body: request.postDataJSON(), key: await request.headerValue("Idempotency-Key"), actor: await request.headerValue("X-Actor-Id") });
+        return submissions.length === 1 ? route.fulfill({ status: 503, json: {} })
+          : route.fulfill({ status: 201, json: { auctionId: auction.auctionId } });
+      });
+
+      await page.goto("/login");
+      await page.getByLabel("로컬 개발자 ID").fill("ui-fixture-seller");
+      await page.getByRole("button", { name: "로컬 로그인" }).click();
+      await page.getByRole("banner").getByRole("link", { name: "상품 등록" }).click();
+      const form = page.getByRole("form", { name: "상품 등록" });
+      const heading = form.getByRole("heading", { name: "상품 사진" });
+      const photos = form.getByRole("list", { name: "출품 사진" });
+      const picker = form.getByLabel("사진 추가");
+      const start = form.getByLabel("시작 시각 (UTC)");
+      const end = form.getByLabel("마감 시각 (UTC)");
+      const submit = form.getByRole("button", { name: "상품 등록" });
+      await expect(form.getByRole("group", { name: "경매 조건" })).toHaveAccessibleDescription(/날짜와 시·분을 UTC/);
+      const startBox = (await start.boundingBox())!;
+      const endBox = (await end.boundingBox())!;
+      const headingBox = (await heading.boundingBox())!;
+      const photoBox = (await photos.boundingBox())!;
+      expect(width < 768 ? startBox.y < endBox.y && headingBox.y < photoBox.y : startBox.x < endBox.x && headingBox.x < photoBox.x).toBe(true);
+
+      await form.getByLabel("상품 제목").fill(title);
+      await form.getByLabel("상품 설명").fill("정상 동작하는 중고 카메라입니다.");
+      await form.getByLabel("카테고리").selectOption("DIGITAL");
+      await form.getByLabel("상품 상태").selectOption("GOOD");
+      await form.getByLabel("시작가 (원)").fill("10000");
+      await start.fill("2026-12-02T03:17");
+      await end.fill("2026-12-02T09:41");
+      await picker.setInputFiles([
+        { ...auctionPhoto, name: "대표.jpg" },
+        { ...auctionPhoto, name: "뒷면.jpg", buffer: Buffer.concat([auctionPhoto.buffer, Buffer.from([0])]) },
+      ]);
+
+      const cover = photos.getByRole("listitem").filter({ hasText: "대표 사진" });
+      const back = photos.getByRole("listitem").filter({ hasText: "뒷면.jpg" });
+      await expect(cover.getByRole("img", { name: "대표.jpg 미리보기" })).toHaveJSProperty("naturalWidth", auctionPhotoWidth);
+      await expect(cover.getByText("업로드 완료")).toBeVisible();
+      await expect(back.getByText("업로드 실패")).toBeVisible();
+      await expect(end).toHaveValue("2026-12-02T09:41");
+      await back.getByRole("button", { name: "뒷면.jpg 다시 시도" }).click();
+      await expect(back.getByText("업로드 완료")).toBeVisible();
+      expect([...uploaded].sort()).toEqual(["cover", "detail-1", "detail-2"]);
+      await noHorizontalOverflow(page);
+      await testInfo.attach(`seller-${width}`, {
+        body: await page.screenshot({ fullPage: true, type: "jpeg", quality: 85 }),
+        contentType: "image/jpeg",
+      });
+
+      await submit.click();
+      await expect(form.getByRole("alert")).toContainText("입력한 내용은 그대로 유지됩니다.");
+      await expect(start).toHaveValue("2026-12-02T03:17");
+      await expect(end).toHaveValue("2026-12-02T09:41");
+      await expect(cover.getByText("업로드 완료")).toBeVisible();
+      await submit.click();
+      await form.getByRole("link", { name: "경매 상세 보기" }).click();
+      await expect(page.getByRole("heading", { name: title })).toBeVisible();
+      expect(submissions).toHaveLength(2);
+      expect(submissions[0]).toEqual(submissions[1]);
+      expect(submissions[0].key).toBeTruthy();
+      expect(submissions[0]).toMatchObject({ actor: "ui-fixture-seller", body: {
+        startsAt: "2026-12-02T03:17:00Z", endsAt: "2026-12-02T09:41:00Z",
+        images: [{ uploadId: "cover" }, { uploadId: "detail-2" }],
+      } });
+      expect(uploaded).toHaveLength(3);
+    });
+  }
+});
+
 for (const [width, columns] of [[320, 2], [390, 2], [899, 2], [900, 3], [1199, 3], [1200, 4], [1280, 4]]) {
   test(`${width}px: 여러 출품의 사진·가격·마감을 비교할 수 있다`, async ({ page }, testInfo) => {
     await page.setViewportSize({ width, height: 900 });
