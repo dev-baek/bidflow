@@ -103,6 +103,8 @@ curl --fail http://127.0.0.1:8081/api/v1/listings/search
 - `false`는 Auction의 `search-projection` 리스너만 등록하지 않는다. 기존 색인과 Kafka 커밋은 유지하고, 입찰·실시간·정산 소비자와 Outbox 발행은 그대로 둔다. 해당 설정은 재기동 시 적용한다.
 - 되돌릴 때는 먼저 `BIDFLOW_SEARCH_ROUTE=unavailable`과 `BIDFLOW_SEARCH_LEGACY_CONSUMER_ENABLED=true`로 기동한다. 검색은 503을 유지한 채 소비를 재개하고, 기존 색인을 원본으로 재색인·대조한 뒤에만 `legacy`로 기동한다. 격리 환경의 전환·장애·복구 결과는 #465에서 기록한다.
 
+실행 결과: [#465 격리 로컬 검색 전환과 롤백](../reports/issue-465-local-search-cutover.md).
+
 ## T. 작업 순서와 완료 증거
 
 | 작업 | 완료 조건 |
