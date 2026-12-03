@@ -48,7 +48,7 @@ test('verify runs sequential static, backend, web, scripts and build steps witho
   assert.deepEqual(steps,[
     'gradlew -p backend verifyModuleDependencies','gradlew -p backend unitTest verifyModuleDependencies',
     'npm --prefix apps/web run test:run','node --test tests/scripts/*.test.mjs',
-    'gradlew -p backend :runtime:bootJar :search-runtime:bootJar','npm --prefix apps/web run build',
+    'gradlew -p backend :runtime:bootJar :search-runtime:bootJar :catalog-runtime:bootJar','npm --prefix apps/web run build',
   ]);
   assert.ok(!calls.some(line=>/^(docker|aws) /.test(line)));
 });
