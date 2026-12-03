@@ -1,0 +1,39 @@
+server:
+  address: 127.0.0.1
+  port: 8082
+  shutdown: graceful
+spring:
+  application:
+    name: bidflow-catalog
+  datasource:
+    url: ${BIDFLOW_CATALOG_DATABASE_URL:}
+    username: ${BIDFLOW_CATALOG_DATABASE_USER:bidflow_catalog}
+    password: ${BIDFLOW_CATALOG_DATABASE_PASSWORD:}
+  flyway:
+    locations: classpath:db/catalog
+  kafka:
+    bootstrap-servers: ${BIDFLOW_CATALOG_KAFKA_BOOTSTRAP_SERVERS:127.0.0.1:9092}
+    producer:
+      acks: all
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.apache.kafka.common.serialization.StringSerializer
+      properties:
+        '[enable.idempotence]': true
+        '[max.block.ms]': 2000
+        '[request.timeout.ms]': 3000
+        '[delivery.timeout.ms]': 5000
+management:
+  endpoint:
+    health:
+      probes:
+        enabled: true
+      group:
+        readiness:
+          include: readinessState,db
+bidflow:
+  catalog:
+    storage:
+      endpoint: ${BIDFLOW_CATALOG_STORAGE_ENDPOINT:http://127.0.0.1:8333}
+      bucket: ${BIDFLOW_CATALOG_STORAGE_BUCKET:bidflow-catalog-images}
+      access-key: ${BIDFLOW_CATALOG_STORAGE_ACCESS_KEY:bidflow-local-access}
+      secret-key: ${BIDFLOW_CATALOG_STORAGE_SECRET_KEY:bidflow-local-secret}

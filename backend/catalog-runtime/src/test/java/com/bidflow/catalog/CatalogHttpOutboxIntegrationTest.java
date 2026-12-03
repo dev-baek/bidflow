@@ -1,0 +1,142 @@
+package com.bidflow.catalog;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import com.bidflow.event.AuctionCreationEvent;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.temporal.ChronoUnit;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.TimeUnit;
+import org.apache.kafka.clients.admin.Admin;
+import org.apache.kafka.clients.admin.NewTopic;
+import org.apache.kafka.clients.consumer.ConsumerRecord;
+import org.apache.kafka.clients.consumer.KafkaConsumer;
+import org.apache.kafka.common.serialization.StringDeserializer;
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
+import org.springframework.boot.web.context.WebServerApplicationContext;
+import org.springframework.context.ConfigurableApplicationContext;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.testcontainers.containers.GenericContainer;
+import org.testcontainers.containers.PostgreSQLContainer;
+import org.testcontainers.containers.wait.strategy.Wait;
+import org.testcontainers.junit.jupiter.Container;
+import org.testcontainers.junit.jupiter.Testcontainers;
+import org.testcontainers.kafka.KafkaContainer;
+import org.testcontainers.utility.DockerImageName;
+
+@Tag("integration")
+@Testcontainers(disabledWithoutDocker = true)
+class CatalogHttpOutboxIntegrationTest {
+    @Container static final PostgreSQLContainer<?> DB = new PostgreSQLContainer<>("postgres:17.5-alpine")
+            .withDatabaseName("bidflow_catalog");
+    @Container static final KafkaContainer KAFKA = new KafkaContainer(DockerImageName.parse("apache/kafka:3.9.1"))
+            .withEnv("KAFKA_AUTO_CREATE_TOPICS_ENABLE", "false");
+    @Container static final GenericContainer<?> STORAGE = new GenericContainer<>("chrislusf/seaweedfs:4.38")
+            .withEnv("AWS_ACCESS_KEY_ID", "bidflow-local-access").withEnv("AWS_SECRET_ACCESS_KEY", "bidflow-local-secret")
+            .withEnv("S3_BUCKET", "bidflow-catalog-images").withExposedPorts(8333, 9333)
+            .waitingFor(Wait.forHttp("/cluster/status").forPort(9333).forStatusCode(200));
+    private static final String STATUS = "/api/v1/me/listing-registration";
+    private static final String LISTINGS = "/api/v1/listings";
+    private static final ObjectMapper JSON = new ObjectMapper();
+    private final HttpClient client = HttpClient.newHttpClient();
+
+    @Test void survivesUnavailableTopicAndRecoversReceiptAndOriginalEventAfterRestart() throws Exception {
+        String brokers = "127.0.0.1:" + KAFKA.getMappedPort(9092);
+        String receiptKey = "recover-same-receipt";
+        JsonNode receipt;
+        String body;
+        UUID eventId;
+        try (var app = start(brokers)) {
+            assertThat(app.containsBean("redisConnectionFactory")).isFalse();
+            var jdbc = app.getBean(JdbcTemplate.class);
+            try (var admin = Admin.create(Map.of("bootstrap.servers", brokers))) {
+                assertThat(admin.listTopics().names().get(8, TimeUnit.SECONDS)).doesNotContain(AuctionCreationEvent.COMMAND_TOPIC);
+            }
+            request(app, "GET", "/actuator/health/readiness", null, null, null, 200);
+            request(app, "GET", STATUS, null, receiptKey, null, 401);
+            byte[] bytes = {1, 2, 3, 4};
+            var upload = request(app, "POST", "/api/v1/uploads/presign", "alice", null,
+                    "{\"contentType\":\"image/png\",\"contentLength\":4}", 201);
+            var put = HttpRequest.newBuilder(URI.create(upload.path("uploadUrl").asText())).timeout(Duration.ofSeconds(10))
+                    .PUT(HttpRequest.BodyPublishers.ofByteArray(bytes));
+            upload.path("requiredHeaders").properties().forEach(header -> put.header(header.getKey(), header.getValue().asText()));
+            assertThat(client.send(put.build(), HttpResponse.BodyHandlers.discarding()).statusCode()).isEqualTo(200);
+
+            Instant now = Instant.now().truncatedTo(ChronoUnit.SECONDS);
+            body = """
+                    {"title":"Catalog Camera","description":"Catalog HTTP fixture","categoryId":"DIGITAL","conditionGrade":"GOOD",
+                     "startingPrice":10,"startsAt":"%s","endsAt":"%s","images":[{"uploadId":"%s"}]}
+                    """.formatted(now.plusSeconds(720), now.plusSeconds(1800), upload.path("uploadId").asText());
+            receipt = request(app, "POST", LISTINGS, "alice", receiptKey, body, 202);
+            assertThat(receipt.path("state").asText()).isEqualTo("PENDING");
+            assertThat(receipt.has("auctionId")).isFalse();
+            request(app, "POST", LISTINGS, "bob", "stolen-upload", body, 409);
+            request(app, "POST", LISTINGS, "alice", receiptKey, body.replace("Catalog Camera", "Another Camera"), 409);
+            request(app, "GET", STATUS, "bob", receiptKey, null, 404);
+
+            app.getBean(CatalogOutbox.class).publishPending();
+            assertThat(jdbc.queryForObject("select count(*) from catalog_creation_outbox where published_at is null", Integer.class)).isEqualTo(1);
+            eventId = jdbc.queryForObject("select event_id from catalog_creation_outbox", UUID.class);
+        }
+        try (var admin = Admin.create(Map.of("bootstrap.servers", brokers))) {
+            admin.createTopics(List.of(new NewTopic(AuctionCreationEvent.COMMAND_TOPIC, 1, (short) 1))).all().get(10, TimeUnit.SECONDS);
+        }
+        try (var app = start(brokers);
+             var reader = new KafkaConsumer<String, String>(Map.of("bootstrap.servers", brokers, "group.id", "catalog-recovery-test",
+                     "auto.offset.reset", "earliest", "enable.auto.commit", false), new StringDeserializer(), new StringDeserializer())) {
+            assertThat(request(app, "GET", STATUS, "alice", receiptKey, null, 200)).isEqualTo(receipt);
+            assertThat(request(app, "POST", LISTINGS, "alice", receiptKey, body, 202)).isEqualTo(receipt);
+            reader.subscribe(List.of(AuctionCreationEvent.COMMAND_TOPIC));
+            var records = reader.poll(Duration.ofSeconds(1));
+            for (int i = 0; i < 15 && records.isEmpty(); i++) records = reader.poll(Duration.ofSeconds(1));
+            assertThat(records).hasSize(1);
+            ConsumerRecord<String, String> record = records.iterator().next();
+            var event = JSON.readTree(record.value());
+            assertThat(record.key()).isEqualTo(receipt.path("productId").asText());
+            assertThat(event.path("eventId").asText()).isEqualTo(eventId.toString());
+            assertThat(event.path("eventType").asText()).isEqualTo(AuctionCreationEvent.REQUESTED);
+            assertThat(event.path("occurredAt").isTextual()).isTrue();
+            assertThat(event.path("schemaVersion").intValue()).isEqualTo(1);
+            assertThat(event.path("payload").path("registrationId").asText()).isEqualTo(receipt.path("registrationId").asText());
+            assertThat(event.path("payload").has("objectKey")).isFalse();
+            assertThat(reader.poll(Duration.ofMillis(750))).isEmpty();
+            var jdbc = app.getBean(JdbcTemplate.class);
+            assertThat(jdbc.queryForObject("select count(*) from catalog_creation_outbox where published_at is not null", Integer.class)).isEqualTo(1);
+            assertThat(jdbc.queryForObject("select count(*) from catalog_product", Integer.class)).isEqualTo(1);
+            assertThat(jdbc.queryForObject("select to_regclass('auction') is null", Boolean.class)).isTrue();
+        }
+    }
+
+    private static ConfigurableApplicationContext start(String brokers) {
+        return CatalogApplication.application().run("--spring.profiles.active=local-catalog", "--server.port=0",
+                "--spring.datasource.url=jdbc:postgresql://127.0.0.1:" + DB.getMappedPort(5432) + "/bidflow_catalog",
+                "--spring.datasource.username=" + DB.getUsername(), "--spring.datasource.password=" + DB.getPassword(),
+                "--spring.kafka.bootstrap-servers=" + brokers,
+                "--bidflow.catalog.storage.endpoint=http://127.0.0.1:" + STORAGE.getMappedPort(8333),
+                "--bidflow.catalog.outbox.interval-ms=60000");
+    }
+
+    private JsonNode request(ConfigurableApplicationContext app, String method, String path, String actor, String key,
+                             String body, int expected) throws Exception {
+        int port = ((WebServerApplicationContext) app).getWebServer().getPort();
+        var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path)).timeout(Duration.ofSeconds(12));
+        if (actor != null) request.header("X-Actor-Id", actor);
+        if (key != null) request.header("Idempotency-Key", key);
+        if (body != null) request.header("Content-Type", "application/json").POST(HttpRequest.BodyPublishers.ofString(body));
+        else request.method(method, HttpRequest.BodyPublishers.noBody());
+        var response = client.send(request.build(), HttpResponse.BodyHandlers.ofString());
+        assertThat(response.statusCode()).as(method + " " + path).isEqualTo(expected);
+        if (expected == 200 && path.equals(STATUS)) assertThat(response.headers().firstValue("Cache-Control")).contains("no-store");
+        return response.body().isEmpty() ? JSON.nullNode() : JSON.readTree(response.body());
+    }
+}

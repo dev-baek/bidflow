@@ -1,13 +1,22 @@
+plugins {
+    alias(libs.plugins.spring.boot)
+}
+
 dependencies {
     implementation(platform(libs.spring.boot.dependencies))
     implementation(project(":domain"))
     implementation(project(":application"))
     implementation(project(":event-contract"))
-    implementation("org.springframework:spring-jdbc")
-    implementation("com.fasterxml.jackson.core:jackson-databind")
-    testImplementation(libs.flyway.core)
-    testImplementation(libs.flyway.database.postgresql)
+    implementation(project(":adapters"))
+    implementation("org.springframework.boot:spring-boot-starter-web")
+    implementation("org.springframework.boot:spring-boot-starter-actuator")
+    implementation("org.springframework.boot:spring-boot-starter-jdbc")
+    implementation("org.springframework.kafka:spring-kafka")
+    implementation(libs.flyway.core)
+    implementation(libs.flyway.database.postgresql)
+    runtimeOnly(libs.postgresql)
     testImplementation(libs.testcontainers.postgresql)
     testImplementation(libs.testcontainers.junit.jupiter)
-    testRuntimeOnly(libs.postgresql)
+    testImplementation("org.springframework:spring-test")
+    testImplementation("org.testcontainers:kafka:1.21.3")
 }

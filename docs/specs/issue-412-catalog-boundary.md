@@ -86,3 +86,28 @@
 
 - `catalog-runtime`의 `db/catalog` 마이그레이션은 Auction과 다른 DB에만 적용한다. `PENDING` 접수 시 상품을 `UNPUBLISHED`로 기록하고, HTTP 노출이나 Kafka 실제 발행은 [#470](https://github.com/dev-baek/bidflow/issues/470)으로 넘긴다. Auction 결과를 소비해서 상태를 확정하는 일은 [#471](https://github.com/dev-baek/bidflow/issues/471) 범위다.
 - 신규 접수의 본문 해시는 필드 길이까지 포함해 필드 구분 기호가 입력값에 들어가도 다른 본문을 동일하게 판정하지 않는다. 구 경로의 해시는 바꾸지 않는다. 이관 시 이전 키의 해시 형식을 구분하는 작업은 [#472](https://github.com/dev-baek/bidflow/issues/472)에서 검증한다.
+
+### #470 독립 Catalog 실행과 발행 확인
+
+이 실행 방법은 개발용이다. Catalog는 `local-catalog`에서 루프백 주소로만 기동하고, `bidflow_catalog` 데이터베이스와 `db/catalog` 마이그레이션만 사용한다. `X-Actor-Id`는 **로컬 테스트 전용**이라 외부 프록시나 AWS에 공개하지 않는다. 기존 Auction과 웹의 URL 라우팅은 바뀌지 않는다.
+
+```sh
+# 저장소 루트. 별도 Compose 프로젝트에서만 실행한다.
+export COMPOSE_PROJECT_NAME=bidflow-catalog-dev POSTGRES_PORT=25432 KAFKA_PORT=19092 OBJECT_STORAGE_PORT=18333
+export POSTGRES_DB=bidflow_catalog POSTGRES_USER=bidflow_catalog POSTGRES_PASSWORD=bidflow-catalog-local-only
+export OBJECT_STORAGE_BUCKET=bidflow-catalog-images
+docker compose --env-file /dev/null -f infra/local/compose.yaml up -d --wait postgres kafka object-storage
+docker compose --env-file /dev/null -f infra/local/compose.yaml exec -T kafka \
+  /opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:29092 --create --if-not-exists \
+  --topic auction-creation-command --partitions 3 --replication-factor 1
+
+export BIDFLOW_CATALOG_DATABASE_URL=jdbc:postgresql://127.0.0.1:25432/bidflow_catalog
+export BIDFLOW_CATALOG_DATABASE_USER=bidflow_catalog BIDFLOW_CATALOG_DATABASE_PASSWORD="$POSTGRES_PASSWORD"
+export BIDFLOW_CATALOG_KAFKA_BOOTSTRAP_SERVERS=127.0.0.1:19092
+export BIDFLOW_CATALOG_STORAGE_ENDPOINT=http://127.0.0.1:18333
+SPRING_PROFILES_ACTIVE=local-catalog ./backend/gradlew -p backend :catalog-runtime:bootRun
+```
+
+- `127.0.0.1:8082`에서 기존과 동일한 presign → 직접 `PUT`으로 업로드한 뒤 등록 요청을 보내면 `202 PENDING`을 반환한다. `GET /api/v1/me/listing-registration`에 같은 `X-Actor-Id`와 `Idempotency-Key`를 보내 상태를 확인한다. 다른 판매자의 조회는 404다.
+- readiness는 DB 접수 가능 상태를 의미하며 Kafka 발행 성공을 뜻하지 않는다. Outbox를 주기적으로 읽고 Kafka ACK 이후에만 `published_at`을 기록한다. 실패 또는 재시작 시 미발행 행의 `eventId`를 유지한다. 첫 ACK 이후 DB 기록 전 장애는 Kafka 재전달이 가능하다. Auction의 생성 멱등성과 `CREATED/REJECTED` 수렴은 #471의 책임이다.
+- 이번 실행은 로컬 Catalog 프로세스 1개를 기준으로 한다. 복수 발행자 동시 실행이나 AWS 설정은 검증하지 않는다. 통합 테스트는 `./backend/gradlew -p backend :catalog-runtime:test --tests '*CatalogHttpOutboxIntegrationTest'`로 실행한다.

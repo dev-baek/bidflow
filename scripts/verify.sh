@@ -44,7 +44,7 @@ web() { run web-unit npm --prefix apps/web run test:run; }
 scripts() { run script-unit node --test tests/scripts/*.test.mjs; }
 tests() { backend; web; scripts; }
 build() {
-  run backend-build ./backend/gradlew -p backend :runtime:bootJar :search-runtime:bootJar
+  run backend-build ./backend/gradlew -p backend :runtime:bootJar :search-runtime:bootJar :catalog-runtime:bootJar
   run web-build npm --prefix apps/web run build
 }
 
