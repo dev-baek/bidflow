@@ -7,7 +7,7 @@ import {spawnSync} from 'node:child_process';
 
 test('strict integration uses real Gradle results and rejects skip, empty, missing, filtered and stale execution', {timeout:600000}, async t=>{
   const root=mkdtempSync(join(tmpdir(),'bidflow-strict-gradle.'));
-  const modules=['domain','application','event-contract','adapters','runtime','search-runtime','search-query'];
+  const modules=['domain','application','event-contract','adapters','runtime','search-runtime','search-query','catalog-runtime'];
   writeFileSync(join(root,'settings.gradle'),`rootProject.name='strict-fixture'\ninclude ${modules.map(m=>`'${m}'`).join(',')}`);
   const guard='backend/gradle/strict-integration.gradle';
   writeFileSync(join(root,'guard.gradle'),existsSync(guard)?readFileSync(guard):'');

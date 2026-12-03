@@ -80,4 +80,9 @@
 | #413 읽기·마이그레이션 | DB 접근 거부, 구 ID·사진·키 호환, 검색 초기/입찰/종료 버전, 이관 대비 및 쓰기 차단·복구를 로컬 Compose에서 확인. |
 | #414 화면·사용자 여정 | React/TypeScript reducer와 상태 테스트로 접수·지연·완료·거절·오래된 응답·동일 키 복구를 확인. Playwright로 등록→완료→검색→입찰 및 Auction 중단 후 복구를 검증. |
 
-이번 PR은 문서만 바꾼다. 구현이 필요한 #413은 위의 독립적인 검증 경계를 기준으로 착수 전에 서브이슈로 나눈다. Redis에는 등록 상태를 추가 저장하지 않는다. 신규 브로커, 분산 트랜잭션, Realtime Gateway 분리, AWS·k6 실행은 범위 밖이다.
+#412에서는 사양만 확정하고, 구현 #413은 위의 독립적인 검증 경계를 기준으로 서브이슈로 나눈다. Redis에는 등록 상태를 추가 저장하지 않는다. 신규 브로커, 분산 트랜잭션, Realtime Gateway 분리, AWS·k6 실행은 범위 밖이다.
+
+### #469 접수 저장 구현 범위
+
+- `catalog-runtime`의 `db/catalog` 마이그레이션은 Auction과 다른 DB에만 적용한다. `PENDING` 접수 시 상품을 `UNPUBLISHED`로 기록하고, HTTP 노출이나 Kafka 실제 발행은 [#470](https://github.com/dev-baek/bidflow/issues/470)으로 넘긴다. Auction 결과를 소비해서 상태를 확정하는 일은 [#471](https://github.com/dev-baek/bidflow/issues/471) 범위다.
+- 신규 접수의 본문 해시는 필드 길이까지 포함해 필드 구분 기호가 입력값에 들어가도 다른 본문을 동일하게 판정하지 않는다. 구 경로의 해시는 바꾸지 않는다. 이관 시 이전 키의 해시 형식을 구분하는 작업은 [#472](https://github.com/dev-baek/bidflow/issues/472)에서 검증한다.
