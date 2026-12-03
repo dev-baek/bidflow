@@ -17,6 +17,7 @@ public final class JdbcProductSearchDocumentSource implements ProductSearchDocum
             from product p join lateral (
                 select * from auction where product_id = p.product_id order by created_at desc limit 1
             ) a on true
+            where p.catalog_has_thumbnail is null
             """;
     private final JdbcTemplate jdbc;
 
@@ -39,11 +40,11 @@ public final class JdbcProductSearchDocumentSource implements ProductSearchDocum
         if (productId == null) {
             return jdbc.query(SELECT + "order by p.product_id limit ?", (resultSet, row) -> map(resultSet), limit);
         }
-        return jdbc.query(SELECT + "where p.product_id > ? order by p.product_id limit ?", (resultSet, row) -> map(resultSet), productId, limit);
+        return jdbc.query(SELECT + "and p.product_id > ? order by p.product_id limit ?", (resultSet, row) -> map(resultSet), productId, limit);
     }
 
     private Optional<ProductSearchDocument> find(String predicate, UUID id) {
-        return jdbc.query(SELECT + "where " + predicate, resultSet -> resultSet.next() ? Optional.of(map(resultSet)) : Optional.empty(), id);
+        return jdbc.query(SELECT + "and " + predicate, resultSet -> resultSet.next() ? Optional.of(map(resultSet)) : Optional.empty(), id);
     }
 
     private static ProductSearchDocument map(java.sql.ResultSet resultSet) throws java.sql.SQLException {
