@@ -47,12 +47,12 @@ public final class SearchCandidateReplay {
     static void run(boolean initialize, String bootstrap, URI endpoint, Path artifact, Path candidate) throws Exception {
         ObjectMapper mapper = new ObjectMapper();
         if (!Files.isDirectory(candidate, LinkOption.NOFOLLOW_LINKS)) throw new IllegalArgumentException("Candidate directory unavailable");
+        var receipt = verifyReceipt(mapper, artifact, candidate);
+        UUID id = UUID.fromString(receipt.candidateId());
         try (var channel = FileChannel.open(candidate.resolve("replay.lock"),
                 StandardOpenOption.CREATE, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS);
              var lock = channel.tryLock()) {
             if (lock == null) throw new IllegalStateException("Candidate replay is already running");
-            var receipt = verifyReceipt(mapper, artifact, candidate);
-            UUID id = UUID.fromString(receipt.candidateId());
             var index = SearchIndex.candidate(mapper, endpoint, id);
             if (!index.aliasesReady()) throw new IllegalStateException("Candidate aliases unavailable");
             Map<String, Object> adminConfig = Map.of("bootstrap.servers", bootstrap,

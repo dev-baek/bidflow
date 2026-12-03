@@ -9,6 +9,8 @@ import static org.mockito.Mockito.when;
 
 import java.util.List;
 import java.util.Map;
+import java.net.URI;
+import java.nio.file.Path;
 import org.apache.kafka.clients.admin.Admin;
 import org.apache.kafka.clients.admin.ConsumerGroupDescription;
 import org.apache.kafka.clients.admin.DescribeConsumerGroupsResult;
@@ -16,6 +18,7 @@ import org.apache.kafka.common.ConsumerGroupState;
 import org.apache.kafka.common.KafkaFuture;
 import org.apache.kafka.common.TopicPartition;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 class SearchCandidateReplayTest {
     private static final TopicPartition FIRST = new TopicPartition("search-state-event", 0);
@@ -46,5 +49,11 @@ class SearchCandidateReplayTest {
 
         assertThatThrownBy(() -> boundary.inactiveGroupOffsets(group)).hasMessage("Candidate Kafka group is active or unknown");
         verify(admin, never()).listConsumerGroupOffsets(group);
+    }
+
+    @Test void missingReceiptDoesNotCreateLockOrContactLocalServices(@TempDir Path candidate) {
+        assertThatThrownBy(() -> SearchCandidateReplay.run(false, "127.0.0.1:1", URI.create("http://127.0.0.1:1"),
+                candidate, candidate)).hasMessage("Invalid search snapshot: expected regular file");
+        assertThat(candidate.resolve("replay.lock")).doesNotExist();
     }
 }
