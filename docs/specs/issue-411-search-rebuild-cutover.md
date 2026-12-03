@@ -25,6 +25,19 @@ snapshot_parent=$(mktemp -d)
 - `manifest.json`: `schemaVersion`(1), `topic`, Kafka `topicId`, 파티션 번호를 키로 쓰는 `nextOffsets`, `rowCount`, 파일 바이트 전체의 소문자 16진수 `sha256`. 오프셋 조회 전후와 파일 쓰기 후의 토픽 ID·파티션 집합이 일치해야 한다.
 - 부분 파일이 남더라도 `manifest.json`이 없으면 가져오지 않는다. 완료 파일은 같은 디렉터리 안에서 원자적으로 공개한다. 실패한 디렉터리를 덮어쓰지 말고 새 경로로 다시 실행한다. #449에서 매니페스트·행·Kafka 보존 범위를 검증한 뒤에만 적재한다.
 
+### #453 새 로컬 후보 적재
+
+위에서 생성한 `snapshot_parent`와 로컬 OpenSearch 포트를 사용한다. 기존 또는 원본 디렉터리 안에 결과를 쓰지 않는다.
+
+```sh
+./backend/gradlew -p backend :search-runtime:importSearchCandidate --args="9200 $snapshot_parent/export $snapshot_parent/candidate"
+```
+
+- 모든 파일 검증을 통과한 뒤에만 `bidflow-search-candidate-<UUID>-v1`과 같은 접두사의 `-read`·`-write` 별칭을 생성한다. 기존 색인 생성 충돌은 재사용하지 않는다.
+- `-write`에 `require_alias=true` 및 [외부 버전](https://docs.opensearch.org/2.19/api-reference/document-apis/index-document/)을 사용한다. 버전 0은 외부 버전 1로 쓰고 비노출 행도 유지한다. 빈 후보를 적재하는 중 버전 충돌은 오류다.
+- 쓰기·새로고침·별칭 확인이 끝난 경우에만 `candidate.json`을 공개한다. 해당 파일에는 `schemaVersion`, `candidateId`, `topicId`, `nextOffsets`, `snapshotSha256`, `rowCount`를 담는다. 파일이 없으면 후보를 사용하지 않는다. 실패한 후보는 기존 검색에 연결하지 않고, 다음 시도는 새 경로와 새 후보를 사용한다.
+- 적재 성공은 Kafka 재생 준비나 웹 전환을 뜻하지 않는다. 보존 범위·토픽 동일성·새 그룹의 상태는 최초 재생 및 재시작 때 #454에서 검사한다.
+
 ## I. 거래 연속성과 전환 게이트
 
 - 후보 Search 조회는 기존 웹에서 아직 사용하지 않는다. Search만 멈춘 동안 등록, 연장 없는 승인, 마감 연장, 종료·정산을 실제 로컬 요청으로 수행한다. HTTP 결과만으로 통과시키지 않고 Auction 원본·입찰 원장·Outbox의 확정 상태를 확인한다. Search를 재시작한 뒤 중단 중 발생한 이벤트가 반영되고, 중복·역순 이벤트가 가격이나 마감을 되돌리거나 종료 상품을 노출하지 않는지 확인한다.

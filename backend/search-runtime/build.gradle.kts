@@ -2,6 +2,16 @@ plugins {
     alias(libs.plugins.spring.boot)
 }
 
+tasks.register<JavaExec>("importSearchCandidate") {
+    description = "Import a validated local snapshot into a new isolated OpenSearch candidate"
+    classpath = sourceSets["main"].runtimeClasspath
+    mainClass.set("com.bidflow.search.SearchCandidateImport")
+    javaLauncher.set(javaToolchains.launcherFor {
+        languageVersion.set(JavaLanguageVersion.of(21))
+    })
+    workingDir = rootProject.projectDir.parentFile
+}
+
 dependencies {
     implementation(platform(libs.spring.boot.dependencies))
     implementation(project(":event-contract"))

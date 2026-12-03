@@ -1,9 +1,5 @@
 {
   "settings": {"number_of_shards": 1, "number_of_replicas": 0},
-  "aliases": {
-    "bidflow-search-read": {},
-    "bidflow-search-write": {"is_write_index": true}
-  },
   "mappings": {
     "dynamic": "strict",
     "properties": {
