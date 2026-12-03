@@ -40,9 +40,14 @@ class LocalSearchRoute implements HandlerInterceptor, WebMvcConfigurer {
 
     LocalSearchRoute(@Value("${bidflow.search.route:legacy}") String mode,
                      @Value("${bidflow.search.candidate-port:8081}") int port, Environment environment) {
+        boolean local = environment.acceptsProfiles(Profiles.of("local & !verification"));
         if (!List.of("legacy", "candidate", "unavailable").contains(mode)
-                || (!mode.equals("legacy") && !environment.acceptsProfiles(Profiles.of("local & !verification")))) {
+                || (!mode.equals("legacy") && !local)) {
             throw new IllegalArgumentException("Search route override requires local profile");
+        }
+        String legacyConsumer = environment.getProperty("bidflow.search.legacy-consumer-enabled", "true");
+        if (!legacyConsumer.equals("true") && !(legacyConsumer.equals("false") && local && !mode.equals("legacy"))) {
+            throw new IllegalArgumentException("Legacy search consumer can only stop for a local candidate or unavailable route");
         }
         if (mode.equals("candidate") && (port < 1 || port > 65_535)) throw new IllegalArgumentException("Invalid local Search port");
         this.mode = mode;

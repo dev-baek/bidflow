@@ -122,6 +122,19 @@ class LocalSearchRouteTest {
         }
     }
 
+    @Test void onlyAllowsStoppingLegacySearchWhenRequestsAreNotUsingItLocally() {
+        environment.setProperty("bidflow.search.legacy-consumer-enabled", "false");
+        routes("candidate");
+        routes("unavailable");
+        assertThatThrownBy(() -> routes("legacy")).isInstanceOf(IllegalArgumentException.class);
+        environment.setActiveProfiles();
+        assertThatThrownBy(() -> routes("legacy")).isInstanceOf(IllegalArgumentException.class);
+        environment.setActiveProfiles("local", "verification");
+        assertThatThrownBy(() -> routes("legacy")).isInstanceOf(IllegalArgumentException.class);
+        environment.setProperty("bidflow.search.legacy-consumer-enabled", "typo");
+        assertThatThrownBy(() -> routes("legacy")).isInstanceOf(IllegalArgumentException.class);
+    }
+
     @Test void rejectsOversizedOrMalformedSuccessResponses() throws Exception {
         var mvc = routes("candidate");
         body.set(" ".repeat(1_048_577));

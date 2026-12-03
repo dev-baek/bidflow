@@ -9,6 +9,7 @@ import com.bidflow.event.EventEnvelope;
 import com.bidflow.event.EventEnvelopeValidator;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.kafka.annotation.KafkaListener;
 import org.springframework.stereotype.Component;
 
@@ -20,6 +21,7 @@ import java.util.Set;
 import java.util.UUID;
 
 @Component
+@ConditionalOnProperty(name = "bidflow.search.legacy-consumer-enabled", havingValue = "true", matchIfMissing = true)
 class SearchIndexingKafkaListener {
     private static final Set<String> KNOWN_EVENT_TYPES = EventContracts.all().stream().map(contract -> contract.eventType()).collect(java.util.stream.Collectors.toUnmodifiableSet());
     private final EventEnvelopeJsonCodec codec;
