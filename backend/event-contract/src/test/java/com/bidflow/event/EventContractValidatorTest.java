@@ -99,7 +99,9 @@ class EventContractValidatorTest {
                         "listing-event:ListingUpdated:productId",
                         "listing-event:ListingUnpublished:productId",
                         "search-state-event:SearchListingChanged:productId",
-                        "auction-creation-command:AuctionCreationRequested:productId");
+                        "auction-creation-command:AuctionCreationRequested:productId",
+                        "auction-creation-result:AuctionCreated:productId",
+                        "auction-creation-result:AuctionCreationRejected:productId");
     }
 
     private static EventEnvelope<Map<String, Object>> envelope(Map<String, Object> payload) {

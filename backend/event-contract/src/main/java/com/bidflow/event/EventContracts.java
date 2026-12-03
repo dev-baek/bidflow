@@ -14,8 +14,9 @@ public final class EventContracts {
             contract("listing-event", "ListingUpdated", "productId", "productId", "title", "categoryId", "listingVersion", "updatedAt"),
             contract("listing-event", "ListingUnpublished", "productId", "productId", "listingVersion", "unpublishedAt"),
             contract(SearchStateEvent.TOPIC, SearchStateEvent.TYPE, "productId", "productId", "searchVersion", "searchable"),
-            contract(AuctionCreationEvent.COMMAND_TOPIC, AuctionCreationEvent.REQUESTED, "productId", "registrationId", "productId",
-                    "auctionId", "sellerId", "title", "categoryId", "hasThumbnail", "startingPrice", "startsAt", "endsAt", "acceptedAt")
+            AuctionCreationEvent.REQUEST_CONTRACT,
+            AuctionCreationEvent.CREATED_CONTRACT,
+            AuctionCreationEvent.REJECTED_CONTRACT
     );
 
     private EventContracts() {

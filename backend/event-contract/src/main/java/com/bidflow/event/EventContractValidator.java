@@ -20,6 +20,9 @@ public final class EventContractValidator {
         if (SearchStateEvent.TYPE.equals(event.eventType()) && !SearchStateEvent.valid(event)) {
             return List.of(new EventContractViolation(EventContractViolationType.INVALID_SEARCH_STATE, "payload"));
         }
+        if (AuctionCreationEvent.applies(event.eventType()) && !AuctionCreationEvent.valid(partitionKey, event)) {
+            return List.of(new EventContractViolation(EventContractViolationType.INVALID_AUCTION_CREATION, "payload"));
+        }
 
         List<EventContractViolation> violations = new ArrayList<>();
         if (partitionKey == null || partitionKey.isBlank()) {
