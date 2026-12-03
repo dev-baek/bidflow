@@ -1,0 +1,83 @@
+# [#412] Catalog 분리: 상품 접수와 경매 생성 계약
+
+- 상태: 검토 요청. 문서 병합은 로컬 구현 사양 합의이며 배포 승인이 아니다.
+- 기준: [#408 서비스 분리 ADR](issue-408-msa-transition-adr.md), [#409 검색 공개 상태 계약](issue-409-search-state-event.md), [#46 기존 등록 계약](issue-046-listing-registration.md). 구현 [#413](https://github.com/dev-baek/bidflow/issues/413), 화면·E2E [#414](https://github.com/dev-baek/bidflow/issues/414).
+
+현재 `JdbcListingRegistrationRepository`는 상품·사진·경매·등록 멱등 기록·Outbox를 한 PostgreSQL 트랜잭션에 저장한다. `JdbcAuctionDetailSnapshotReader`, `JdbcPublicAuctionImageReader`, `JdbcSearchProjection`, `JdbcProductSearchDocumentSource`도 이 데이터가 한 DB에 있다는 전제에 의존한다. 분리 후에도 Auction은 입찰·마감·낙찰의 원장이다. 바뀌는 경계는 상품 등록과 이미지 소유권이다.
+
+## S. 판매자가 보는 상태
+
+| 상태 | 표시 | 가능한 행동 |
+| --- | --- | --- |
+| 제출 중 | 상품 접수 중 | 중복 제출 방지 |
+| `PENDING` | 상품 접수 완료 · 경매 생성 대기 | 상태 확인. 30초 이후 안내만 지연으로 바꾸며, 성공이나 실패로 추정하지 않는다. |
+| `CREATED` | 경매 생성 완료 | 확정된 경매 링크를 연다. 입찰 가능 여부는 상세의 상태·서버 시각을 따른다. |
+| `REJECTED` | 경매를 생성하지 못했어요 | 안정적인 거절 사유(예: 시작 시각 경과)를 안내한다. 일정을 조정해 새로 등록할 때만 새 키를 발급한다. |
+| 요청 결과를 모름 | 응답을 받지 못했어요 · 상태 확인 중 | 같은 판매자·키로 상태를 조회하거나, 동일한 본문과 키로 다시 제출한다. 새 상품을 만들지 않는다. |
+
+상품 등록 화면에 접수 키를 판매자별로 보존해 새로고침과 응답 유실에서 복구한다. 자동 조회는 로그인·페이지가 활성 상태일 때만 2초에서 최대 10초 간격으로 늦춰가며 실행하고, 종료 상태·로그아웃에서는 중지한다. 키만 보존하고 업로드 서명, 토큰, 이미지 바이트는 추가로 저장하지 않는다. 조회가 실패하거나 `404`여도 접수 실패로 단정하지 않는다. 오래된 응답으로 `CREATED`·`REJECTED`를 `PENDING`으로 되돌리지 않으며, 다른 키나 판매자의 늦은 응답은 버린다.
+
+## D. 데이터와 접근 권한
+
+| 소유자 | 쓰는 데이터 | 다른 서비스가 받는 것 |
+| --- | --- | --- |
+| Catalog | 상품·이미지 메타데이터와 객체 경로, 판매자별 등록 키와 본문 해시, `registrationId`·생성 상태·거절 코드, Catalog Outbox | Auction은 경매 조건과 공개 상품 요약만 받는다. 이미지 원본은 기존 S3 호환 저장소에 남긴다. |
+| Auction | 경매·입찰·낙찰 원장과 `registrationId`별 경매 생성 결정, 상품 표시 스냅샷(`productId`, `title`, `categoryId`, `published`, `hasThumbnail`), 상품별 `searchVersion`, Auction Outbox | Catalog는 생성 결과를 받고 Search는 기존 검색 공개 이벤트만 받는다. |
+| Search | OpenSearch 파생 색인 및 검색 소비 그룹 | Catalog와 Auction의 DB 계정이 필요 없다. |
+
+로컬에서는 PostgreSQL 인스턴스 하나를 써도 되지만 Catalog와 Auction은 **서로 다른 DB와 런타임 역할**을 쓴다. 런타임 역할에는 상대 DB `CONNECT`·테이블 읽기·쓰기 권한이 없고, 마이그레이션 역할은 서비스별로 분리한다. Auction의 `productId`는 계약상 참조일 뿐 Catalog에 대한 FK가 아니다. Catalog의 이미지→상품 FK와 Auction의 입찰·결과→경매 FK는 각 소유자 안에서 유지한다. 상품 수정·이미지 교체·재경매는 이번에 도입하지 않는다. 이를 추가할 때는 별도 버전 계약으로 스냅샷 갱신을 설계한다.
+
+## B. HTTP와 비동기 처리 계약
+
+`POST /api/v1/uploads/presign`과 `POST /api/v1/listings`의 URL·등록 요청 본문은 유지한다. 인증된 판매자만 접수하며, 객체 소유권·MIME·크기·업로드 완료 확인은 Catalog 책임이다. 시작가 범위와 UTC 계약은 [#418](issue-418-won-amount-contract.md) 및 현행 도메인 규칙을 유지한다.
+
+| 요청 | 분리 모드 응답 |
+| --- | --- |
+| `POST /api/v1/listings` + `Idempotency-Key` | 신규 접수 또는 같은 판매자·키·본문 재시도는 `202`와 안정적인 `{registrationId, productId, state, auctionId?, reasonCode?}`. `auctionId`는 `CREATED`에서만 제공한다. |
+| 같은 판매자·키에 다른 본문 | `409 IDEMPOTENCY_KEY_PAYLOAD_MISMATCH`, 원본 상태 변경 없음. |
+| `GET /api/v1/me/listing-registration` + 같은 `Idempotency-Key` | 200으로 위 상태 응답 반환. `Cache-Control: no-store`, 미등록 또는 해당 판매자의 것이 아니면 `404`. 판매자 ID를 요청에서 대신 받지 않는다. |
+| 이미 생성된 구 경로의 키 재전송 | 이관한 원래 해시와 결과를 이용해 현행 `201` 재현. 상태 조회는 `CREATED`로 매핑한다. |
+
+신규 등록의 `201 → 202`는 URL이 같아도 호환되지 않는 성공 계약 변경이다. 기존 모드와 프런트는 유지하고, React가 `201`과 `202`를 모두 처리할 수 있게 된 뒤에만 로컬 등록 경로·업로드 경로를 함께 전환한다. 생성 대기 중에는 경매 상세 링크나 경매 생성 성공 토스트가 없다.
+
+### 왜 이 경계에서 Kafka를 쓰는가
+
+동기 HTTP도 경매를 생성할 수 있지만, Auction 중단이나 응답 유실에서도 이미 접수한 상품을 잃지 않으려면 Catalog에 영속 작업 저장·재시도·결과 확인을 별도로 구현해야 한다. BidFlow는 기존 Kafka와 Outbox를 재사용해 **접수와 실행을 분리하고, 재시작 후 같은 요청을 재처리**할 수 있게 한다. 대안인 DB 폴링은 단일 서비스 작업에는 더 단순하지만 이 경계에서는 상대 DB 접근 또는 별도 HTTP 전달기가 필요하다. 규모나 무손실을 이유로 Kafka를 선택한 것이 아니다. [Apache Kafka 설계 문서](https://kafka.apache.org/39/design/design/)의 파티션·오프셋 모델을 사용하지만 PostgreSQL 쓰기까지 exactly-once라고 가정하지 않는다.
+
+| 토픽 · 생산자 | 타입(스키마 1) | 키 및 payload |
+| --- | --- | --- |
+| `auction-creation-command` · Catalog | `AuctionCreationRequested` | `productId` 키. `registrationId`, `productId`, 예약한 `auctionId`, `sellerId`, `title`, `categoryId`, `hasThumbnail`, `startingPrice`, `startsAt`, `endsAt`, `acceptedAt` |
+| `auction-creation-result` · Auction | `AuctionCreated` / `AuctionCreationRejected` | 같은 `productId` 키. `registrationId`, `productId`, `auctionId` 및 거절의 `reasonCode` |
+
+기존 `EventEnvelope`와 `correlationId`를 재사용한다. ID는 UUID(기존 판매자 ID 제외), 시간은 UTC ISO-8601, 금액은 원 단위 정수다. 토픽 간 전역 순서를 가정하지 않는다. 생키·요청 토큰·이미지 객체 키·서명 URL은 이벤트나 로그에 포함하지 않는다. `sellerId`는 **내부 생성 요청**에만 필요하며 공개 Search에는 전달하지 않는다. Catalog 결과 소비자와 Auction 생성 소비자는 그룹·실패 토픽을 거래 그룹과 분리한다.
+
+1. **Catalog 접수:** 기존 도메인 입력 규칙을 적용하고, 상품·사진·판매자/키/본문 해시·예약한 `auctionId`·`PENDING`·생성 요청 Outbox를 한 트랜잭션에 저장한다. `(sellerId, Idempotency-Key)` 유일 제약이 동시 재시도를 막는다. 경합에서 진 요청은 커밋된 원래 행을 다시 읽고 해시를 비교한다. 실패 시 이미 등록된 사진 객체는 삭제하지 않는다.
+2. **Auction 결정:** 내부 메시지의 식별자·일정·바인딩을 검증한다. 최소 시작 지연은 접수 시점 `acceptedAt`으로 검증하고, 최초 결정 시 Auction 서버 시각이 이미 `startsAt`에 도달했다면 `START_TIME_PASSED`로 거절한다. 기존 결정을 찾으면 **현재 시간 재판정 전에** 그 결정을 재사용한다. 한 DB 트랜잭션에서 성공 시 경매·요약·결정 행·결과 Outbox·기존 검색 Outbox를 저장한다. 비즈니스 거절 시 결정 행과 결과 Outbox만 저장한다. `registrationId`와 예약 `auctionId`의 유일 제약, 그리고 저장한 바인딩/요청 지문으로 중복과 위조된 재사용을 구분한다. 같은 ID에 다른 입력은 덮어쓰지 않는다.
+3. **Catalog 수렴:** 일치하는 판정만 `PENDING → CREATED/REJECTED`로 반영한다. 동일 판정은 무시하고, 알 수 없는 상관관계나 모순된 판정은 실패로 격리한다. 이미 확정된 행은 되돌리지 않는다. DB 커밋 이후에만 소비 오프셋을 확인 처리한다. 중복 메시지는 상태를 바꾸지 않으며 원장·검색 이벤트를 다시 쓰지 않는다.
+4. **장애와 재처리:** Kafka·DB 장애는 미발행 Outbox 또는 브로커 대기로 복구한다. 제한된 자동 재시도 후 전달 실패나 해석 불가 메시지는 실패 토픽으로 보내고 요청 ID로 추적한다. 사용자에게 임의로 `REJECTED`를 표시하지 않는다. 운영자가 커밋·Outbox·실패 원인을 각 소유 서비스의 진단으로 확인한 뒤 같은 계약·ID를 재전달한다. 경매 커밋 뒤 결과 발행만 지연되면 결과 Outbox를 복구한다. 보존 범위 만료를 성공으로 처리하거나 새 ID를 생성하지 않는다.
+
+### 상세·사진·검색
+
+- `GET /api/v1/auctions/{auctionId}`는 Auction의 상품 표시 스냅샷과 거래 원장으로 응답한다. Catalog가 내려가도 제목·현재가·마감·정산과 입찰은 동작해야 한다.
+- `/api/v1/auctions/{auctionId}/images` 및 이미지·대표 사진 하위 URL은 유지한다. Auction이 공개 가능 여부를 확인한 뒤 로컬에서 고정된 Catalog 조회 경로로 메타데이터·서명을 요청한다. Catalog는 바인딩과 공개 상태를 검증하고, `CREATED` 전에는 서명하지 않는다. 경매는 생성됐지만 결과가 Catalog에 아직 도착하지 않은 구간 또는 Catalog 연결 실패는 사진 경로만 `503`; 실제 없는·비공개 사진은 `404`, 기존에 있던 이미지 목록·`307`·캐시 금지 계약은 유지한다. 브라우저의 객체 GET/PUT은 계속 직접 전송한다.
+- Auction이 [#409](issue-409-search-state-event.md)의 `SearchListingChanged`를 **단독 발행**한다. 생성 전 접수·거절은 노출하지 않는다. 입찰·연장·종료는 Auction DB에서 저장된 요약과 거래를 조합해 `searchVersion`을 증가시킨다. 제품 상태와 검색 버전은 마이그레이션에서 그대로 이관한다. Catalog가 별도 검색 버전을 발급하거나 Search가 양쪽 토픽을 직접 조인하지 않는다. 경매 생성 직후 색인이 사진 확인보다 먼저 보일 수 있으므로 일시적인 사진 실패는 화면에서 대체 이미지로 표시한다.
+- 독립 Search를 계속 갱신할 소비 경로를 검증한다. [#465](../reports/issue-465-local-search-cutover.md)의 유한 후보 재생을 상시 Search로 취급하지 않는다. 기존 DB를 조회하는 구 검색 색인 소비·재색인 명령을 분리 모드에서 실행하지 않는다. 부트스트랩은 Auction 로컬 스냅샷과 기존 검색 이벤트 계약을 사용한다.
+
+## I. 단계별 로컬 이행과 안전한 되돌리기
+
+1. 독립 Gradle Boot JAR/컨테이너, DB·Kafka 설정, 각 서비스 전용 마이그레이션을 준비한다. Catalog를 꺼도 기존 경매 상세·입찰이 가능하고, Auction을 꺼도 Catalog 접수는 가능해야 한다. **구 등록 또는 신 등록 중 한 쪽만** 쓰기를 받는다. Shadow 검증은 동일한 상품을 실제로 등록하지 않는다.
+2. 격리 복사본에서 리허설한다. 구 등록과 이미지·공개 상태 변경을 정지하고, 입찰·마감까지 짧게 멈춘 일관된 기준점에서 Outbox 발행·소비 완료를 확인한다. 마이그레이션 전용 작업으로 상품·사진·등록 키/해시·기존 ID를 Catalog에 복제한다. Auction에는 상품 요약과 마지막 `searchVersion`을 복제하고 `auction → product` FK 및 교차 읽기를 이관 모드에서 제거한다. 원본의 과거 경매·입찰·낙찰은 그대로 남긴다. 저장소 이미지의 경로나 기존 공개 URL은 바꾸지 않는다. 기존 등록으로 경매 생성 메시지를 다시 만들지 않는다.
+3. 상품·사진/순서·키/해시·경매 ID·공개 플래그·검색 버전과 HTTP 응답을 대조하고, 상대 DB 계정 거부를 확인한다. 구 모드로 되돌릴 이관 전 복사본과 경계를 보존한다. 새 등록을 열기 전에 독립 Search가 새 상태를 지속 반영하고 상세·매체·검색 계약이 맞는지 확인한다. 어긋나면 신규 접수는 열지 않는다.
+4. 새 경로가 **아직 신규 접수를 커밋하지 않았다면**, 접수를 차단한 상태에서 이관 전 구 모드·라우팅을 복원하고 구 DB의 데이터와 기존 키 재전송을 확인한 뒤 다시 연다. 이때 경계 이후 입찰·마감 등 거래 원장 쓰기가 있었다면 DB 전체를 과거 복사본으로 덮어쓰지 않는다. 해당 변화가 안전하게 보존되는 복구만 허용한다.
+5. 새 경로의 접수 또는 원장 쓰기가 커밋된 뒤에는 구 경로에 쓰기만 다시 켜지 않는다. 접수는 `503`으로 잠시 막고 기존 경매 거래는 계속 제공한다. 새 소유자의 `PENDING`·결정·Outbox를 보존하고 동일 ID로 복구하거나 이 버전의 Catalog/Auction을 다시 올린다. 레거시 쓰기로 돌아가는 역이관·원장 재조합은 이번 검증 범위 밖이다. 정상화 전까지 구 DB로 신규 접수를 자동 폴백하지 않는다.
+
+## T. PR 순서와 완료 기준
+
+| 구현 순서 | 테스트로 증명할 것 |
+| --- | --- |
+| #413 계약·Catalog 접수 | 순수 검증·상태 전이 단위 테스트부터 작성. `202`·같은 키·다른 본문 `409`·다른 판매자·권한·동시 요청·응답 유실, Outbox 원자성을 확인. |
+| #413 Auction 결정·수렴 | 요청 중복·잘못된 바인딩·늦은 최초 요청·커밋 직후 프로세스 종료·결과 중복/지연·실패 토픽 재처리를 PostgreSQL/Kafka 통합 테스트로 확인. 한 경매·한 결정만 남아야 한다. |
+| #413 읽기·마이그레이션 | DB 접근 거부, 구 ID·사진·키 호환, 검색 초기/입찰/종료 버전, 이관 대비 및 쓰기 차단·복구를 로컬 Compose에서 확인. |
+| #414 화면·사용자 여정 | React/TypeScript reducer와 상태 테스트로 접수·지연·완료·거절·오래된 응답·동일 키 복구를 확인. Playwright로 등록→완료→검색→입찰 및 Auction 중단 후 복구를 검증. |
+
+이번 PR은 문서만 바꾼다. 구현이 필요한 #413은 위의 독립적인 검증 경계를 기준으로 착수 전에 서브이슈로 나눈다. Redis에는 등록 상태를 추가 저장하지 않는다. 신규 브로커, 분산 트랜잭션, Realtime Gateway 분리, AWS·k6 실행은 범위 밖이다.
