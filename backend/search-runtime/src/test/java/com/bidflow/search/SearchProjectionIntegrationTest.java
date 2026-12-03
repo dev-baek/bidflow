@@ -151,6 +151,10 @@ class SearchProjectionIntegrationTest {
             assertThat(newFirst.path("items")).isEqualTo(oldFirst.path("items"));
             assertThat(oldFirst.path("nextCursor").asText()).isNotBlank();
             assertThat(newFirst.path("nextCursor").asText()).isNotBlank();
+            assertThat(callSearch(query + "&cursor=" + oldFirst.path("nextCursor").asText(), 400).path("code").asText())
+                    .isEqualTo("INVALID_SEARCH_QUERY");
+            assertThat(callLegacy(legacy, query + "&cursor=" + newFirst.path("nextCursor").asText(), 400).path("code").asText())
+                    .isEqualTo("INVALID_SEARCH_QUERY");
 
             var oldSecond = callLegacy(legacy, query + "&cursor=" + oldFirst.path("nextCursor").asText(), 200);
             var newSecond = callSearch(query + "&cursor=" + newFirst.path("nextCursor").asText(), 200);

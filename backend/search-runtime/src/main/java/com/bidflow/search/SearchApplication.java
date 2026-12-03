@@ -14,6 +14,7 @@ import org.springframework.boot.actuate.health.HealthIndicator;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
+import org.springframework.context.annotation.Profile;
 import org.springframework.kafka.config.KafkaListenerEndpointRegistry;
 import org.springframework.kafka.core.KafkaAdmin;
 import org.springframework.kafka.listener.CommonContainerStoppingErrorHandler;
@@ -31,31 +32,37 @@ public class SearchApplication {
     }
 
     @Bean
+    @Profile("!local-candidate")
     SearchIndex searchIndex(ObjectMapper mapper, @Value("${bidflow.search.endpoint}") URI endpoint) {
         return new SearchIndex(mapper, endpoint);
     }
 
     @Bean
+    @Profile("!local-candidate")
     SearchStateConsumer searchStateConsumer(ObjectMapper mapper, SearchIndex index) {
         return new SearchStateConsumer(mapper, Clock.systemUTC(), index);
     }
 
     @Bean
+    @Profile("!local-candidate")
     SearchListingsService searchListingsService(ObjectMapper mapper, SearchIndex index) {
         return new SearchListingsService(OpenSearchProductSearchReader.forProjection(index::execute, mapper, SearchIndex.READ));
     }
 
     @Bean
+    @Profile("!local-candidate")
     CommonContainerStoppingErrorHandler searchConsumerErrorHandler() {
         return new CommonContainerStoppingErrorHandler();
     }
 
     @Bean(destroyMethod = "close")
+    @Profile("!local-candidate")
     Admin searchKafkaAdmin(KafkaAdmin kafkaAdmin) {
         return Admin.create(kafkaAdmin.getConfigurationProperties());
     }
 
     @Bean
+    @Profile("!local-candidate")
     HealthIndicator searchDependencies(KafkaListenerEndpointRegistry registry, Admin kafka, SearchIndex index) {
         return () -> {
             var listener = registry.getListenerContainer(SearchStateConsumer.LISTENER);

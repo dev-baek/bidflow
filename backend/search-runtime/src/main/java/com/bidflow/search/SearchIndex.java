@@ -23,7 +23,7 @@ class SearchIndex implements SearchStateConsumer.IndexWriter {
     private final ObjectMapper mapper;
     private final URI endpoint;
     private final Names names;
-    private final HttpClient client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(2)).build();
+    private final HttpClient client;
 
     SearchIndex(ObjectMapper mapper, URI endpoint) {
         this(mapper, endpoint, new Names(INDEX, READ, WRITE));
@@ -33,12 +33,17 @@ class SearchIndex implements SearchStateConsumer.IndexWriter {
         this.mapper = mapper;
         this.endpoint = endpoint;
         this.names = names;
+        var builder = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(2));
+        if (!names.index().equals(INDEX)) builder.proxy(HttpClient.Builder.NO_PROXY);
+        client = builder.build();
     }
 
     static SearchIndex candidate(ObjectMapper mapper, URI endpoint, UUID id) {
         String prefix = "bidflow-search-candidate-" + id;
         return new SearchIndex(mapper, endpoint, new Names(prefix + "-v1", prefix + "-read", prefix + "-write"));
     }
+
+    String readAlias() { return names.read(); }
 
     @PostConstruct
     void provision() throws IOException, InterruptedException {

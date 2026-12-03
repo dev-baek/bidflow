@@ -21,6 +21,7 @@ import org.apache.kafka.common.serialization.StringDeserializer;
 
 /** Standalone bounded local replay. No request routing or live service configuration changes. */
 public final class SearchCandidateReplay {
+    static final String READY = "replay-ready";
     private static final Duration KAFKA_TIMEOUT = Duration.ofSeconds(5);
     private static final Duration STALL_LIMIT = Duration.ofSeconds(30);
 
@@ -53,6 +54,11 @@ public final class SearchCandidateReplay {
                 StandardOpenOption.CREATE, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS);
              var lock = channel.tryLock()) {
             if (lock == null) throw new IllegalStateException("Candidate replay is already running");
+            if (initialize && Files.exists(candidate.resolve("replay-initialized"), LinkOption.NOFOLLOW_LINKS)) {
+                throw new IllegalStateException("Candidate Kafka group is not fresh");
+            }
+            Path ready = candidate.resolve(READY);
+            Files.deleteIfExists(ready);
             var index = SearchIndex.candidate(mapper, endpoint, id);
             if (!index.aliasesReady()) throw new IllegalStateException("Candidate aliases unavailable");
             Map<String, Object> adminConfig = Map.of("bootstrap.servers", bootstrap,
@@ -61,6 +67,7 @@ public final class SearchCandidateReplay {
             try {
                 replay(initialize, bootstrap, candidate, id, receipt, admin, new SearchStateConsumer(mapper, Clock.systemUTC(), index));
                 index.finishCandidateImport();
+                Files.createFile(ready);
             } finally {
                 admin.close(Duration.ofSeconds(1));
             }

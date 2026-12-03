@@ -77,7 +77,25 @@ snapshot_parent=$(mktemp -d)
 
 - `BIDFLOW_SEARCH_ROUTE=legacy`가 기본값이다. `candidate`는 `local`에서만 허용하며, 요청을 `127.0.0.1:${BIDFLOW_SEARCH_CANDIDATE_PORT}`의 동일 검색 경로로 전달한다(기본 포트 8081). 원래 쿼리 문자열을 보내되 인증 헤더, 쿠키, 목적지 헤더는 복사하지 않는다. 웹의 다른 경로에는 적용하지 않는다.
 - `BIDFLOW_SEARCH_ROUTE=unavailable`는 복구 검증 전 보류 모드다. 검색만 503을 반환한다. 후보 연결 실패, 리다이렉트, 잘못된 응답, 2초 제한·1 MiB 응답 제한 초과도 503이다. 후보 검색의 쿼리 오류는 기존과 같은 400으로 반환한다. 검증 배포 프로필에서는 두 로컬 설정을 사용하지 못한다.
-- 이 설정만으로 전환하지 않는다. [#460](https://github.com/dev-baek/bidflow/issues/460)에서 후보 읽기·커서 분리를, [#461](https://github.com/dev-baek/bidflow/issues/461)에서 소비자 전환 및 로컬 롤백을 검증한다.
+- 이 설정만으로 전환하지 않는다. [#461](https://github.com/dev-baek/bidflow/issues/461)에서 소비자 전환 및 로컬 롤백을 검증한다.
+
+### 로컬 후보 조회(#460)
+
+적재와 Kafka 재생에 사용한 후보 디렉터리와 같은 OpenSearch 포트를 지정한다. 아래 예시는 OpenSearch 호스트 포트가 `9200`인 경우다.
+
+```sh
+SPRING_PROFILES_ACTIVE=local-candidate \
+  BIDFLOW_SEARCH_ENDPOINT=http://127.0.0.1:9200 \
+  BIDFLOW_SEARCH_CANDIDATE_DIRECTORY="$snapshot_parent/candidate" \
+  ./backend/gradlew -p backend :search-runtime:bootRun
+
+curl --fail http://127.0.0.1:8081/actuator/health/readiness
+curl --fail http://127.0.0.1:8081/api/v1/listings/search
+```
+
+- 로컬 프로필은 후보 읽기 별칭만 조회하고, 기존 색인을 초기화하거나 Kafka 소비를 시작하지 않는다. 기본 실행과 웹 검색 경로는 그대로다.
+- 성공적인 `init` 또는 `resume`이 공개한 `replay-ready` 파일과 후보 별칭을 확인한다. 파일이 없거나 별칭이 바뀌면 검색과 readiness는 503을 반환한다. 이전 코드로 재생한 후보는 `resume`을 한 번 성공시켜야 한다. 재생 중·실패한 후보는 조회하지 않으며, 파일은 재생 시작 시점까지만 따라잡았다는 증거다. 지속 구독이나 전환 가능 여부를 보장하지 않는다.
+- 기존 검색의 커서 형식은 유지한다. 후보 커서는 발급한 후보 별칭과 쿼리가 같을 때만 사용 가능하다. 다른 후보나 기존 색인에서 받은 커서는 400 `INVALID_SEARCH_QUERY`로 거절한다.
 
 ## T. 작업 순서와 완료 증거
 
