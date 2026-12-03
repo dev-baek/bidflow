@@ -77,7 +77,7 @@ final class SearchSnapshotArtifact {
         return new Snapshot(topicId, Map.copyOf(offsets), checksum, List.copyOf(rows));
     }
 
-    private JsonNode json(String value) throws IOException {
+    JsonNode json(String value) throws IOException {
         try {
             JsonNode node = reader.readValue(value);
             if (node != null) return node;
@@ -87,7 +87,7 @@ final class SearchSnapshotArtifact {
         throw invalid("JSON");
     }
 
-    private static byte[] readFile(Path path, int limit) throws IOException {
+    static byte[] readFile(Path path, int limit) throws IOException {
         if (!Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) throw invalid("expected regular file");
         try (var input = Files.newInputStream(path, LinkOption.NOFOLLOW_LINKS)) {
             byte[] bytes = input.readNBytes(limit + 1);
@@ -96,7 +96,7 @@ final class SearchSnapshotArtifact {
         throw invalid("file size limit");
     }
 
-    private static String utf8(byte[] bytes) throws IOException {
+    static String utf8(byte[] bytes) throws IOException {
         return StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes)).toString();
     }
 

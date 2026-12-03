@@ -38,6 +38,20 @@ snapshot_parent=$(mktemp -d)
 - 쓰기·새로고침·별칭 확인이 끝난 경우에만 `candidate.json`을 공개한다. 해당 파일에는 `schemaVersion`, `candidateId`, `topicId`, `nextOffsets`, `snapshotSha256`, `rowCount`를 담는다. 파일이 없으면 후보를 사용하지 않는다. 실패한 후보는 기존 검색에 연결하지 않고, 다음 시도는 새 경로와 새 후보를 사용한다.
 - 적재 성공은 Kafka 재생 준비나 웹 전환을 뜻하지 않는다. 보존 범위·토픽 동일성·새 그룹의 상태는 최초 재생 및 재시작 때 #454에서 검사한다.
 
+### #454 최초 재생과 재시작
+
+동일한 로컬 Kafka·OpenSearch 및 원본/후보 디렉터리를 사용한다. 한 실행이 시작할 때 확보한 Kafka 로그 끝까지만 따라잡는다. 실행 중 새로 들어온 이벤트는 다음 `resume`에서 처리한다.
+
+```sh
+./backend/gradlew -p backend :search-runtime:replaySearchCandidate --args="init 9092 9200 $snapshot_parent/export $snapshot_parent/candidate"
+./backend/gradlew -p backend :search-runtime:replaySearchCandidate --args="resume 9092 9200 $snapshot_parent/export $snapshot_parent/candidate"
+```
+
+- `init`: 후보 ID로만 소비 그룹을 정한다. 초기화 시도 파일을 만든 뒤 비활성·미커밋 그룹의 오프셋을 설정하고, 모든 파티션의 값을 다시 확인한 경우에만 `replay-initialized`를 만든다. 일부만 설정됐거나 초기화 완료를 확인하지 못한 후보는 새 스냅샷부터 다시 준비한다.
+- `resume`: 초기화 완료 파일과 Kafka 커밋을 모두 요구한다. 초기 오프셋을 다시 쓰지 않으며, 로그 시작~끝 범위를 벗어나거나 파티션이 누락된 경우 중단한다. 자동 오프셋 재설정과 자동 커밋은 끈다.
+- 배치를 끝까지 색인한 뒤에만 오프셋을 커밋한다. 쓰기와 커밋 사이 장애는 중복 재생될 수 있고, 기존 외부 버전 비교가 이전 상태로 돌아가는 것을 막는다. 후보 토픽 ID나 파티션 집합의 변경, 해석할 수 없는 이벤트, 범위 이탈은 건너뛰지 않는다.
+- 후보 디렉터리의 잠금은 같은 로컬 실행끼리의 중복을 막는다. 후보 그룹에는 이 명령만 사용하고 결과 디렉터리를 복제해서 같은 그룹을 실행하지 않는다. 완료는 웹 트래픽 전환이나 지속 구독을 뜻하지 않는다.
+
 ## I. 거래 연속성과 전환 게이트
 
 - 후보 Search 조회는 기존 웹에서 아직 사용하지 않는다. Search만 멈춘 동안 등록, 연장 없는 승인, 마감 연장, 종료·정산을 실제 로컬 요청으로 수행한다. HTTP 결과만으로 통과시키지 않고 Auction 원본·입찰 원장·Outbox의 확정 상태를 확인한다. Search를 재시작한 뒤 중단 중 발생한 이벤트가 반영되고, 중복·역순 이벤트가 가격이나 마감을 되돌리거나 종료 상품을 노출하지 않는지 확인한다.
