@@ -94,7 +94,7 @@ test('CI runs the isolated UI suite after verify and does not publish traces',()
 test('external tests have explicit tags, while the normal Test task keeps all tests',()=>{
   function javaFiles(dir){return readdirSync(dir,{withFileTypes:true}).flatMap(e=>e.isDirectory()?javaFiles(join(dir,e.name)):e.name.endsWith('.java')?[join(dir,e.name)]:[]);}
   let integrations=0;
-  for(const module of ['domain','application','event-contract','adapters','runtime','search-runtime','search-query'])for(const file of javaFiles(`backend/${module}/src/test/java`)){
+  for(const module of ['domain','application','event-contract','adapters','runtime','search-runtime','search-query','catalog-runtime'])for(const file of javaFiles(`backend/${module}/src/test/java`)){
     const source=readFileSync(file,'utf8');
     if(/@SpringBootTest|@Testcontainers/.test(source)){integrations++;assert.match(source,/@Tag\("integration"\)/,file);}
   }
