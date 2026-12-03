@@ -97,6 +97,12 @@ curl --fail http://127.0.0.1:8081/api/v1/listings/search
 - 성공적인 `init` 또는 `resume`이 공개한 `replay-ready` 파일과 후보 별칭을 확인한다. 파일이 없거나 별칭이 바뀌면 검색과 readiness는 503을 반환한다. 이전 코드로 재생한 후보는 `resume`을 한 번 성공시켜야 한다. 재생 중·실패한 후보는 조회하지 않으며, 파일은 재생 시작 시점까지만 따라잡았다는 증거다. 지속 구독이나 전환 가능 여부를 보장하지 않는다.
 - 기존 검색의 커서 형식은 유지한다. 후보 커서는 발급한 후보 별칭과 쿼리가 같을 때만 사용 가능하다. 다른 후보나 기존 색인에서 받은 커서는 400 `INVALID_SEARCH_QUERY`로 거절한다.
 
+### 기존 검색 소비자 중지와 복구(#464)
+
+- `BIDFLOW_SEARCH_LEGACY_CONSUMER_ENABLED=true`가 기본값이다. `false`는 `local`(`verification` 제외)에서 `BIDFLOW_SEARCH_ROUTE=candidate` 또는 `unavailable`일 때만 허용한다. 그 외 조합과 잘못된 값은 기동을 거부한다.
+- `false`는 Auction의 `search-projection` 리스너만 등록하지 않는다. 기존 색인과 Kafka 커밋은 유지하고, 입찰·실시간·정산 소비자와 Outbox 발행은 그대로 둔다. 해당 설정은 재기동 시 적용한다.
+- 되돌릴 때는 먼저 `BIDFLOW_SEARCH_ROUTE=unavailable`과 `BIDFLOW_SEARCH_LEGACY_CONSUMER_ENABLED=true`로 기동한다. 검색은 503을 유지한 채 소비를 재개하고, 기존 색인을 원본으로 재색인·대조한 뒤에만 `legacy`로 기동한다. 격리 환경의 전환·장애·복구 결과는 #465에서 기록한다.
+
 ## T. 작업 순서와 완료 증거
 
 | 작업 | 완료 조건 |
