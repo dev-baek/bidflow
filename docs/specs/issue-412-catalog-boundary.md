@@ -111,3 +111,9 @@ SPRING_PROFILES_ACTIVE=local-catalog ./backend/gradlew -p backend :catalog-runti
 - `127.0.0.1:8082`에서 기존과 동일한 presign → 직접 `PUT`으로 업로드한 뒤 등록 요청을 보내면 `202 PENDING`을 반환한다. `GET /api/v1/me/listing-registration`에 같은 `X-Actor-Id`와 `Idempotency-Key`를 보내 상태를 확인한다. 다른 판매자의 조회는 404다.
 - readiness는 DB 접수 가능 상태를 의미하며 Kafka 발행 성공을 뜻하지 않는다. Outbox를 주기적으로 읽고 Kafka ACK 이후에만 `published_at`을 기록한다. 실패 또는 재시작 시 미발행 행의 `eventId`를 유지한다. 첫 ACK 이후 DB 기록 전 장애는 Kafka 재전달이 가능하다. Auction의 생성 멱등성과 `CREATED/REJECTED` 수렴은 #471의 책임이다.
 - 이번 실행은 로컬 Catalog 프로세스 1개를 기준으로 한다. 복수 발행자 동시 실행이나 AWS 설정은 검증하지 않는다. 통합 테스트는 `./backend/gradlew -p backend :catalog-runtime:test --tests '*CatalogHttpOutboxIntegrationTest'`로 실행한다.
+
+### #475 생성 계약과 결정 규칙
+
+- 요청·결과 V1은 `productId` 파티션 키, 정규 UUID, UTC `Z` 시각과 필드 허용 목록을 검증한다. 요청 금액은 10원~10억 원의 JSON 정수다. 결과의 `reasonCode`는 비즈니스 거절(`INVALID_SCHEDULE`, `START_TIME_PASSED`)에만 실리고, 저장 실패·타임아웃은 거절 결과가 아니다.
+- 결정 함수에는 Auction 서버가 읽은 시각과 조회된 기존 결정을 전달한다. 동일한 요청의 기존 결정은 현재 시각을 다시 평가하지 않고 반환한다. 같은 등록 ID의 다른 내용은 확정 결정을 덮어쓰지 않는다. 첫 처리의 최소 시작 지연은 `acceptedAt`으로 검사하고, 도착 시각이 시작 시각과 같거나 늦으면 생성하지 않는다. `acceptedAt`이 Auction 서버보다 1분 넘게 미래이면 정상 요청으로 취급하지 않는다.
+- 이번에는 순수 결정·계약과 실제 Catalog 발행 데이터의 호환성까지만 검증한다. 결정 행·경매·결과/검색 Outbox의 원자성은 [#476](https://github.com/dev-baek/bidflow/issues/476), 리스너·실패 토픽·Catalog 결과 수렴은 [#477](https://github.com/dev-baek/bidflow/issues/477)에서 연결한다.

@@ -3,6 +3,8 @@ package com.bidflow.catalog;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.bidflow.event.AuctionCreationEvent;
+import com.bidflow.event.EventEnvelope;
+import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.net.URI;
@@ -109,6 +111,10 @@ class CatalogHttpOutboxIntegrationTest {
             assertThat(event.path("schemaVersion").intValue()).isEqualTo(1);
             assertThat(event.path("payload").path("registrationId").asText()).isEqualTo(receipt.path("registrationId").asText());
             assertThat(event.path("payload").has("objectKey")).isFalse();
+            var typed = AuctionCreationEvent.readRequest(record.key(), new EventEnvelope<>(eventId, event.path("eventType").asText(),
+                    event.path("schemaVersion").asInt(), Instant.parse(event.path("occurredAt").asText()),
+                    event.path("correlationId").asText(), JSON.convertValue(event.path("payload"), new TypeReference<Map<String, Object>>() { })));
+            assertThat(typed.productId()).isEqualTo(UUID.fromString(receipt.path("productId").asText()));
             assertThat(reader.poll(Duration.ofMillis(750))).isEmpty();
             var jdbc = app.getBean(JdbcTemplate.class);
             assertThat(jdbc.queryForObject("select count(*) from catalog_creation_outbox where published_at is not null", Integer.class)).isEqualTo(1);
