@@ -39,6 +39,8 @@ bidflow:
     region: ${BIDFLOW_STORAGE_REGION:us-east-1}
   search:
     mode: ${BIDFLOW_SEARCH_MODE:local}
+    route: ${BIDFLOW_SEARCH_ROUTE:legacy}
+    candidate-port: ${BIDFLOW_SEARCH_CANDIDATE_PORT:8081}
     endpoint: ${BIDFLOW_OPENSEARCH_ENDPOINT:http://localhost:9200}
     aws-endpoint: ${BIDFLOW_SEARCH_AWS_ENDPOINT:}
     aws-region: ${BIDFLOW_SEARCH_AWS_REGION:}

@@ -1,0 +1,164 @@
+package com.bidflow.runtime;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.head;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.options;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+import com.sun.net.httpserver.HttpServer;
+import jakarta.servlet.http.Cookie;
+import java.net.InetSocketAddress;
+import java.net.URI;
+import java.nio.charset.StandardCharsets;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.TreeMap;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.mock.env.MockEnvironment;
+import org.springframework.mock.web.MockServletContext;
+import org.springframework.test.context.support.TestPropertySourceUtils;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.web.bind.annotation.CrossOrigin;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.context.support.AnnotationConfigWebApplicationContext;
+import org.springframework.web.servlet.config.annotation.EnableWebMvc;
+
+class LocalSearchRouteTest {
+    private static final String PATH = "/api/v1/listings/search";
+    private HttpServer server;
+    private final AtomicInteger visits = new AtomicInteger();
+    private final AtomicInteger redirects = new AtomicInteger();
+    private final AtomicInteger upstreamStatus = new AtomicInteger(200);
+    private final AtomicReference<String> rawQuery = new AtomicReference<>();
+    private final AtomicReference<Map<String, List<String>>> sent = new AtomicReference<>();
+    private final AtomicReference<String> body = new AtomicReference<>("{\"items\":[],\"nextCursor\":\"from-candidate\"}");
+    private final MockEnvironment environment = new MockEnvironment();
+
+    @BeforeEach void start() throws Exception {
+        environment.setActiveProfiles("local");
+        server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext(PATH, exchange -> {
+            try (exchange) {
+                visits.incrementAndGet();
+                rawQuery.set(exchange.getRequestURI().getRawQuery());
+                sent.set(new TreeMap<>(exchange.getRequestHeaders()));
+                exchange.getResponseHeaders().set("Content-Type", "application/json");
+                exchange.getResponseHeaders().set("Set-Cookie", "upstream=not-relayed");
+                if (upstreamStatus.get() == 302) exchange.getResponseHeaders().set("Location", "/redirected");
+                byte[] bytes = body.get().getBytes(StandardCharsets.UTF_8);
+                exchange.sendResponseHeaders(upstreamStatus.get(), bytes.length);
+                exchange.getResponseBody().write(bytes);
+            }
+        });
+        server.createContext("/redirected", exchange -> {
+            try (exchange) {
+                redirects.incrementAndGet();
+                exchange.sendResponseHeaders(200, -1);
+            }
+        });
+        server.start();
+    }
+
+    @AfterEach void stop() { if (server != null) server.stop(0); }
+
+    @Test void relaysOnlyGetWithOriginalQueryAndNoCallerIdentity() throws Exception {
+        var mvc = routes("candidate");
+        String query = "q=a%2Bb%20c&status=ACTIVE&size=10";
+        mvc.perform(get(URI.create(PATH + "?" + query)).header("Authorization", "Bearer test")
+                        .header("X-Actor-Id", "test").header("X-Search-Target", "https://not-used.example")
+                        .cookie(new Cookie("session", "fake")).header("Origin", "http://localhost:5173"))
+                .andExpect(status().isOk()).andExpect(content().json(body.get()))
+                .andExpect(header().doesNotExist("Set-Cookie"))
+                .andExpect(header().string("Access-Control-Allow-Origin", "http://localhost:5173"));
+        assertThat(rawQuery.get()).isEqualTo(query);
+        assertThat(sent.get().keySet().stream().map(key -> key.toLowerCase(Locale.ROOT)))
+                .doesNotContain("authorization", "cookie", "x-actor-id", "x-search-target", "origin");
+        mvc.perform(get("/api/v1/auctions/one")).andExpect(content().string("auction"));
+        mvc.perform(post(PATH)).andExpect(content().string("unchanged"));
+        mvc.perform(head(PATH)).andExpect(status().isOk());
+        assertThat(visits).hasValue(1);
+    }
+
+    @Test void keepsOnlyExpectedErrorsAndDoesNotRedirectOrFallBack() throws Exception {
+        var mvc = routes("candidate");
+        upstreamStatus.set(400);
+        mvc.perform(get(PATH)).andExpect(status().isBadRequest())
+                .andExpect(content().json("{\"code\":\"INVALID_SEARCH_QUERY\"}"));
+        upstreamStatus.set(302);
+        mvc.perform(get(PATH)).andExpect(status().isServiceUnavailable());
+        assertThat(redirects).hasValue(0);
+        upstreamStatus.set(503);
+        mvc.perform(get(PATH)).andExpect(status().isServiceUnavailable());
+        server.stop(0);
+        server = null;
+        mvc.perform(get(PATH)).andExpect(status().isServiceUnavailable())
+                .andExpect(content().json("{\"code\":\"SEARCH_UNAVAILABLE\"}"));
+    }
+
+    @Test void defaultAndHoldModesNeverContactTheCandidate() throws Exception {
+        routes("legacy").perform(get(PATH)).andExpect(content().string("legacy"));
+        routes("unavailable").perform(get(PATH)).andExpect(status().isServiceUnavailable());
+        assertThat(visits).hasValue(0);
+    }
+
+    @Test void refusesOptInOutsideLocalOrAlongsideVerification() {
+        for (String[] profiles : new String[][]{{"verification"}, {"local", "verification"}, {}}) {
+            environment.setActiveProfiles(profiles);
+            assertThatThrownBy(() -> routes("candidate")).isInstanceOf(IllegalArgumentException.class);
+            assertThatThrownBy(() -> routes("unavailable")).isInstanceOf(IllegalArgumentException.class);
+        }
+    }
+
+    @Test void rejectsOversizedOrMalformedSuccessResponses() throws Exception {
+        var mvc = routes("candidate");
+        body.set(" ".repeat(1_048_577));
+        mvc.perform(get(PATH)).andExpect(status().isServiceUnavailable());
+        body.set("{\"unexpected\":\"value\"}");
+        mvc.perform(get(PATH)).andExpect(status().isServiceUnavailable());
+    }
+
+    @Test void mvcCorsPreflightDoesNotCallTheCandidate() throws Exception {
+        try (var context = new AnnotationConfigWebApplicationContext()) {
+            context.setServletContext(new MockServletContext());
+            context.getEnvironment().setActiveProfiles("local");
+            TestPropertySourceUtils.addInlinedPropertiesToEnvironment(context, "bidflow.search.route=candidate",
+                    "bidflow.search.candidate-port=" + server.getAddress().getPort());
+            context.register(Mvc.class, Probe.class, LocalCorsConfiguration.class, LocalSearchRoute.class);
+            context.refresh();
+            var mvc = MockMvcBuilders.webAppContextSetup(context).build();
+            mvc.perform(options(PATH).header("Origin", "http://localhost:5173").header("Access-Control-Request-Method", "GET"))
+                    .andExpect(status().isOk()).andExpect(header().string("Access-Control-Allow-Origin", "http://localhost:5173"));
+            mvc.perform(get(PATH)).andExpect(content().json(body.get()));
+            assertThat(visits).hasValue(1);
+        }
+    }
+
+    private MockMvc routes(String mode) {
+        var route = new LocalSearchRoute(mode, server.getAddress().getPort(), environment);
+        return MockMvcBuilders.standaloneSetup(new Probe()).addInterceptors(route).build();
+    }
+
+    @EnableWebMvc
+    static class Mvc {}
+
+    @RestController
+    @CrossOrigin(origins = "http://localhost:5173")
+    static class Probe {
+        @GetMapping(PATH) String search() { return "legacy"; }
+        @GetMapping("/api/v1/auctions/{id}") String auction() { return "auction"; }
+        @PostMapping(PATH) String unchanged() { return "unchanged"; }
+    }
+}
