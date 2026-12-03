@@ -12,6 +12,16 @@ tasks.register<JavaExec>("importSearchCandidate") {
     workingDir = rootProject.projectDir.parentFile
 }
 
+tasks.register<JavaExec>("replaySearchCandidate") {
+    description = "Initialize or resume a local candidate up to the captured Kafka end offsets"
+    classpath = sourceSets["main"].runtimeClasspath
+    mainClass.set("com.bidflow.search.SearchCandidateReplay")
+    javaLauncher.set(javaToolchains.launcherFor {
+        languageVersion.set(JavaLanguageVersion.of(21))
+    })
+    workingDir = rootProject.projectDir.parentFile
+}
+
 dependencies {
     implementation(platform(libs.spring.boot.dependencies))
     implementation(project(":event-contract"))
