@@ -30,6 +30,10 @@ import org.apache.kafka.common.serialization.StringSerializer;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.springframework.boot.builder.SpringApplicationBuilder;
+import org.springframework.boot.test.web.client.TestRestTemplate;
+import org.springframework.boot.web.context.WebServerApplicationContext;
+import org.springframework.kafka.core.KafkaAdmin;
 import org.springframework.web.client.RestClient;
 import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.containers.wait.strategy.Wait;
@@ -55,7 +59,7 @@ class SearchCandidateReplayIntegrationTest {
 
     @Test void replaysFromSnapshotAndResumesOnlyFromCompleteRetainedCommits(@TempDir Path directory) throws Exception {
         String brokers = KAFKA.getBootstrapServers();
-        var endpoint = URI.create("http://" + SEARCH.getHost() + ":" + SEARCH.getMappedPort(9200));
+        var endpoint = URI.create("http://127.0.0.1:" + SEARCH.getMappedPort(9200));
         var json = new ObjectMapper();
         try (var admin = Admin.create(Map.of("bootstrap.servers", brokers));
              var producer = new KafkaProducer<String, String>(Map.of("bootstrap.servers", brokers),
@@ -85,11 +89,13 @@ class SearchCandidateReplayIntegrationTest {
             assertThatThrownBy(() -> SearchCandidateReplay.run(false, brokers, endpoint, artifact, candidate))
                     .hasMessage("Candidate initialization was not completed");
             SearchCandidateReplay.run(true, brokers, endpoint, artifact, candidate);
+            assertCandidateHttp(endpoint, candidate, 200);
             var boundary = new CandidateKafkaBoundary(admin, topicId.toString(), Map.of(0, 1L, 1, 1L));
             assertThat(boundary.inactiveGroupOffsets(group)).containsExactlyInAnyOrderEntriesOf(Map.of(FIRST, 6L, SECOND, 1L));
             assertHidden(client, read, 4);
             assertThatThrownBy(() -> SearchCandidateReplay.run(true, brokers, endpoint, artifact, candidate))
                     .hasMessage("Candidate Kafka group is not fresh");
+            assertThat(candidate.resolve(SearchCandidateReplay.READY)).exists();
 
             send(producer, 0, event(5));
             send(producer, 0, visible(4));
@@ -103,6 +109,7 @@ class SearchCandidateReplayIntegrationTest {
             send(producer, 0, "not JSON after initialization");
             assertThatThrownBy(() -> SearchCandidateReplay.run(false, brokers, endpoint, artifact, candidate))
                     .hasMessage("invalid search state event");
+            assertCandidateHttp(endpoint, candidate, 503);
             assertThat(boundary.inactiveGroupOffsets(group)).containsEntry(FIRST, 8L);
             assertHidden(client, read, 5);
 
@@ -117,6 +124,28 @@ class SearchCandidateReplayIntegrationTest {
             var indices = client.get().uri("/_cat/indices?format=json").retrieve().body(JsonNode.class);
             assertThat(indices).extracting(row -> row.path("index").asText())
                     .contains(group + "-v1").doesNotContain(SearchIndex.INDEX, "bidflow-products-v1");
+        }
+    }
+
+    private static void assertCandidateHttp(URI endpoint, Path candidate, int expectedStatus) {
+        try (var context = new SpringApplicationBuilder(SearchApplication.class).profiles("local-candidate")
+                .run("--server.port=0", "--bidflow.search.endpoint=" + endpoint, "--bidflow.search.candidate-directory=" + candidate)) {
+            assertThat(context.getBeansOfType(KafkaAdmin.class)).isEmpty();
+            assertThat(context.getBeansOfType(SearchIndex.class)).isEmpty();
+            int port = ((WebServerApplicationContext) context).getWebServer().getPort();
+            String base = "http://127.0.0.1:" + port;
+            var http = new TestRestTemplate();
+            var response = http.getForEntity(base + "/api/v1/listings/search", JsonNode.class);
+            assertThat(response.getStatusCode().value()).isEqualTo(expectedStatus);
+            assertThat(http.getForEntity(base + "/actuator/health/readiness", String.class).getStatusCode().value())
+                    .isEqualTo(expectedStatus);
+            if (expectedStatus == 200) {
+                var items = response.getBody().path("items");
+                assertThat(items).hasSize(1);
+                assertThat(items.get(0).path("title").textValue()).isEqualTo("candidate fixture");
+            } else {
+                assertThat(response.getBody().path("code").textValue()).isEqualTo("SEARCH_UNAVAILABLE");
+            }
         }
     }
 

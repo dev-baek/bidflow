@@ -9,13 +9,14 @@ import java.time.Instant;
 import java.util.*;
 
 public final class OpenSearchProductSearchReader implements ProductSearchReader {
+    private static final String LEGACY_ALIAS = "bidflow-products-read";
     private final OpenSearchTransport transport;
     private final ObjectMapper mapper;
     private final String readAlias;
     private final String thumbnailField;
 
     public OpenSearchProductSearchReader(OpenSearchTransport transport, ObjectMapper mapper) {
-        this(transport, mapper, "bidflow-products-read", "thumbnailObjectKey");
+        this(transport, mapper, LEGACY_ALIAS, "thumbnailObjectKey");
     }
 
     public static OpenSearchProductSearchReader forProjection(OpenSearchTransport transport, ObjectMapper mapper, String readAlias) {
@@ -76,7 +77,36 @@ public final class OpenSearchProductSearchReader implements ProductSearchReader 
     private static Optional<Map<String, Object>> range(Optional<Long> min, Optional<Long> max) { if (min.isEmpty() && max.isEmpty()) return Optional.empty(); Map<String, Object> value = new LinkedHashMap<>(); min.ifPresent(v -> value.put("gte", v)); max.ifPresent(v -> value.put("lte", v)); return Optional.of(value); }
     private static List<Map<String, Object>> sort(SearchSort sort) { String field = switch (sort) { case RELEVANCE -> "_score"; case ENDING_SOON -> "endsAt"; case PRICE_ASC, PRICE_DESC -> "currentPrice"; case NEWEST -> "startsAt"; }; String order = switch (sort) { case PRICE_DESC, NEWEST, RELEVANCE -> "desc"; default -> "asc"; }; return List.of(Map.of(field, Map.of("order", order)), Map.of("productId", Map.of("order", "asc"))); }
     private static List<String> values(JsonNode node) { List<String> values = new ArrayList<>(); node.forEach(value -> values.add(value.asText())); return values; }
-    private static String encodeCursor(SearchListingsQuery query, List<String> values) { return Base64.getUrlEncoder().withoutPadding().encodeToString((fingerprint(query) + "\n" + String.join("\n", values)).getBytes(StandardCharsets.UTF_8)); }
-    private static List<Object> decodeCursor(SearchListingsQuery query, String cursor) { try { String[] parts = new String(Base64.getUrlDecoder().decode(cursor), StandardCharsets.UTF_8).split("\\n", -1); if (parts.length != 3 || !parts[0].equals(fingerprint(query))) throw new IllegalArgumentException(); Object first = switch (query.sort()) { case PRICE_ASC, PRICE_DESC -> Long.parseLong(parts[1]); case RELEVANCE -> Double.parseDouble(parts[1]); case ENDING_SOON, NEWEST -> parts[1]; }; return List.of(first, parts[2]); } catch (Exception exception) { throw new InvalidSearchQueryException("invalid cursor"); } }
-    private static String fingerprint(SearchListingsQuery q) { try { String raw = q.keyword().trim() + "|" + q.categoryId().orElse("") + "|" + q.status().orElse("") + "|" + q.minPrice().map(Object::toString).orElse("") + "|" + q.maxPrice().map(Object::toString).orElse("") + "|" + q.endsBefore().map(Object::toString).orElse("") + "|" + q.sort(); return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(raw.getBytes(StandardCharsets.UTF_8))); } catch (Exception exception) { throw new IllegalStateException(exception); } }
+    private String encodeCursor(SearchListingsQuery query, List<String> values) {
+        String payload = fingerprint(query) + "\n" + String.join("\n", values);
+        return Base64.getUrlEncoder().withoutPadding().encodeToString(payload.getBytes(StandardCharsets.UTF_8));
+    }
+
+    private List<Object> decodeCursor(SearchListingsQuery query, String cursor) {
+        try {
+            String[] parts = new String(Base64.getUrlDecoder().decode(cursor), StandardCharsets.UTF_8).split("\\n", -1);
+            if (parts.length != 3 || !parts[0].equals(fingerprint(query))) throw new IllegalArgumentException();
+            Object first = switch (query.sort()) {
+                case PRICE_ASC, PRICE_DESC -> Long.parseLong(parts[1]);
+                case RELEVANCE -> Double.parseDouble(parts[1]);
+                case ENDING_SOON, NEWEST -> parts[1];
+            };
+            return List.of(first, parts[2]);
+        } catch (IllegalArgumentException exception) {
+            throw new InvalidSearchQueryException("invalid cursor");
+        }
+    }
+
+    private String fingerprint(SearchListingsQuery q) {
+        // Keep already-issued Auction cursors valid; projection aliases identify separate generations.
+        String scope = LEGACY_ALIAS.equals(readAlias) ? "" : readAlias + "\n";
+        String raw = scope + q.keyword().trim() + "|" + q.categoryId().orElse("") + "|" + q.status().orElse("")
+                + "|" + q.minPrice().map(Object::toString).orElse("") + "|" + q.maxPrice().map(Object::toString).orElse("")
+                + "|" + q.endsBefore().map(Object::toString).orElse("") + "|" + q.sort();
+        try {
+            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(raw.getBytes(StandardCharsets.UTF_8)));
+        } catch (java.security.NoSuchAlgorithmException impossible) {
+            throw new IllegalStateException(impossible);
+        }
+    }
 }

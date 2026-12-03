@@ -1,7 +1,9 @@
 package com.bidflow.searchquery.opensearch;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.bidflow.searchquery.InvalidSearchQueryException;
 import com.bidflow.searchquery.SearchListingsQuery;
 import com.bidflow.searchquery.SearchSort;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -11,11 +13,37 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.nio.charset.StandardCharsets;
 import java.util.Optional;
+import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
 
 class OpenSearchProductSearchReaderTest {
+    @Test
+    void doesNotAcceptCursorsFromAnotherReadAlias() {
+        var mapper = new ObjectMapper();
+        OpenSearchTransport transport = (method, path, body) -> new OpenSearchTransport.Response(200, """
+                {"hits":{"hits":[{"_source":{"productId":"f0ca6d75-b41f-4d09-a770-000000000001",
+                "title":"camera","categoryId":"DIGITAL","currentPrice":100,"hasThumbnail":true,
+                "status":"ACTIVE","endsAt":"2030-01-01T12:30:00Z"},"sort":[2.5,"f0ca6d75-b41f-4d09-a770-000000000001"]}]}}
+                """);
+        var legacy = new OpenSearchProductSearchReader(transport, mapper);
+        var first = OpenSearchProductSearchReader.forProjection(transport, mapper, "candidate-one-read");
+        var second = OpenSearchProductSearchReader.forProjection(transport, mapper, "candidate-two-read");
+        var readers = List.of(legacy, first, second);
+        for (var writer : readers) {
+            String cursor = writer.search(withCursor(null)).nextCursor().orElseThrow();
+            for (var reader : readers) {
+                if (writer == reader) assertThat(reader.search(withCursor(cursor)).items()).hasSize(1);
+                else assertThatThrownBy(() -> reader.search(withCursor(cursor))).isInstanceOf(InvalidSearchQueryException.class);
+            }
+        }
+    }
+
+    private static SearchListingsQuery withCursor(String cursor) {
+        return new SearchListingsQuery("", Optional.empty(), Optional.empty(), Optional.empty(),
+                Optional.empty(), Optional.empty(), SearchSort.RELEVANCE, 1, Optional.ofNullable(cursor));
+    }
     @Test
     void projectionReadsThePublicThumbnailFlagWithoutRequestingTheObjectKey() {
         var reader = OpenSearchProductSearchReader.forProjection((method, path, body) -> {
