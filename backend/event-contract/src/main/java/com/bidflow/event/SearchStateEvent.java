@@ -16,10 +16,17 @@ public final class SearchStateEvent {
     private SearchStateEvent() {}
 
     static boolean valid(EventEnvelope<Map<String, Object>> event) {
-        var payload = event.payload();
-        if (event.schemaVersion() != 1 || payload == null || !(payload.get("searchable") instanceof Boolean visible)
+        return event.schemaVersion() == 1 && validPayload(event.payload(), 1, Long.MAX_VALUE);
+    }
+
+    public static boolean validSnapshot(Map<String, Object> payload) {
+        return validPayload(payload, 0, Long.MAX_VALUE - 1);
+    }
+
+    private static boolean validPayload(Map<String, Object> payload, long minVersion, long maxVersion) {
+        if (payload == null || !(payload.get("searchable") instanceof Boolean visible)
                 || !payload.keySet().equals(visible ? VISIBLE : HIDDEN)
-                || !uuid(payload.get("productId")) || !integerInRange(payload.get("searchVersion"), 1, Long.MAX_VALUE)) {
+                || !uuid(payload.get("productId")) || !integerInRange(payload.get("searchVersion"), minVersion, maxVersion)) {
             return false;
         }
         return !visible || (uuid(payload.get("auctionId"))

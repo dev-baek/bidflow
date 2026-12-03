@@ -55,3 +55,5 @@ snapshot_parent=$(mktemp -d)
 구현은 위 순서대로 나누어 진행한다. `make verify`, `make verify-integration`과 로컬 Compose 검증을 실행하고, 실행 명령·통과 기준·실패 복구 결과를 보고서에 남긴다. 보고서에는 데이터 행의 비공개 필드나 인증값을 넣지 않는다.
 
 재구축(#434)은 [#447 Auction 공개 스냅샷 읽기](https://github.com/dev-baek/bidflow/issues/447) → [#448 Kafka 시작점·스냅샷 매니페스트](https://github.com/dev-baek/bidflow/issues/448) → [#449 후보 적재·재생·재시작](https://github.com/dev-baek/bidflow/issues/449) 순서다. #447의 읽기 기능만으로는 재생 기준을 보장하지 않으므로, #448에서 Kafka 경계 확보와 완료 파일 검증을 연결하기 전에는 독립 명령으로 노출하지 않는다.
+
+#449는 [#452 파일 검증](https://github.com/dev-baek/bidflow/issues/452) → [#453 새 후보 색인 적재](https://github.com/dev-baek/bidflow/issues/453) → [#454 Kafka 초기 오프셋·재시작](https://github.com/dev-baek/bidflow/issues/454)으로 나눈다. #452는 검증이 끝난 불변 행 목록만 호출자에게 돌려준다. 로컬 검증은 매니페스트 64 KiB, NDJSON 32 MiB·10만 행까지 지원한다. 더 큰 파일은 적재 전에 거절하며, 기존 검색 실행 경로에는 이 검증기를 연결하지 않는다.
