@@ -14,6 +14,7 @@ import org.apache.kafka.clients.producer.ProducerRecord;
 import org.apache.kafka.common.TopicPartition;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.client.TestRestTemplate;
@@ -36,10 +37,12 @@ import org.testcontainers.utility.DockerImageName;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
 import java.time.Clock;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
 
@@ -82,6 +85,30 @@ class SearchProjectionIntegrationTest {
     @Autowired TestRestTemplate http;
     @Autowired KafkaListenerEndpointRegistry listeners;
     @Autowired ObjectMapper mapper;
+
+    @Test
+    void importsVersionZeroAndHiddenRowsWithoutTouchingTheServingIndex(@TempDir Path directory) throws Exception {
+        var artifact = SearchCandidateImportTest.fixture(directory);
+        var output = directory.resolve("candidate");
+        var id = UUID.randomUUID();
+        var endpoint = URI.create(openSearchUrl());
+        var client = RestClient.create(endpoint.toString());
+        String servingPath = "/" + SearchIndex.READ + "/_count";
+        var servingBefore = client.get().uri(servingPath).retrieve().body(JsonNode.class);
+        SearchCandidateImport.run(mapper, endpoint, artifact, output, id);
+        String read = "/bidflow-search-candidate-" + id + "-read";
+        var hidden = client.get().uri(read + "/_doc/00000000-0000-0000-0000-000000000001").retrieve().body(JsonNode.class);
+        assertThat(hidden.path("_version").longValue()).isEqualTo(1);
+        assertThat(hidden.path("_source").path("searchable").booleanValue()).isFalse();
+        assertThat(hidden.path("_source").path("searchVersion").longValue()).isZero();
+        var lookup = new SearchListingsService(OpenSearchProductSearchReader.forProjection(
+                SearchIndex.candidate(mapper, endpoint, id)::execute, mapper, read.substring(1)));
+        var api = MockMvcBuilders.standaloneSetup(new SearchController(lookup)).build();
+        assertCard(callLegacy(api, "", 200), "00000000-0000-0000-0000-000000000002", true);
+        assertThat(client.get().uri(servingPath).retrieve().body(JsonNode.class).path("count"))
+                .isEqualTo(servingBefore.path("count"));
+        assertThat(output.resolve("candidate.json")).exists();
+    }
 
     @Test
     void emptySearchMatchesThePublicContract() {
