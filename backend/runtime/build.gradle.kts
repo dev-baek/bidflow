@@ -12,6 +12,16 @@ tasks.register<JavaExec>("replayListingEvent") {
     workingDir = rootProject.projectDir.parentFile
 }
 
+tasks.register<JavaExec>("exportSearchSnapshot") {
+    description = "Capture local Kafka offsets and export the Auction public search snapshot"
+    classpath = sourceSets["main"].runtimeClasspath
+    mainClass.set("com.bidflow.runtime.SearchSnapshotExportCli")
+    javaLauncher.set(javaToolchains.launcherFor {
+        languageVersion.set(JavaLanguageVersion.of(21))
+    })
+    workingDir = rootProject.projectDir.parentFile
+}
+
 dependencies {
     implementation(platform(libs.spring.boot.dependencies))
     implementation(project(":application"))

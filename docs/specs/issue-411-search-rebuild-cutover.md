@@ -12,6 +12,19 @@
 3. 내보내기가 완료된 실행만 스키마 버전, 행 수, 파일 체크섬과 `H[p]`를 묶어 등록한다. 후보 색인·별칭·그룹을 실행별로 새로 만들고, 기존 `bidflow-products*`, #410의 기본 별칭, 이미 사용 중인 그룹은 덮어쓰지 않는다. Search가 스냅샷을 가져올 때 Auction DB나 공유 소비 테이블에 접속하지 않는다. 가져오기와 Kafka 소비는 동일한 외부 버전 비교(`searchVersion + 1`, 같거나 낮으면 기존 문서 유지)를 사용한다. 빈 색인에 중복 ID, 허용되지 않은 필드, 잘못된 버전 또는 일치하지 않는 매니페스트가 있으면 실패로 처리한다.
 4. 스냅샷 쓰기가 끝난 뒤 후보 그룹이 비활성이고 초기 오프셋이 없는 것을 확인하고, 각 파티션의 **다음 읽을 위치**를 `H[p]`로 설정한다. 그 위치부터 포함해 읽는다. 시작 직전과 전환 전에 토픽 ID·파티션 집합이 같고, 시작 또는 재시작 위치가 각 파티션의 로그 시작과 끝 사이에 있는지 확인한다. [`auto.offset.reset=none`](https://kafka.apache.org/39/generated/consumer_config.html#consumerconfigs_auto.offset.reset)으로 자동 건너뛰기를 막는다. 기존 후보 재시작은 커밋 위치를 사용하고 `H[p]`를 다시 쓰지 않는다. 토픽 변경·보존 범위 이탈·부분 쓰기·검증 실패는 후보 격리 후 새 스냅샷부터 진행한다.
 
+### #448 로컬 내보내기
+
+마이그레이션을 마친 로컬 PostgreSQL과 `search-state-event`가 준비된 로컬 Kafka를 대상으로 한다. 저장소 루트에서 실행한다. 인수는 Kafka 포트, PostgreSQL 포트, **아직 존재하지 않는 저장소 밖 절대 경로**다. 연결 주소는 `127.0.0.1`로 고정하며, PostgreSQL은 `.env.example`의 로컬 예제 설정을 사용한다. 신뢰하는 로컬 Docker 브로커만 사용한다.
+
+```sh
+snapshot_parent=$(mktemp -d)
+./backend/gradlew -p backend :runtime:exportSearchSnapshot --args="9092 15432 $snapshot_parent/export"
+```
+
+- `snapshot.ndjson`: UTF-8 공개 JSON 객체를 한 줄씩 기록한다. 마지막 줄도 LF로 끝난다. 0건은 빈 파일이다.
+- `manifest.json`: `schemaVersion`(1), `topic`, Kafka `topicId`, 파티션 번호를 키로 쓰는 `nextOffsets`, `rowCount`, 파일 바이트 전체의 소문자 16진수 `sha256`. 오프셋 조회 전후와 파일 쓰기 후의 토픽 ID·파티션 집합이 일치해야 한다.
+- 부분 파일이 남더라도 `manifest.json`이 없으면 가져오지 않는다. 완료 파일은 같은 디렉터리 안에서 원자적으로 공개한다. 실패한 디렉터리를 덮어쓰지 말고 새 경로로 다시 실행한다. #449에서 매니페스트·행·Kafka 보존 범위를 검증한 뒤에만 적재한다.
+
 ## I. 거래 연속성과 전환 게이트
 
 - 후보 Search 조회는 기존 웹에서 아직 사용하지 않는다. Search만 멈춘 동안 등록, 연장 없는 승인, 마감 연장, 종료·정산을 실제 로컬 요청으로 수행한다. HTTP 결과만으로 통과시키지 않고 Auction 원본·입찰 원장·Outbox의 확정 상태를 확인한다. Search를 재시작한 뒤 중단 중 발생한 이벤트가 반영되고, 중복·역순 이벤트가 가격이나 마감을 되돌리거나 종료 상품을 노출하지 않는지 확인한다.
