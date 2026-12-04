@@ -123,3 +123,12 @@ SPRING_PROFILES_ACTIVE=local-catalog ./backend/gradlew -p backend :catalog-runti
 - Auction DB의 `product` 행은 Catalog 소유 원본이 아니다. `catalog_has_thumbnail`이 있는 행은 로컬 요약으로만 사용하며 설명·상태 등급·사진 객체 경로를 가지지 않는다. 기존 방식의 상품은 기존 필수 필드와 경매→상품 FK를 유지한다. 구 사진 조회와 구 검색 재색인은 Catalog 요약을 사용하지 않는다.
 - 등록 ID와 예약 상품·경매 ID의 유일성을 DB에서 보장한다. 이미 확정된 요청은 저장한 내용과 비교한 뒤 같은 결과 이벤트 ID를 돌려준다. 생성 성공 시 로컬 요약·경매·결정·검색 및 결과 Outbox가 함께 기록되고, 거절은 결정과 결과 Outbox만 남긴다.
 - 생성·입찰·종료에서 동일한 상품의 `searchVersion`을 증가시킨다. 검증에서는 `1 → 2 → 3`과 종료 후 비노출을 확인한다. 데이터베이스에서 읽은 원본 스냅샷과 마지막 Outbox 상태도 대조한다. 사진 라우팅·Catalog 소유 데이터 이행은 #472, Kafka 리스너와 결과 수렴은 #477 범위다.
+
+### #477 로컬 Kafka 생성·결과 연결
+
+- 서로 다른 DB를 사용하는 두 서비스를 같은 격리 Kafka에 붙인다. Auction은 기존 로컬 프로필에 `catalog-creation`을 추가하고, Catalog는 `local-catalog,catalog-creation`으로 시작한다. 이 프로필을 외부에 공개하거나 `verification`/`msk`와 함께 사용하지 않는다. 명시적으로 켜기 전에는 소비자가 등록되지 않으며, 기존 브라우저 등록 경로는 그대로다.
+- 프로필을 켜기 전에 해당 격리 Kafka에 `auction-creation-command`, `auction-creation-result` 및 두 `.DLT` 토픽을 각각 3 파티션으로 준비한다. 기존 거래 토픽 준비는 그대로 사용한다. DLT는 원본과 같은 파티션에 보낸다.
+- `auction-catalog-creation`은 요청 봉투·키를 검증하고 Auction의 기존 생성 저장 트랜잭션에 연결한다. `catalog-auction-result`는 등록·상품·경매 ID가 모두 일치하는 접수를 잠가 `PENDING`에서만 확정한다. 성공은 상품 공개와 접수 상태를 한 트랜잭션으로 반영한다. 같은 확정 결과는 무시하고 모순된 결과는 격리한다.
+- 정상 레코드는 DB 트랜잭션이 성공한 뒤에만 처리 완료된다. 계약 오류는 재시도 없이 DLT로, 일시 실패는 1초 간격으로 두 번 재시도한 뒤 DLT로 보낸다. DLT 발행 확인에 실패하면 소스 레코드를 완료로 처리하지 않는다. 늦은 최초 요청의 `START_TIME_PASSED`는 정상 거절 이벤트이지 DLT 대상이 아니다.
+
+[격리 환경 실행과 증거](../reports/issue-477-catalog-kafka-convergence.md)

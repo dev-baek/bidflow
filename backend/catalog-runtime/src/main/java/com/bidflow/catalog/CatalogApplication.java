@@ -30,7 +30,7 @@ public class CatalogApplication {
     }
 
     static void requireLocal(Environment env) {
-        if (!env.acceptsProfiles(Profiles.of("local-catalog & !verification"))
+        if (!env.acceptsProfiles(Profiles.of("local-catalog & !verification & !msk"))
                 || !"127.0.0.1".equals(env.getProperty("server.address"))
                 || !localEndpoint(env, "spring.datasource.url", "jdbc:postgresql://" + LOOPBACK + "/bidflow_catalog")
                 || !localEndpoint(env, "spring.kafka.bootstrap-servers", LOOPBACK)
@@ -40,7 +40,8 @@ public class CatalogApplication {
         // Flyway must migrate the Catalog datasource, and the producer must use the checked broker address.
         if (List.of("spring.flyway.url", "spring.flyway.user", "spring.datasource.jndi-name", "spring.datasource.hikari.jdbc-url",
                 "spring.kafka.producer.bootstrap-servers", "spring.kafka.properties.bootstrap.servers",
-                "spring.kafka.producer.properties.bootstrap.servers", "management.server.port")
+                "spring.kafka.producer.properties.bootstrap.servers", "spring.kafka.consumer.bootstrap-servers",
+                "spring.kafka.consumer.properties.bootstrap.servers", "management.server.port")
                 .stream().anyMatch(env::containsProperty)) {
             throw new IllegalStateException("Catalog does not support connection overrides");
         }
@@ -63,7 +64,11 @@ public class CatalogApplication {
         return new S3ObjectStorage(new S3ObjectStorageSettings(endpoint, bucket, access, secret, "us-east-1"));
     }
 
-    @Bean CatalogReceiptService catalogReceipts(DataSource db, ObjectMapper mapper, S3ObjectStorage storage) {
-        return new CatalogReceiptService(new JdbcCatalogReceiptStore(db, mapper), storage);
+    @Bean JdbcCatalogReceiptStore catalogReceiptStore(DataSource db, ObjectMapper mapper) {
+        return new JdbcCatalogReceiptStore(db, mapper);
+    }
+
+    @Bean CatalogReceiptService catalogReceipts(JdbcCatalogReceiptStore store, S3ObjectStorage storage) {
+        return new CatalogReceiptService(store, storage);
     }
 }
