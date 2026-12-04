@@ -23,6 +23,16 @@ public final class JdbcPublicAuctionImageReader implements PublicAuctionImageRea
         this.jdbc = jdbc;
     }
 
+    public boolean isPublicCatalogAuction(UUID auctionId) {
+        return Boolean.TRUE.equals(jdbc.queryForObject("""
+                select exists (
+                    select 1 from auction a join product p on a.product_id = p.product_id
+                    where a.auction_id = ? and p.catalog_has_thumbnail is not null
+                      and p.status = 'PUBLISHED' and a.status in ('SCHEDULED', 'ACTIVE', 'ENDED')
+                )
+                """, Boolean.class, auctionId));
+    }
+
     @Override
     public Optional<List<UUID>> findImageIds(UUID auctionId) {
         return jdbc.query("select i.image_id " + PUBLIC_AUCTION_IMAGES + " order by i.display_order", rows -> {

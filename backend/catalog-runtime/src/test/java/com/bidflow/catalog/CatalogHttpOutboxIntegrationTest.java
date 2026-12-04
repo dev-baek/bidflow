@@ -68,8 +68,10 @@ class CatalogHttpOutboxIntegrationTest {
                     (seller_id,idempotency_key,payload_hash,registration_id,product_id,auction_id,state,accepted_at)
                     values ('seller','image-test',?, ?, ?, ?, 'PENDING', ?)
                     """, "a".repeat(64), UUID.randomUUID(), product, auction, now);
-            jdbc.update("insert into catalog_product_image values (?,?,?,?)", first, product, "seller/first.jpg", 1);
-            jdbc.update("insert into catalog_product_image values (?,?,?,?)", second, product, "seller/second.jpg", 0);
+            var firstUpload = uploadImage(app);
+            var secondUpload = uploadImage(app);
+            jdbc.update("insert into catalog_product_image values (?,?,?,?)", first, product, firstUpload.path("objectKey").asText(), 1);
+            jdbc.update("insert into catalog_product_image values (?,?,?,?)", second, product, secondUpload.path("objectKey").asText(), 0);
             jdbc.update("insert into catalog_product_image values (?,?,?,?)", foreign, other, "seller/foreign.jpg", 0);
             String path = "/internal/v1/auctions/" + auction + "/images";
             request(app, "GET", path, null, null, null, 503);
@@ -82,9 +84,11 @@ class CatalogHttpOutboxIntegrationTest {
             assertThat(JSON.convertValue(request(app, "GET", path, null, null, null, 200).path("imageIds"),
                     new TypeReference<List<String>>() { })).containsExactly(second.toString(), first.toString());
             assertThat(request(app, "GET", path + "/" + first, null, null, null, 200).path("signedUrl").asText())
-                    .contains("first.jpg", "X-Amz-Signature");
+                    .contains(firstUpload.path("uploadId").asText(), "X-Amz-Signature");
             assertThat(request(app, "GET", path + "/thumbnail", null, null, null, 200).path("signedUrl").asText())
-                    .contains("second.jpg", "X-Amz-Signature");
+                    .contains(secondUpload.path("uploadId").asText(), "X-Amz-Signature");
+            jdbc.update("update catalog_product_image set object_key='missing' where image_id=?", first);
+            request(app, "GET", path + "/" + first, null, null, null, 404);
             request(app, "GET", path + "/" + foreign, null, null, null, 404);
             request(app, "GET", path + "/" + UUID.randomUUID(), null, null, null, 404);
             request(app, "GET", "/internal/v1/auctions/" + UUID.randomUUID() + "/images", null, null, null, 404);
@@ -108,13 +112,7 @@ class CatalogHttpOutboxIntegrationTest {
             }
             request(app, "GET", "/actuator/health/readiness", null, null, null, 200);
             request(app, "GET", STATUS, null, receiptKey, null, 401);
-            byte[] bytes = {1, 2, 3, 4};
-            var upload = request(app, "POST", "/api/v1/uploads/presign", "alice", null,
-                    "{\"contentType\":\"image/png\",\"contentLength\":4}", 201);
-            var put = HttpRequest.newBuilder(URI.create(upload.path("uploadUrl").asText())).timeout(Duration.ofSeconds(10))
-                    .PUT(HttpRequest.BodyPublishers.ofByteArray(bytes));
-            upload.path("requiredHeaders").properties().forEach(header -> put.header(header.getKey(), header.getValue().asText()));
-            assertThat(client.send(put.build(), HttpResponse.BodyHandlers.discarding()).statusCode()).isEqualTo(200);
+            var upload = uploadImage(app);
 
             Instant now = Instant.now().truncatedTo(ChronoUnit.SECONDS);
             body = """
@@ -163,6 +161,16 @@ class CatalogHttpOutboxIntegrationTest {
             assertThat(jdbc.queryForObject("select count(*) from catalog_product", Integer.class)).isEqualTo(1);
             assertThat(jdbc.queryForObject("select to_regclass('auction') is null", Boolean.class)).isTrue();
         }
+    }
+
+    private JsonNode uploadImage(ConfigurableApplicationContext app) throws Exception {
+        var upload = request(app, "POST", "/api/v1/uploads/presign", "alice", null,
+                "{\"contentType\":\"image/png\",\"contentLength\":4}", 201);
+        var put = HttpRequest.newBuilder(URI.create(upload.path("uploadUrl").asText())).timeout(Duration.ofSeconds(10))
+                .PUT(HttpRequest.BodyPublishers.ofByteArray(new byte[] {1, 2, 3, 4}));
+        upload.path("requiredHeaders").properties().forEach(header -> put.header(header.getKey(), header.getValue().asText()));
+        assertThat(client.send(put.build(), HttpResponse.BodyHandlers.discarding()).statusCode()).isEqualTo(200);
+        return upload;
     }
 
     private static ConfigurableApplicationContext start(String brokers) {
