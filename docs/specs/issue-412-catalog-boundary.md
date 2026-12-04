@@ -75,6 +75,12 @@
 - **D:** Auction은 경매 공개 상태와 상품 요약의 Catalog 소유 표시만 읽는다. Catalog DB에 접근하지 않는다.
 - **B:** Auction의 `local,catalog-creation` 프로필에서만 127.0.0.1의 Catalog로 연결한다(기본 8082, 격리 실행 시 `bidflow.catalog.images-port`로 포트만 변경). 공개 Catalog 상품만 위임한다. Catalog는 기존 이미지 규칙에 맞는 실제 객체만 서명한다. Catalog 404는 그대로 전달하고 대기 상태·2초 시간 초과·비정상 응답은 503으로 반환한다. Catalog 소유 사진을 레거시 객체로 폴백하지 않는다. 클라이언트의 헤더·쿼리를 전달하지 않고 Catalog의 리다이렉트 응답은 따라가지 않는다.
 - **T:** 공개 상태와 소유권 조건, 기존 URL의 200/307/404/503, 연결 중단과 복구를 테스트한다.
+
+### #486 로컬 DB 역할 격리
+
+- **D:** 격리 PostgreSQL에서 DB별 Flyway 소유자와 런타임 계정을 분리한다. 소유자만 스키마를 변경한다. 런타임 계정은 자기 DB의 현재 업무 테이블 DML·시퀀스 사용 권한만 받는다. 상대 DB 접속, 공유 기본 접속 권한, Flyway 이력 접근과 DDL을 허용하지 않는다.
+- **I:** 빈 격리 클러스터의 관리 연결로 `infra/local/catalog-db/bootstrap.sql`을 적용하고 각 소유자로 Flyway를 실행한다. 두 서비스의 Flyway가 끝나면 같은 관리 연결로 `grant-runtime.sql`을 적용한다. 이후 런타임은 자기 런타임 계정과 `--spring.flyway.enabled=false`로 실행한다. 신규 테이블이 생기는 이관 뒤에는 런타임 권한 부여를 다시 실행한다. 기존 Compose 기본값은 변경하지 않는다.
+- **T:** 실제 PostgreSQL에 현재 두 Flyway 이력을 적용한 뒤 네 계정의 로그인 경계, 업무 테이블 접근과 DDL 거부를 확인한다. 데이터 복사와 롤백은 #487–#488 범위다.
 - 독립 Search를 계속 갱신할 소비 경로를 검증한다. [#465](../reports/issue-465-local-search-cutover.md)의 유한 후보 재생을 상시 Search로 취급하지 않는다. 기존 DB를 조회하는 구 검색 색인 소비·재색인 명령을 분리 모드에서 실행하지 않는다. 부트스트랩은 Auction 로컬 스냅샷과 기존 검색 이벤트 계약을 사용한다.
 
 ## I. 단계별 로컬 이행과 안전한 되돌리기

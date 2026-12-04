@@ -2,6 +2,10 @@ plugins {
     alias(libs.plugins.spring.boot)
 }
 
+sourceSets.test {
+    resources.srcDir(rootProject.layout.projectDirectory.dir("../infra/local/catalog-db"))
+}
+
 dependencies {
     implementation(platform(libs.spring.boot.dependencies))
     implementation(project(":domain"))
