@@ -8,6 +8,7 @@ import java.util.UUID;
 import org.springframework.http.CacheControl;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -17,26 +18,36 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/api/v1/auctions/{auctionId}/images")
 class PublicAuctionImagesController {
     private final PublicAuctionImages images;
+    private final Optional<LocalCatalogImages> catalog;
 
-    PublicAuctionImagesController(PublicAuctionImages images) {
+    PublicAuctionImagesController(PublicAuctionImages images, Optional<LocalCatalogImages> catalog) {
         this.images = images;
+        this.catalog = catalog;
     }
 
     @GetMapping
     ResponseEntity<ImageList> list(@PathVariable UUID auctionId) {
-        return images.imageIds(auctionId)
+        return catalog.filter(route -> route.serves(auctionId)).map(route -> route.list(auctionId))
+                .orElseGet(() -> images.imageIds(auctionId))
                 .map(ids -> ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(new ImageList(ids)))
                 .orElseGet(() -> ResponseEntity.status(HttpStatus.NOT_FOUND).cacheControl(CacheControl.noStore()).build());
     }
 
     @GetMapping("/{imageId}")
     ResponseEntity<Void> read(@PathVariable UUID auctionId, @PathVariable UUID imageId) {
-        return redirect(images.read(auctionId, imageId));
+        return redirect(catalog.filter(route -> route.serves(auctionId)).map(route -> route.read(auctionId, imageId))
+                .orElseGet(() -> images.read(auctionId, imageId)));
     }
 
     @GetMapping("/thumbnail")
     ResponseEntity<Void> thumbnail(@PathVariable UUID auctionId) {
-        return redirect(images.thumbnail(auctionId));
+        return redirect(catalog.filter(route -> route.serves(auctionId)).map(route -> route.thumbnail(auctionId))
+                .orElseGet(() -> images.thumbnail(auctionId)));
+    }
+
+    @ExceptionHandler(LocalCatalogImages.Unavailable.class)
+    ResponseEntity<Void> catalogUnavailable() {
+        return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).cacheControl(CacheControl.noStore()).build();
     }
 
     private static ResponseEntity<Void> redirect(Optional<URI> location) {

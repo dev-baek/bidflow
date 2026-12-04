@@ -1,6 +1,7 @@
 package com.bidflow.catalog;
 
 import com.bidflow.application.storage.ObjectStorage;
+import com.bidflow.application.storage.ProductImagePolicy;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -29,8 +30,7 @@ final class JdbcCatalogImages {
         return jdbc.queryForList("""
                 select object_key from catalog_product_image
                 where product_id=? and image_id=?
-                """, String.class, productId, imageId).stream().findFirst()
-                .map(key -> storage.presignRead(key).toString());
+                """, String.class, productId, imageId).stream().findFirst().flatMap(this::signAvailableImage);
     }
 
     Optional<String> thumbnail(UUID auctionId) {
@@ -38,8 +38,12 @@ final class JdbcCatalogImages {
         return jdbc.queryForList("""
                 select object_key from catalog_product_image
                 where product_id=? order by display_order limit 1
-                """, String.class, productId).stream().findFirst()
-                .map(key -> storage.presignRead(key).toString());
+                """, String.class, productId).stream().findFirst().flatMap(this::signAvailableImage);
+    }
+
+    private Optional<String> signAvailableImage(String key) {
+        return storage.headObject(key).filter(ProductImagePolicy::accepts)
+                .map(object -> storage.presignRead(key).toString());
     }
 
     private UUID publishedProduct(UUID auctionId) {

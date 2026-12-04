@@ -68,6 +68,13 @@
 - **D:** Catalog DB의 `auction_id → product_id → image_id` 관계와 `display_order`를 조회한다. `registration.state=CREATED`와 `product.status=PUBLISHED`가 모두 참이어야 한다. 사진은 등록 후 불변인 현행 계약을 따른다.
 - **B:** 로컬 루프백 전용 `GET /internal/v1/auctions/{auctionId}/images`는 순서가 보존된 `imageIds`를, `GET .../images/{imageId}`와 `GET .../images/thumbnail`은 서명된 객체 URL을 JSON으로 돌려준다. URL 외에 객체 키 필드를 내보내지 않는다. 알려진 `PENDING`은 세 경로 모두 `503`, `REJECTED`·없는 경매/사진·비공개 상품은 `404`다. 각 응답은 `Cache-Control: no-store`이고 이미지 조회에는 경매-상품-사진 바인딩을 다시 확인한다. Catalog 포트는 로컬에서만 열며 이 내부 API는 공개 프록시로 전달하지 않는다.
 - **T:** 실제 PostgreSQL·Boot HTTP 테스트에서 PENDING/CREATED/REJECTED, 순서·다른 상품의 사진 ID·서명 호출 여부·캐시 헤더를 확인한다. AWS는 사용하지 않는다.
+
+### #482 Auction 공개 사진 연결
+
+- **S:** 기존 공개 URL과 목록 응답, 개별·대표 사진의 307/no-store/no-referrer를 유지한다. 상세·검색·입찰에는 Catalog 호출을 추가하지 않는다.
+- **D:** Auction은 경매 공개 상태와 상품 요약의 Catalog 소유 표시만 읽는다. Catalog DB에 접근하지 않는다.
+- **B:** Auction의 `local,catalog-creation` 프로필에서만 127.0.0.1의 Catalog로 연결한다(기본 8082, 격리 실행 시 `bidflow.catalog.images-port`로 포트만 변경). 공개 Catalog 상품만 위임한다. Catalog는 기존 이미지 규칙에 맞는 실제 객체만 서명한다. Catalog 404는 그대로 전달하고 대기 상태·2초 시간 초과·비정상 응답은 503으로 반환한다. Catalog 소유 사진을 레거시 객체로 폴백하지 않는다. 클라이언트의 헤더·쿼리를 전달하지 않고 Catalog의 리다이렉트 응답은 따라가지 않는다.
+- **T:** 공개 상태와 소유권 조건, 기존 URL의 200/307/404/503, 연결 중단과 복구를 테스트한다.
 - 독립 Search를 계속 갱신할 소비 경로를 검증한다. [#465](../reports/issue-465-local-search-cutover.md)의 유한 후보 재생을 상시 Search로 취급하지 않는다. 기존 DB를 조회하는 구 검색 색인 소비·재색인 명령을 분리 모드에서 실행하지 않는다. 부트스트랩은 Auction 로컬 스냅샷과 기존 검색 이벤트 계약을 사용한다.
 
 ## I. 단계별 로컬 이행과 안전한 되돌리기

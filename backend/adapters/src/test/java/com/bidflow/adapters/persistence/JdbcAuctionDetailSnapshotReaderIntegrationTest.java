@@ -91,6 +91,26 @@ class JdbcAuctionDetailSnapshotReaderIntegrationTest {
     }
 
     @Test
+    void catalogRouteRequiresAPublicCatalogOwnedAuctionAndNeverReadsLegacyImages() {
+        var images = new JdbcPublicAuctionImageReader(jdbc);
+        UUID auctionId = fixture();
+        assertThat(images.isPublicCatalogAuction(auctionId)).isFalse();
+        assertThat(images.isPublicCatalogAuction(UUID.randomUUID())).isFalse();
+        jdbc.update("""
+                update product set catalog_has_thumbnail=true, description=null, condition_grade=null
+                where product_id=(select product_id from auction where auction_id=?)
+                """, auctionId);
+        assertThat(images.isPublicCatalogAuction(auctionId)).isTrue();
+        assertThat(images.findImageIds(auctionId)).isEmpty();
+        assertThat(reader.findByAuctionId(auctionId).orElseThrow().hasThumbnail()).isTrue();
+        jdbc.update("update product set status='UNPUBLISHED' where product_id=(select product_id from auction where auction_id=?)", auctionId);
+        assertThat(images.isPublicCatalogAuction(auctionId)).isFalse();
+        jdbc.update("update product set status='PUBLISHED' where product_id=(select product_id from auction where auction_id=?)", auctionId);
+        jdbc.update("update auction set status='CANCELLED' where auction_id=?", auctionId);
+        assertThat(images.isPublicCatalogAuction(auctionId)).isFalse();
+    }
+
+    @Test
     void resolvesOnlyTheViewersAcceptedBidsForTheSameAuction() {
         UUID auctionId = fixture();
         jdbc.update("insert into auction_result (auction_id, outcome, winner_id, final_price, determined_at) values (?, 'SOLD', 'secret-winner', 21000, ?)",
