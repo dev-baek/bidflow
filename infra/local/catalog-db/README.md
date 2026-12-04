@@ -15,6 +15,13 @@
 
 각 서비스는 상대 DB에 접속할 수 없고, 런타임은 자기 DB에서도 DDL·임시 테이블 생성·소유자 전환·Flyway 이력 읽기를 할 수 없다.
 
+## Auction 레거시 등록 쓰기 차단 (#498)
+
+신규 등록만 차단한다. 이미 저장된 키의 재시도와 경매 상세·입찰·마감은 그대로다.
+격리 리허설에서 Auction DB 소유자로 `update public.legacy_listing_write_gate set phase = 'PAUSED' where singleton;`을 커밋한다. 이미 등록 행을 쓰는 트랜잭션은 먼저 완료된다. 이 커밋 이후 레거시 신규 등록은 `503 LISTING_REGISTRATION_UNAVAILABLE`이다.
+
+**Catalog 쓰기를 열기 전**에만 `PAUSED → LEGACY`로 돌아갈 수 있다. 전환이 승인된 뒤 `PAUSED → RETIRED`는 되돌릴 수 없으므로 이번 단계만으로 실행하지 않는다. 런타임 계정에는 상태 수정 권한이 없다. #499에서 등록 진입점을 전환하며, 구 경로로 자동 폴백하지 않는다.
+
 ## 레거시 스냅샷 스테이징 (#490)
 
 기존 DB 및 서비스는 사용하지 않는다. 격리 복사본의 등록·입찰·마감 등 쓰기를 중지하고, Outbox와 소비를 정리한 뒤 Auction과 Catalog 프로세스를 모두 내린 상태에서 실행한다. 대상에는 최신 Catalog Flyway 마이그레이션이 적용되어 있어야 한다.

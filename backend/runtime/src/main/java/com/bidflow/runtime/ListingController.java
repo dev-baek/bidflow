@@ -4,10 +4,13 @@ import com.bidflow.application.listing.IdentifierGenerator;
 import com.bidflow.application.listing.ListingRegistrationCommand;
 import com.bidflow.application.listing.ListingRegistrationResult;
 import com.bidflow.application.listing.ListingRegistrationService;
+import com.bidflow.application.listing.ListingRegistrationUnavailableException;
 import com.bidflow.application.listing.UploadNotReadyException;
 import com.bidflow.domain.bid.WonAmount;
 import com.fasterxml.jackson.databind.JsonNode;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.CacheControl;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
 import java.time.Instant;
@@ -35,6 +38,12 @@ class ListingController {
     @ExceptionHandler(UploadNotReadyException.class)
     @ResponseStatus(HttpStatus.CONFLICT)
     ListingError uploadNotReady() { return new ListingError("UPLOAD_NOT_READY"); }
+
+    @ExceptionHandler(ListingRegistrationUnavailableException.class)
+    ResponseEntity<ListingError> registrationUnavailable() {
+        return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).cacheControl(CacheControl.noStore())
+                .body(new ListingError("LISTING_REGISTRATION_UNAVAILABLE"));
+    }
 
     @ExceptionHandler(WonAmount.Invalid.class)
     @ResponseStatus(HttpStatus.BAD_REQUEST)

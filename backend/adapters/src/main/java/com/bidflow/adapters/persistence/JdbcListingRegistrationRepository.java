@@ -2,11 +2,14 @@ package com.bidflow.adapters.persistence;
 
 import com.bidflow.application.listing.IdempotencyRecord;
 import com.bidflow.application.listing.ListingRegistrationRepository;
+import com.bidflow.application.listing.ListingRegistrationUnavailableException;
 import com.bidflow.application.listing.NewListingRegistration;
+import org.springframework.dao.DataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.sql.Timestamp;
+import java.sql.SQLException;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -41,7 +44,14 @@ public final class JdbcListingRegistrationRepository implements ListingRegistrat
             for (var image : value.images()) {
                 jdbc.update("insert into product_image (image_id,product_id,object_key,display_order,created_at) values (?,?,?,?,?)", image.imageId(), value.result().productId(), image.objectKey(), image.displayOrder(), Timestamp.from(value.outbox().occurredAt()));
             }
-            jdbc.update("insert into listing_idempotency (seller_id,idempotency_key,payload_hash,product_id,auction_id,created_at) values (?,?,?,?,?,?)", value.sellerId(), value.idempotencyKey(), value.payloadHash(), value.result().productId(), value.result().auctionId(), Timestamp.from(value.outbox().occurredAt()));
+            try {
+                jdbc.update("insert into listing_idempotency (seller_id,idempotency_key,payload_hash,product_id,auction_id,created_at) values (?,?,?,?,?,?)", value.sellerId(), value.idempotencyKey(), value.payloadHash(), value.result().productId(), value.result().auctionId(), Timestamp.from(value.outbox().occurredAt()));
+            } catch (DataAccessException failure) {
+                if (failure.getMostSpecificCause() instanceof SQLException sql && "BF001".equals(sql.getSQLState())) {
+                    throw new ListingRegistrationUnavailableException(failure);
+                }
+                throw failure;
+            }
             jdbc.update("insert into outbox_event (event_id,aggregate_type,aggregate_id,topic,partition_key,correlation_id,event_type,schema_version,payload,occurred_at) values (?,'Product',?,'listing-event',?,?,'ListingPublished',1,cast(? as jsonb),?)", value.outbox().eventId(), value.outbox().aggregateId(), value.outbox().aggregateId().toString(), value.outbox().correlationId(), value.outbox().payload(), Timestamp.from(value.outbox().occurredAt()));
             JdbcSearchStateOutbox.append(jdbc, auction.auctionId(), UUID.randomUUID(), value.outbox().correlationId(), value.outbox().occurredAt());
         });

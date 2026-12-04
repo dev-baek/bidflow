@@ -56,6 +56,26 @@ class CatalogDatabaseIsolationIntegrationTest {
             rejected(own, user, pass, "select * from flyway_schema_history");
             rejected(own, user, pass, "set role " + service.owner());
         }
+        String phase = "update legacy_listing_write_gate set phase=";
+        rejected(auction.database(), auction.runtime(), auction.password("runtime"), phase + "'PAUSED'");
+        String write = """
+                insert into listing_idempotency (seller_id,idempotency_key,payload_hash,product_id,auction_id,created_at)
+                values ('fixture','fence',repeat('a',64),'00000000-0000-0000-0000-000000000001',
+                        '00000000-0000-0000-0000-000000000002',now())
+                """;
+        // In LEGACY the restricted runtime passes the fence and reaches the existing FK check.
+        rejected(auction.database(), auction.runtime(), auction.password("runtime"), write, "23503");
+        try (var conn = DriverManager.getConnection(url(auction.database()), auction.owner(), auction.password("owner"));
+             var stmt = conn.createStatement()) {
+            assertThat(stmt.executeUpdate(phase + "'PAUSED'")).isEqualTo(1);
+            rejected(auction.database(), auction.runtime(), auction.password("runtime"), write, "BF001");
+            assertThat(stmt.executeUpdate(phase + "'LEGACY'")).isEqualTo(1);
+            assertThat(stmt.executeUpdate(phase + "'PAUSED'")).isEqualTo(1);
+            assertThat(stmt.executeUpdate(phase + "'RETIRED'")).isEqualTo(1);
+        }
+        rejected(auction.database(), auction.owner(), auction.password("owner"), phase + "'LEGACY'", "23514");
+        rejected(auction.database(), auction.owner(), auction.password("owner"), phase + "'PAUSED'", "23514");
+        rejected(auction.database(), auction.runtime(), auction.password("runtime"), write, "BF001");
         var retry = run("bootstrap.sql");
         assertThat(retry.getExitCode()).isNotZero();
         assertThat(retry.getStderr()).contains("requires a fresh local cluster");
@@ -72,11 +92,15 @@ class CatalogDatabaseIsolationIntegrationTest {
     }
 
     private static void rejected(String database, String user, String password, String sql) {
+        rejected(database, user, password, sql, "42501");
+    }
+
+    private static void rejected(String database, String user, String password, String sql, String state) {
         assertThatThrownBy(() -> {
             try (var conn = DriverManager.getConnection(url(database), user, password); var stmt = conn.createStatement()) {
                 stmt.execute(sql);
             }
-        }).isInstanceOfSatisfying(SQLException.class, error -> assertThat(error.getSQLState()).isEqualTo("42501"));
+        }).isInstanceOfSatisfying(SQLException.class, error -> assertThat(error.getSQLState()).isEqualTo(state));
     }
 
     private static String url(String database) {

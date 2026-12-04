@@ -5,6 +5,7 @@
 begin;
 grant select, insert, update, delete on all tables in schema public to bidflow_auction_runtime;
 revoke all on table public.flyway_schema_history from bidflow_auction_runtime;
+revoke insert, update, delete on table public.legacy_listing_write_gate from bidflow_auction_runtime;
 commit;
 
 \connect bidflow_catalog

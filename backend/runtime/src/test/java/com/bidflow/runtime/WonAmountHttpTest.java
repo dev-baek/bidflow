@@ -8,14 +8,17 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.bidflow.application.bid.BidRequestIdempotencyService;
 import com.bidflow.application.listing.ListingRegistrationResult;
 import com.bidflow.application.listing.ListingRegistrationService;
+import com.bidflow.application.listing.ListingRegistrationUnavailableException;
 import java.time.Clock;
 import java.util.UUID;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.test.web.servlet.MockMvc;
@@ -68,5 +71,18 @@ class WonAmountHttpTest {
 
     private static String field(String name, String raw) {
         return raw.isEmpty() ? "" : ",\"" + name + "\":" + raw;
+    }
+
+    @Test
+    void fencedRegistrationReturnsNonCacheableServiceUnavailable() throws Exception {
+        when(listings.register(any(), anyString(), any(), any())).thenThrow(new ListingRegistrationUnavailableException(null));
+        mvc.perform(post("/api/v1/listings").principal(() -> "seller").header("Idempotency-Key", "request")
+                .contentType("application/json").content("""
+                        {"title":"상품","description":"테스트용 상품 설명","categoryId":"DIGITAL","conditionGrade":"GOOD",
+                         "startingPrice":10,"startsAt":"2030-01-01T12:00:00Z","endsAt":"2030-01-01T13:00:00Z","images":[]}
+                        """))
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(header().string("Cache-Control", "no-store"))
+                .andExpect(jsonPath("$.code").value("LISTING_REGISTRATION_UNAVAILABLE"));
     }
 }
