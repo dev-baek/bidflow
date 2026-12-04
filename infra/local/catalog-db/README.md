@@ -22,6 +22,8 @@
 
 **Catalog 쓰기를 열기 전**에만 `PAUSED → LEGACY`로 돌아갈 수 있다. 전환이 승인된 뒤 `PAUSED → RETIRED`는 되돌릴 수 없으므로 이번 단계만으로 실행하지 않는다. 런타임 계정에는 상태 수정 권한이 없다. #499에서 등록 진입점을 전환하며, 구 경로로 자동 폴백하지 않는다.
 
+#501의 Auction 전달 기능은 기본값에서 꺼져 있다. 격리 환경의 Auction에만 `local,catalog-creation,catalog-cutover`, `--server.address=127.0.0.1`을 지정할 수 있다. 대상 포트 기본값은 8082이고 격리 테스트에서만 `bidflow.catalog.registration-port`로 바꾼다. DB가 `RETIRED`가 아니면 전달하지 않는다. #502의 직접 쓰기 봉쇄와 양쪽 서비스 리허설 전에는 이 프로필을 실제 경로에 사용하지 않는다.
+
 ## 레거시 스냅샷 스테이징 (#490)
 
 기존 DB 및 서비스는 사용하지 않는다. 격리 복사본의 등록·입찰·마감 등 쓰기를 중지하고, Outbox와 소비를 정리한 뒤 Auction과 Catalog 프로세스를 모두 내린 상태에서 실행한다. 대상에는 최신 Catalog Flyway 마이그레이션이 적용되어 있어야 한다.
