@@ -71,4 +71,8 @@ public class CatalogApplication {
     @Bean CatalogReceiptService catalogReceipts(JdbcCatalogReceiptStore store, S3ObjectStorage storage) {
         return new CatalogReceiptService(store, storage);
     }
+
+    @Bean JdbcCatalogImages catalogImages(DataSource db, S3ObjectStorage storage) {
+        return new JdbcCatalogImages(db, storage);
+    }
 }
