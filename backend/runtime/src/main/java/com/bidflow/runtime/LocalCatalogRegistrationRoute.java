@@ -1,5 +1,6 @@
 package com.bidflow.runtime;
 
+import com.bidflow.application.listing.CutoverProof;
 import com.bidflow.application.storage.ProductImagePolicy;
 import com.fasterxml.jackson.core.JsonParser;
 import com.fasterxml.jackson.databind.DeserializationFeature;
@@ -29,6 +30,7 @@ import org.springframework.context.annotation.Profile;
 import org.springframework.dao.DataAccessException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.ResponseStatus;
@@ -52,13 +54,16 @@ class LocalCatalogRegistrationRoute implements HandlerInterceptor, WebMvcConfigu
     private final ObjectReader json;
     private final String target;
     private final HttpClient client;
+    private final CutoverProof proof;
 
     LocalCatalogRegistrationRoute(JdbcTemplate database, ObjectMapper mapper,
-            @Value("${bidflow.catalog.registration-port:8082}") int port, @Value("${server.address:}") String bindAddress) {
+            @Value("${bidflow.catalog.registration-port:8082}") int port, @Value("${server.address:}") String bindAddress,
+            @Value("${bidflow.catalog.cutover-secret:}") String secret) {
         if (!"127.0.0.1".equals(bindAddress) || port < 1 || port > 65_535) {
             throw new IllegalArgumentException("Catalog registration route requires explicit loopback binding and a valid port");
         }
         this.database = database;
+        proof = new CutoverProof(secret);
         json = mapper.readerFor(JsonNode.class).with(JsonParser.Feature.STRICT_DUPLICATE_DETECTION)
                 .with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
         target = "http://127.0.0.1:" + port;
@@ -75,6 +80,13 @@ class LocalCatalogRegistrationRoute implements HandlerInterceptor, WebMvcConfigu
     @ResponseStatus(HttpStatus.SERVICE_UNAVAILABLE)
     void statusWithoutRoute() { }
 
+    @GetMapping(CutoverProof.RETIREMENT_PATH)
+    ResponseEntity<Void> retirement(HttpServletRequest request) {
+        HttpStatus status = !proof.matches(request.getHeaders(CutoverProof.HEADER)) ? HttpStatus.UNAUTHORIZED
+                : retired() ? HttpStatus.NO_CONTENT : HttpStatus.SERVICE_UNAVAILABLE;
+        return ResponseEntity.status(status).header("Cache-Control", "no-store").build();
+    }
+
     @Override public void close() { client.shutdownNow(); }
 
     @Override public boolean preHandle(HttpServletRequest request, HttpServletResponse response, Object handler) throws IOException {
@@ -85,7 +97,8 @@ class LocalCatalogRegistrationRoute implements HandlerInterceptor, WebMvcConfigu
         if (principal == null || !ACTOR.matcher(principal.getName()).matches()) return error(response, 401, "UNAUTHORIZED");
         if (request.getQueryString() != null) return error(response, 400, "INVALID_CATALOG_REQUEST");
         var outgoing = HttpRequest.newBuilder(URI.create(target + path)).timeout(TIMEOUT)
-                .header("Accept", "application/json").header("X-Actor-Id", principal.getName());
+                .header("Accept", "application/json").header("X-Actor-Id", principal.getName())
+                .header(CutoverProof.HEADER, proof.outbound());
         if (!path.equals(UPLOAD)) {
             var keys = Collections.list(request.getHeaders(KEY));
             if (keys.size() != 1 || keys.getFirst().isBlank() || keys.getFirst().length() > 128) {
@@ -94,14 +107,7 @@ class LocalCatalogRegistrationRoute implements HandlerInterceptor, WebMvcConfigu
             try { outgoing.header(KEY, keys.getFirst()); }
             catch (IllegalArgumentException invalid) { return error(response, 400, "INVALID_CATALOG_REQUEST"); }
         }
-        try {
-            if (!"RETIRED".equals(database.queryForObject(
-                    "select phase from legacy_listing_write_gate where singleton", String.class))) {
-                return error(response, 503, UNAVAILABLE);
-            }
-        } catch (DataAccessException unavailable) {
-            return error(response, 503, UNAVAILABLE);
-        }
+        if (!retired()) return error(response, 503, UNAVAILABLE);
         if (post) {
             if (!isJson(request.getContentType())) return error(response, 415, "INVALID_CATALOG_REQUEST");
             if (request.getContentLengthLong() > REQUEST_LIMIT) return error(response, 413, "INVALID_CATALOG_REQUEST");
@@ -131,6 +137,15 @@ class LocalCatalogRegistrationRoute implements HandlerInterceptor, WebMvcConfigu
             upstream.cancel(true);
         }
         return error(response, 503, UNAVAILABLE);
+    }
+
+    private boolean retired() {
+        try {
+            return "RETIRED".equals(database.queryForObject(
+                    "select phase from legacy_listing_write_gate where singleton", String.class));
+        } catch (DataAccessException unavailable) {
+            return false;
+        }
     }
 
     private String knownCode(byte[] body, int status) throws IOException {

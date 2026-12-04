@@ -14,6 +14,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.bidflow.application.listing.CutoverProof;
 import com.sun.net.httpserver.HttpServer;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
@@ -40,6 +41,7 @@ class LocalCatalogRegistrationRouteTest {
     private static final String RECEIPT = "/api/v1/me/listing-registration";
     private static final String UPLOAD = "/api/v1/uploads/presign";
     private static final String ID = "af393ec5-c813-4144-bc8e-506b2cee2b71";
+    private static final String PROOF = "ab".repeat(32);
 
     @Test void cutoverRequiresRetirementAndNeverFallsBackWhenCatalogFails() throws Exception {
         var database = mock(JdbcTemplate.class);
@@ -52,6 +54,7 @@ class LocalCatalogRegistrationRouteTest {
             try (exchange) {
                 var headers = exchange.getRequestHeaders();
                 if (!"alice".equals(headers.getFirst("X-Actor-Id"))
+                        || !PROOF.equals(headers.getFirst(CutoverProof.HEADER))
                         || headers.containsKey("Cookie") || headers.containsKey("Authorization")) {
                     exchange.sendResponseHeaders(500, -1);
                     return;
@@ -85,7 +88,7 @@ class LocalCatalogRegistrationRouteTest {
         });
         server.start();
         try (var route = new LocalCatalogRegistrationRoute(database, new ObjectMapper(),
-                server.getAddress().getPort(), "127.0.0.1")) {
+                server.getAddress().getPort(), "127.0.0.1", PROOF)) {
             var mvc = MockMvcBuilders.standaloneSetup(new Fallback()).addInterceptors(route).build();
             when(database.queryForObject(anyString(), eq(String.class))).thenReturn("LEGACY", "PAUSED");
             for (int i = 0; i < 2; i++) mvc.perform(registration()).andExpect(status().isServiceUnavailable());
@@ -126,7 +129,9 @@ class LocalCatalogRegistrationRouteTest {
 
     @Test void refusesNonLoopbackIngress() {
         assertThatThrownBy(() -> new LocalCatalogRegistrationRoute(mock(JdbcTemplate.class), new ObjectMapper(),
-                8082, "0.0.0.0")).isInstanceOf(IllegalArgumentException.class);
+                8082, "0.0.0.0", PROOF)).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new LocalCatalogRegistrationRoute(mock(JdbcTemplate.class), new ObjectMapper(),
+                8082, "127.0.0.1", "")).isInstanceOf(IllegalArgumentException.class);
     }
 
     @Test void onlyExplicitLocalProfileRegistersStatusEndpoint() throws Exception {
@@ -138,14 +143,26 @@ class LocalCatalogRegistrationRouteTest {
             try (var context = new AnnotationConfigWebApplicationContext()) {
                 context.setServletContext(new MockServletContext());
                 context.getEnvironment().setActiveProfiles(profiles);
-                TestPropertySourceUtils.addInlinedPropertiesToEnvironment(context, "server.address=127.0.0.1");
+                TestPropertySourceUtils.addInlinedPropertiesToEnvironment(context, "server.address=127.0.0.1",
+                        "bidflow.catalog.cutover-secret=" + PROOF);
                 context.register(Mvc.class, LocalCatalogRegistrationRoute.class);
                 context.refresh();
-                var response = MockMvcBuilders.webAppContextSetup(context).build()
+                var mvc = MockMvcBuilders.webAppContextSetup(context).build();
+                var response = mvc
                         .perform(get(RECEIPT).principal(() -> "alice").header("Idempotency-Key", "same-key"));
                 if (profiles.length == 3 && profiles[2].equals("catalog-cutover")) {
                     response.andExpect(status().isServiceUnavailable())
                             .andExpect(jsonPath("$.code").value("LISTING_REGISTRATION_UNAVAILABLE"));
+                    mvc.perform(get(CutoverProof.RETIREMENT_PATH)).andExpect(status().isUnauthorized());
+                    mvc.perform(get(CutoverProof.RETIREMENT_PATH).header(CutoverProof.HEADER, "wrong").principal(() -> "alice"))
+                            .andExpect(status().isUnauthorized());
+                    mvc.perform(get(CutoverProof.RETIREMENT_PATH).header(CutoverProof.HEADER, PROOF))
+                            .andExpect(status().isServiceUnavailable());
+                    doReturn("RETIRED").when(context.getBean(JdbcTemplate.class)).queryForObject(anyString(), eq(String.class));
+                    mvc.perform(get(CutoverProof.RETIREMENT_PATH).header(CutoverProof.HEADER, PROOF))
+                            .andExpect(status().isNoContent()).andExpect(header().string("Cache-Control", "no-store"));
+                    mvc.perform(get(CutoverProof.RETIREMENT_PATH).header(CutoverProof.HEADER, PROOF, PROOF))
+                            .andExpect(status().isUnauthorized());
                 } else response.andExpect(status().isNotFound());
             }
         }
@@ -160,6 +177,7 @@ class LocalCatalogRegistrationRouteTest {
 
     private static MockHttpServletRequestBuilder registration() {
         return post(LISTINGS).principal(() -> "alice").header("Idempotency-Key", "same-key")
+                .header(CutoverProof.HEADER, "not-forwarded")
                 .header("Authorization", "not-forwarded").header("Cookie", "not-forwarded")
                 .contentType("application/json").content("{}");
     }

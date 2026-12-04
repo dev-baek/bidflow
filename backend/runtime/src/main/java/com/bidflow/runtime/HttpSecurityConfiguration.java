@@ -1,5 +1,6 @@
 package com.bidflow.runtime;
 
+import com.bidflow.application.listing.CutoverProof;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -39,6 +40,7 @@ class LocalHttpSecurityConfiguration {
                 .authorizeHttpRequests(authorize -> authorize
                         .requestMatchers("/actuator/health/**").permitAll()
                         .requestMatchers("/ws").permitAll()
+                        .requestMatchers(HttpMethod.GET, CutoverProof.RETIREMENT_PATH).permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/v1/listings/**", "/api/v1/auctions/**").permitAll()
                         .anyRequest().authenticated())
                 .addFilterBefore(actorFilter, AnonymousAuthenticationFilter.class)
