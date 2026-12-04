@@ -75,6 +75,26 @@ final class JdbcCatalogReceiptStore {
         });
     }
 
+    void applyResult(AuctionCreationEvent.Result result) {
+        transaction.executeWithoutResult(tx -> {
+            var prior = jdbc.query("""
+                    select state, reason_code from catalog_registration
+                    where registration_id=? and product_id=? and auction_id=? for update
+                    """, row -> row.next() ? new FinalState(row.getString("state"), row.getString("reason_code")) : null,
+                    result.registrationId(), result.productId(), result.auctionId());
+            if (prior == null) throw new IllegalArgumentException("auction result does not match a Catalog receipt");
+            boolean created = result.reasonCode() == null;
+            var terminal = new FinalState(created ? "CREATED" : "REJECTED", result.reasonCode());
+            if (prior.equals(terminal)) return;
+            if (!prior.state().equals("PENDING")) throw new IllegalArgumentException("conflicting terminal auction result");
+
+            if (created && jdbc.update("update catalog_product set status='PUBLISHED' where product_id=? and status='UNPUBLISHED'",
+                    result.productId()) != 1) throw new IllegalStateException("Catalog product cannot be published");
+            jdbc.update("update catalog_registration set state=?, reason_code=? where registration_id=?",
+                    terminal.state(), terminal.reason(), result.registrationId());
+        });
+    }
+
     private String payload(UUID id, ProductDraft product, AuctionDraft draft, Instant acceptedAt) {
         try {
             return json.writeValueAsString(Map.ofEntries(entry("registrationId", id), entry("productId", draft.productId()),
@@ -88,4 +108,5 @@ final class JdbcCatalogReceiptStore {
     }
 
     record StoredReceipt(CatalogReceipt receipt, String hash) { }
+    private record FinalState(String state, String reason) { }
 }

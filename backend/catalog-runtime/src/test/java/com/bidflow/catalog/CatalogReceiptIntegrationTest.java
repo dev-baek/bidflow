@@ -10,6 +10,7 @@ import com.bidflow.application.storage.ObjectStorage;
 import com.bidflow.application.storage.PresignUploadCommand;
 import com.bidflow.application.storage.PresignedUpload;
 import com.bidflow.application.storage.StoredObject;
+import com.bidflow.event.AuctionCreationEvent;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.net.URI;
 import java.time.Instant;
@@ -117,6 +118,24 @@ class CatalogReceiptIntegrationTest {
     }
 
     private static Optional<StoredObject> available(String key) { return Optional.of(new StoredObject(key, "image/jpeg", 150)); }
+
+    @Test void finalizesOnlyTheBoundReceiptAndNeverReversesATerminalResult() {
+        var pending = service(CatalogReceiptIntegrationTest::available)
+                .accept(command("result", "Camera A"), "alice", NOW, UUID::randomUUID);
+        UUID auction = jdbc.queryForObject("select auction_id from catalog_registration where registration_id=?", UUID.class, pending.registrationId());
+        var store = new JdbcCatalogReceiptStore(dataSource, new ObjectMapper());
+        assertThatThrownBy(() -> store.applyResult(new AuctionCreationEvent.Result(pending.registrationId(), pending.productId(), UUID.randomUUID(), null)))
+                .isInstanceOf(IllegalArgumentException.class);
+        var created = new AuctionCreationEvent.Result(pending.registrationId(), pending.productId(), auction, null);
+        store.applyResult(created);
+        store.applyResult(created);
+        assertThatThrownBy(() -> store.applyResult(new AuctionCreationEvent.Result(pending.registrationId(), pending.productId(), auction, "START_TIME_PASSED")))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThat(store.find("alice", "result").orElseThrow().receipt())
+                .isEqualTo(new CatalogReceipt(pending.registrationId(), pending.productId(), CatalogReceipt.State.CREATED, auction, null));
+        assertThat(jdbc.queryForObject("select status from catalog_product where product_id=?", String.class, pending.productId()))
+                .isEqualTo("PUBLISHED");
+    }
 
     private static CatalogReceiptService service(Function<String, Optional<StoredObject>> head) {
         ObjectStorage storage = new ObjectStorage() {
