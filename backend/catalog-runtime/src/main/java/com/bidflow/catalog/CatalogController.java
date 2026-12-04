@@ -50,8 +50,8 @@ class CatalogController {
     }
 
     @PostMapping("/api/v1/listings")
-    ResponseEntity<CatalogReceipt> accept(HttpServletRequest http, @RequestHeader("Idempotency-Key") String key,
-                                          @RequestBody CreateRequest request) {
+    ResponseEntity<?> accept(HttpServletRequest http, @RequestHeader("Idempotency-Key") String key,
+                             @RequestBody CreateRequest request) {
         String seller = actor(http);
         JsonNode price = request.startingPrice();
         if (price == null || !price.isIntegralNumber() || !price.canConvertToLong()) throw new WonAmount.Invalid();
@@ -64,7 +64,13 @@ class CatalogController {
         var result = receipts.accept(new ListingRegistrationCommand(key, request.title(), request.description(), request.categoryId(),
                 request.conditionGrade(), amount, request.startsAt(), request.endsAt(),
                 request.images().stream().map(ImageRequest::uploadId).toList()), seller, Instant.now(), UUID::randomUUID);
-        return ResponseEntity.accepted().cacheControl(CacheControl.noStore()).body(result);
+        var receipt = result.receipt();
+        if (result.legacyReplay()) {
+            // The legacy POST stored this original response, not the auction's live state.
+            return ResponseEntity.status(HttpStatus.CREATED).cacheControl(CacheControl.noStore())
+                    .body(new LegacyListingResponse(receipt.productId(), receipt.auctionId(), "SCHEDULED"));
+        }
+        return ResponseEntity.accepted().cacheControl(CacheControl.noStore()).body(receipt);
     }
 
     @GetMapping("/api/v1/me/listing-registration")
@@ -100,5 +106,6 @@ class CatalogController {
     record CreateRequest(String title, String description, String categoryId, String conditionGrade,
                          JsonNode startingPrice, Instant startsAt, Instant endsAt, List<ImageRequest> images) { }
     record ImageRequest(UUID uploadId) { }
+    record LegacyListingResponse(UUID productId, UUID auctionId, String status) { }
     record ErrorResponse(String code) { }
 }

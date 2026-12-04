@@ -53,6 +53,50 @@ class CatalogHttpOutboxIntegrationTest {
     private static final ObjectMapper JSON = new ObjectMapper();
     private final HttpClient client = HttpClient.newHttpClient();
 
+    @Test void replaysImportedRegistrationWithOriginalHttpContractWithoutWritingAnything() throws Exception {
+        try (var app = start("127.0.0.1:" + KAFKA.getMappedPort(9092))) {
+            var jdbc = app.getBean(JdbcTemplate.class);
+            UUID product = UUID.randomUUID(), auction = UUID.randomUUID();
+            String key = "imported-legacy-key";
+            String hash = "12f7f9edfb637ee87aba1848869df25b5b2beff48663d267c447a08167ae6814";
+            String body = """
+                    {"title":" Camera ","description":" Legacy fixture body ","categoryId":" DIGITAL ","conditionGrade":"GOOD",
+                     "startingPrice":10,"startsAt":"2025-01-01T00:00:00Z","endsAt":"2025-01-01T01:00:00Z",
+                     "images":[{"uploadId":"10000000-0000-0000-0000-000000000001"}]}
+                    """;
+            jdbc.update("""
+                    insert into catalog_product values (?,'alice','Camera','Legacy fixture body','DIGITAL','GOOD','PUBLISHED',now())
+                    """, product);
+            jdbc.update("""
+                    insert into catalog_registration
+                    (seller_id,idempotency_key,payload_hash,registration_id,product_id,auction_id,state,accepted_at,hash_version)
+                    values ('alice',?,?,?,?,?,'CREATED',now(),1)
+                    """, key, hash, auction, product, auction);
+            try {
+                int outbox = jdbc.queryForObject("select count(*) from catalog_creation_outbox", Integer.class);
+                var legacy = JSON.readTree("""
+                        {"productId":"%s","auctionId":"%s","status":"SCHEDULED"}
+                        """.formatted(product, auction));
+                for (int attempt = 0; attempt < 2; attempt++) {
+                    assertThat(request(app, "POST", LISTINGS, "alice", key, body, 201)).isEqualTo(legacy);
+                }
+                assertThat(request(app, "POST", LISTINGS, "alice", key,
+                        body.replace(" DIGITAL ", "DIGITAL"), 409).path("code").asText())
+                        .isEqualTo("IDEMPOTENCY_KEY_PAYLOAD_MISMATCH");
+                assertThat(request(app, "GET", STATUS, "alice", key, null, 200)).isEqualTo(JSON.readTree("""
+                        {"registrationId":"%s","productId":"%s","state":"CREATED","auctionId":"%s"}
+                        """.formatted(auction, product, auction)));
+                request(app, "GET", STATUS, "bob", key, null, 404);
+                assertThat(jdbc.queryForObject("select payload_hash from catalog_registration where registration_id=?",
+                        String.class, auction)).isEqualTo(hash);
+                assertThat(jdbc.queryForObject("select count(*) from catalog_creation_outbox", Integer.class)).isEqualTo(outbox);
+            } finally {
+                jdbc.update("delete from catalog_registration where registration_id=?", auction);
+                jdbc.update("delete from catalog_product where product_id=?", product);
+            }
+        }
+    }
+
     @Test void internalImagesRequireCreatedPublishedBindingAndKeepImageOrder() throws Exception {
         try (var app = start("127.0.0.1:" + KAFKA.getMappedPort(9092))) {
             var jdbc = app.getBean(JdbcTemplate.class);
@@ -192,7 +236,8 @@ class CatalogHttpOutboxIntegrationTest {
         else request.method(method, HttpRequest.BodyPublishers.noBody());
         var response = client.send(request.build(), HttpResponse.BodyHandlers.ofString());
         assertThat(response.statusCode()).as(method + " " + path).isEqualTo(expected);
-        if (path.startsWith("/internal/v1/") || expected == 200 && path.equals(STATUS))
+        if (path.startsWith("/internal/v1/") || expected == 200 && path.equals(STATUS)
+                || expected == 201 && path.equals(LISTINGS))
             assertThat(response.headers().firstValue("Cache-Control")).contains("no-store");
         return response.body().isEmpty() ? JSON.nullNode() : JSON.readTree(response.body());
     }
