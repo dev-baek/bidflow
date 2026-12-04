@@ -13,4 +13,21 @@
 3. 관리 연결에서 `grant-runtime.sql`을 적용한다. 업무 테이블의 읽기·쓰기만 부여하고 Flyway 이력은 제외한다. 새 테이블이 추가되는 이관 후 다시 실행한다.
 4. Auction의 `BIDFLOW_DATABASE_USER`와 Catalog의 `BIDFLOW_CATALOG_DATABASE_USER`를 각 `bidflow_auction_runtime`, `bidflow_catalog_runtime`으로 설정한다. 같은 접두사의 비밀번호·DB URL을 각각 맞추고 `--spring.flyway.enabled=false`로 부팅한다. 런타임에 소유자 암호를 전달하지 않는다.
 
-각 서비스는 상대 DB에 접속할 수 없고, 런타임은 자기 DB에서도 DDL·임시 테이블 생성·소유자 전환·Flyway 이력 읽기를 할 수 없다. 이 스크립트들은 기존 데이터의 복사, 분석 도구 계정, 롤백을 설정하지 않는다.
+각 서비스는 상대 DB에 접속할 수 없고, 런타임은 자기 DB에서도 DDL·임시 테이블 생성·소유자 전환·Flyway 이력 읽기를 할 수 없다.
+
+## 레거시 스냅샷 스테이징 (#490)
+
+기존 DB 및 서비스는 사용하지 않는다. 격리 복사본의 등록·입찰·마감 등 쓰기를 중지하고, Outbox와 소비를 정리한 뒤 Auction과 Catalog 프로세스를 모두 내린 상태에서 실행한다. 대상에는 최신 Catalog Flyway 마이그레이션이 적용되어 있어야 한다.
+
+```sh
+umask 077
+snapshot=$(mktemp -t bidflow-catalog)
+psql -Xq -h 127.0.0.1 -p "${BIDFLOW_REHEARSAL_DB_PORT:?}" -U bidflow_auction_owner -d bidflow \
+  -f infra/local/catalog-db/export-legacy.sql > "$snapshot" &&
+psql -Xq -h 127.0.0.1 -p "${BIDFLOW_REHEARSAL_DB_PORT:?}" -U bidflow_catalog_owner -d bidflow_catalog \
+  -f infra/local/catalog-db/import-legacy.sql < "$snapshot"
+```
+
+포트는 격리 오케스트레이션의 포트를 지정하고, 암호는 명령줄이 아닌 로컬 인증 설정 또는 프롬프트로 제공한다. 파일에는 상품 설명·판매자·객체 키·등록 키/해시가 들어 있으므로 공유하거나 커밋하지 않고 검증 후 삭제한다. 파일 끝의 매니페스트와 전체 건수를 확인하고, 저장된 행이 스냅샷과 다르면 기존 값을 덮어쓰지 않고 반입 전체를 롤백한다. 같은 파일을 다시 반입해도 결과는 동일하다.
+
+이 단계는 Catalog에 복사본만 만든다. Auction의 검색 버전과 거래 원장은 그대로 남고, 기존 키에서 생기는 신규 Kafka 이벤트는 없다. 기존 키의 HTTP 재시도는 #491, 전환·롤백 리허설은 #488 전까지 활성화하지 않는다.
