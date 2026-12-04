@@ -10,7 +10,7 @@ final class JdbcSearchProjection {
                    || case when p.status = 'PUBLISHED' and a.status in ('SCHEDULED','ACTIVE') then
                       jsonb_build_object(
                           'searchable', true, 'auctionId', a.auction_id, 'title', p.title, 'categoryId', p.category_id,
-                          'hasThumbnail', exists (select 1 from product_image where product_id = p.product_id),
+                          'hasThumbnail', coalesce(p.catalog_has_thumbnail, exists (select 1 from product_image where product_id = p.product_id)),
                           'currentPrice', a.current_price, 'status', a.status,
                           'startsAt', to_char(a.starts_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'),
                           'endsAt', to_char(a.ends_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'))

@@ -13,6 +13,7 @@ public final class JdbcPublicAuctionImageReader implements PublicAuctionImageRea
               join product p on a.product_id = p.product_id
          left join product_image i on p.product_id = i.product_id
              where a.auction_id = ?
+               and p.catalog_has_thumbnail is null
                and p.status = 'PUBLISHED'
                and a.status in ('SCHEDULED', 'ACTIVE', 'ENDED')
             """;

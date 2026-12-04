@@ -19,7 +19,7 @@ public final class JdbcAuctionDetailSnapshotReader implements AuctionDetailSnaps
         return jdbc.query("""
                 select a.auction_id, p.title,
                        (p.status = 'PUBLISHED' and a.status <> 'CANCELLED'
-                        and exists (select 1 from product_image i where i.product_id = p.product_id)) as has_thumbnail,
+                        and coalesce(p.catalog_has_thumbnail, exists (select 1 from product_image i where i.product_id = p.product_id))) as has_thumbnail,
                        a.current_price, a.ends_at, a.status, a.version, r.outcome, r.final_price
                   from auction a
                   join product p on p.product_id = a.product_id
