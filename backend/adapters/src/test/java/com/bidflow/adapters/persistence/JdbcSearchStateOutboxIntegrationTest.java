@@ -9,6 +9,7 @@ import com.bidflow.application.bid.DirectBidResult;
 import com.bidflow.application.bid.DirectBidResultCode;
 import com.bidflow.application.listing.ListingImageRegistration;
 import com.bidflow.application.listing.ListingRegistrationResult;
+import com.bidflow.application.listing.ListingRegistrationUnavailableException;
 import com.bidflow.application.listing.NewListingRegistration;
 import com.bidflow.application.listing.OutboxRegistration;
 import com.bidflow.domain.listing.Auction;
@@ -69,6 +70,36 @@ class JdbcSearchStateOutboxIntegrationTest {
     @Test void existingProductStartsAtZeroWithoutRepublishingHistory() {
         assertThat(jdbc.queryForObject("select search_version from product where product_id=?", Long.class, LEGACY_PRODUCT)).isZero();
         assertThat(searchRows(LEGACY_PRODUCT)).isEmpty();
+    }
+
+    @Test void pauseWaitsForAnInFlightRegistrationThenRollsBackNewWrites() {
+        String phase = "update legacy_listing_write_gate set phase=";
+        var committed = transaction.execute(status -> {
+            var listing = register();
+            try (var conn = dataSource.getConnection(); var stmt = conn.createStatement()) {
+                stmt.execute("set lock_timeout='200ms'");
+                assertThatThrownBy(() -> stmt.executeUpdate(phase + "'PAUSED'"))
+                        .isInstanceOfSatisfying(SQLException.class, error -> assertThat(error.getSQLState()).isEqualTo("55P03"));
+            } catch (SQLException failure) {
+                throw new AssertionError(failure);
+            }
+            return listing;
+        });
+        var tables = List.of("product", "product_image", "auction", "listing_idempotency", "outbox_event");
+        var counts = tables.stream().map(table -> jdbc.queryForObject("select count(*) from " + table, Long.class)).toList();
+        jdbc.update(phase + "'PAUSED'");
+        try {
+            assertThatThrownBy(JdbcSearchStateOutboxIntegrationTest::register)
+                    .isInstanceOf(ListingRegistrationUnavailableException.class);
+            assertThat(tables.stream().map(table -> jdbc.queryForObject("select count(*) from " + table, Long.class)).toList())
+                    .isEqualTo(counts);
+            assertThat(new JdbcListingRegistrationRepository(jdbc, transaction)
+                    .findIdempotency(committed.sellerId(), committed.idempotencyKey()).orElseThrow().result())
+                    .isEqualTo(committed.result());
+        } finally {
+            jdbc.update(phase + "'LEGACY'");
+        }
+        register();
     }
 
     @Test void snapshotPreservesZeroVersionsAndUsesTheSamePublicProjectionAsTheOutbox() throws Exception {
