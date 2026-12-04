@@ -58,6 +58,7 @@ class CatalogDatabaseIsolationIntegrationTest {
         }
         String phase = "update legacy_listing_write_gate set phase=";
         rejected(auction.database(), auction.runtime(), auction.password("runtime"), phase + "'PAUSED'");
+        rejected(auction.database(), auction.runtime(), auction.password("runtime"), "delete from legacy_catalog_media");
         String write = """
                 insert into listing_idempotency (seller_id,idempotency_key,payload_hash,product_id,auction_id,created_at)
                 values ('fixture','fence',repeat('a',64),'00000000-0000-0000-0000-000000000001',

@@ -8,15 +8,19 @@ import java.util.UUID;
 import org.springframework.jdbc.core.JdbcTemplate;
 
 public final class JdbcPublicAuctionImageReader implements PublicAuctionImageReader {
+    private static final String CATALOG_OWNED = """
+            (p.catalog_has_thumbnail is not null
+             or exists (select 1 from legacy_catalog_media m where m.auction_id = a.auction_id))
+            """;
     private static final String PUBLIC_AUCTION_IMAGES = """
               from auction a
               join product p on a.product_id = p.product_id
          left join product_image i on p.product_id = i.product_id
              where a.auction_id = ?
-               and p.catalog_has_thumbnail is null
+               and not %s
                and p.status = 'PUBLISHED'
                and a.status in ('SCHEDULED', 'ACTIVE', 'ENDED')
-            """;
+            """.formatted(CATALOG_OWNED);
     private final JdbcTemplate jdbc;
 
     public JdbcPublicAuctionImageReader(JdbcTemplate jdbc) {
@@ -27,10 +31,10 @@ public final class JdbcPublicAuctionImageReader implements PublicAuctionImageRea
         return Boolean.TRUE.equals(jdbc.queryForObject("""
                 select exists (
                     select 1 from auction a join product p on a.product_id = p.product_id
-                    where a.auction_id = ? and p.catalog_has_thumbnail is not null
+                    where a.auction_id = ? and %s
                       and p.status = 'PUBLISHED' and a.status in ('SCHEDULED', 'ACTIVE', 'ENDED')
                 )
-                """, Boolean.class, auctionId));
+                """.formatted(CATALOG_OWNED), Boolean.class, auctionId));
     }
 
     @Override
