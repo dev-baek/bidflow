@@ -1,0 +1,63 @@
+package com.bidflow.catalog;
+
+import com.bidflow.application.storage.ObjectStorage;
+import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
+import javax.sql.DataSource;
+import org.springframework.jdbc.core.JdbcTemplate;
+
+final class JdbcCatalogImages {
+    private final JdbcTemplate jdbc;
+    private final ObjectStorage storage;
+
+    JdbcCatalogImages(DataSource source, ObjectStorage storage) {
+        this.jdbc = new JdbcTemplate(source);
+        this.storage = storage;
+    }
+
+    List<UUID> imageIds(UUID auctionId) {
+        UUID productId = publishedProduct(auctionId);
+        return jdbc.queryForList("""
+                select image_id from catalog_product_image
+                where product_id=? order by display_order
+                """, UUID.class, productId);
+    }
+
+    Optional<String> signedUrl(UUID auctionId, UUID imageId) {
+        UUID productId = publishedProduct(auctionId);
+        return jdbc.queryForList("""
+                select object_key from catalog_product_image
+                where product_id=? and image_id=?
+                """, String.class, productId, imageId).stream().findFirst()
+                .map(key -> storage.presignRead(key).toString());
+    }
+
+    Optional<String> thumbnail(UUID auctionId) {
+        UUID productId = publishedProduct(auctionId);
+        return jdbc.queryForList("""
+                select object_key from catalog_product_image
+                where product_id=? order by display_order limit 1
+                """, String.class, productId).stream().findFirst()
+                .map(key -> storage.presignRead(key).toString());
+    }
+
+    private UUID publishedProduct(UUID auctionId) {
+        var binding = jdbc.query("""
+                select r.product_id, r.state, p.status
+                from catalog_registration r join catalog_product p on p.product_id=r.product_id
+                where r.auction_id=?
+                """, (rs, row) -> new Binding(rs.getObject(1, UUID.class), rs.getString(2), rs.getString(3)), auctionId)
+                .stream().findFirst().orElseThrow(() -> new Unavailable(false));
+        if (binding.state().equals("PENDING")) throw new Unavailable(true);
+        if (!binding.state().equals("CREATED") || !binding.productStatus().equals("PUBLISHED")) throw new Unavailable(false);
+        return binding.productId();
+    }
+
+    private record Binding(UUID productId, String state, String productStatus) { }
+    static final class Unavailable extends RuntimeException {
+        private final boolean pending;
+        Unavailable(boolean pending) { this.pending = pending; }
+        boolean pending() { return pending; }
+    }
+}

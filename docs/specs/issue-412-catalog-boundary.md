@@ -61,6 +61,13 @@
 - `GET /api/v1/auctions/{auctionId}`는 Auction의 상품 표시 스냅샷과 거래 원장으로 응답한다. Catalog가 내려가도 제목·현재가·마감·정산과 입찰은 동작해야 한다.
 - `/api/v1/auctions/{auctionId}/images` 및 이미지·대표 사진 하위 URL은 유지한다. Auction이 공개 가능 여부를 확인한 뒤 로컬에서 고정된 Catalog 조회 경로로 메타데이터·서명을 요청한다. Catalog는 바인딩과 공개 상태를 검증하고, `CREATED` 전에는 서명하지 않는다. 경매는 생성됐지만 결과가 Catalog에 아직 도착하지 않은 구간 또는 Catalog 연결 실패는 사진 경로만 `503`; 실제 없는·비공개 사진은 `404`, 기존에 있던 이미지 목록·`307`·캐시 금지 계약은 유지한다. 브라우저의 객체 GET/PUT은 계속 직접 전송한다.
 - Auction이 [#409](issue-409-search-state-event.md)의 `SearchListingChanged`를 **단독 발행**한다. 생성 전 접수·거절은 노출하지 않는다. 입찰·연장·종료는 Auction DB에서 저장된 요약과 거래를 조합해 `searchVersion`을 증가시킨다. 제품 상태와 검색 버전은 마이그레이션에서 그대로 이관한다. Catalog가 별도 검색 버전을 발급하거나 Search가 양쪽 토픽을 직접 조인하지 않는다. 경매 생성 직후 색인이 사진 확인보다 먼저 보일 수 있으므로 일시적인 사진 실패는 화면에서 대체 이미지로 표시한다.
+
+### #481 Catalog 내부 사진 조회 계약
+
+- **S:** 이 단계에서는 사용자 화면과 공개 Auction URL을 변경하지 않는다. #482가 기존 목록·개별 사진·대표 사진 경로를 Catalog 조회에 연결한다.
+- **D:** Catalog DB의 `auction_id → product_id → image_id` 관계와 `display_order`를 조회한다. `registration.state=CREATED`와 `product.status=PUBLISHED`가 모두 참이어야 한다. 사진은 등록 후 불변인 현행 계약을 따른다.
+- **B:** 로컬 루프백 전용 `GET /internal/v1/auctions/{auctionId}/images`는 순서가 보존된 `imageIds`를, `GET .../images/{imageId}`와 `GET .../images/thumbnail`은 서명된 객체 URL을 JSON으로 돌려준다. URL 외에 객체 키 필드를 내보내지 않는다. 알려진 `PENDING`은 세 경로 모두 `503`, `REJECTED`·없는 경매/사진·비공개 상품은 `404`다. 각 응답은 `Cache-Control: no-store`이고 이미지 조회에는 경매-상품-사진 바인딩을 다시 확인한다. Catalog 포트는 로컬에서만 열며 이 내부 API는 공개 프록시로 전달하지 않는다.
+- **T:** 실제 PostgreSQL·Boot HTTP 테스트에서 PENDING/CREATED/REJECTED, 순서·다른 상품의 사진 ID·서명 호출 여부·캐시 헤더를 확인한다. AWS는 사용하지 않는다.
 - 독립 Search를 계속 갱신할 소비 경로를 검증한다. [#465](../reports/issue-465-local-search-cutover.md)의 유한 후보 재생을 상시 Search로 취급하지 않는다. 기존 DB를 조회하는 구 검색 색인 소비·재색인 명령을 분리 모드에서 실행하지 않는다. 부트스트랩은 Auction 로컬 스냅샷과 기존 검색 이벤트 계약을 사용한다.
 
 ## I. 단계별 로컬 이행과 안전한 되돌리기

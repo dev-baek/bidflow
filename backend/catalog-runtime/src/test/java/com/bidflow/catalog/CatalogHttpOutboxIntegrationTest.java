@@ -11,6 +11,7 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.sql.Timestamp;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
@@ -51,6 +52,47 @@ class CatalogHttpOutboxIntegrationTest {
     private static final String LISTINGS = "/api/v1/listings";
     private static final ObjectMapper JSON = new ObjectMapper();
     private final HttpClient client = HttpClient.newHttpClient();
+
+    @Test void internalImagesRequireCreatedPublishedBindingAndKeepImageOrder() throws Exception {
+        try (var app = start("127.0.0.1:" + KAFKA.getMappedPort(9092))) {
+            var jdbc = app.getBean(JdbcTemplate.class);
+            UUID auction = UUID.randomUUID(), product = UUID.randomUUID(), other = UUID.randomUUID();
+            UUID first = UUID.randomUUID(), second = UUID.randomUUID(), foreign = UUID.randomUUID();
+            Timestamp now = Timestamp.from(Instant.now());
+            for (UUID id : List.of(product, other)) {
+                jdbc.update("insert into catalog_product values (?,?,?,?,'DIGITAL','GOOD','UNPUBLISHED',?)",
+                        id, "seller", "Camera", "Test", now);
+            }
+            jdbc.update("""
+                    insert into catalog_registration
+                    (seller_id,idempotency_key,payload_hash,registration_id,product_id,auction_id,state,accepted_at)
+                    values ('seller','image-test',?, ?, ?, ?, 'PENDING', ?)
+                    """, "a".repeat(64), UUID.randomUUID(), product, auction, now);
+            jdbc.update("insert into catalog_product_image values (?,?,?,?)", first, product, "seller/first.jpg", 1);
+            jdbc.update("insert into catalog_product_image values (?,?,?,?)", second, product, "seller/second.jpg", 0);
+            jdbc.update("insert into catalog_product_image values (?,?,?,?)", foreign, other, "seller/foreign.jpg", 0);
+            String path = "/internal/v1/auctions/" + auction + "/images";
+            request(app, "GET", path, null, null, null, 503);
+            request(app, "GET", path + "/" + first, null, null, null, 503);
+            request(app, "GET", path + "/thumbnail", null, null, null, 503);
+
+            jdbc.update("update catalog_registration set state='CREATED' where auction_id=?", auction);
+            request(app, "GET", path, null, null, null, 404);
+            jdbc.update("update catalog_product set status='PUBLISHED' where product_id=?", product);
+            assertThat(JSON.convertValue(request(app, "GET", path, null, null, null, 200).path("imageIds"),
+                    new TypeReference<List<String>>() { })).containsExactly(second.toString(), first.toString());
+            assertThat(request(app, "GET", path + "/" + first, null, null, null, 200).path("signedUrl").asText())
+                    .contains("first.jpg", "X-Amz-Signature");
+            assertThat(request(app, "GET", path + "/thumbnail", null, null, null, 200).path("signedUrl").asText())
+                    .contains("second.jpg", "X-Amz-Signature");
+            request(app, "GET", path + "/" + foreign, null, null, null, 404);
+            request(app, "GET", path + "/" + UUID.randomUUID(), null, null, null, 404);
+            request(app, "GET", "/internal/v1/auctions/" + UUID.randomUUID() + "/images", null, null, null, 404);
+            jdbc.update("update catalog_registration set state='REJECTED', reason_code='REJECTED' where auction_id=?", auction);
+            request(app, "GET", path, null, null, null, 404);
+            request(app, "GET", path + "/" + first, null, null, null, 404);
+        }
+    }
 
     @Test void survivesUnavailableTopicAndRecoversReceiptAndOriginalEventAfterRestart() throws Exception {
         String brokers = "127.0.0.1:" + KAFKA.getMappedPort(9092);
@@ -142,7 +184,8 @@ class CatalogHttpOutboxIntegrationTest {
         else request.method(method, HttpRequest.BodyPublishers.noBody());
         var response = client.send(request.build(), HttpResponse.BodyHandlers.ofString());
         assertThat(response.statusCode()).as(method + " " + path).isEqualTo(expected);
-        if (expected == 200 && path.equals(STATUS)) assertThat(response.headers().firstValue("Cache-Control")).contains("no-store");
+        if (path.startsWith("/internal/v1/") || expected == 200 && path.equals(STATUS))
+            assertThat(response.headers().firstValue("Cache-Control")).contains("no-store");
         return response.body().isEmpty() ? JSON.nullNode() : JSON.readTree(response.body());
     }
 }
