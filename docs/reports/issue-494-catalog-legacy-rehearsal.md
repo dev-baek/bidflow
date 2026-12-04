@@ -13,7 +13,7 @@
 
 ## 재현 절차
 
-1. [DB 역할 리허설](../../infra/local/catalog-db/README.md)대로 기존 개발 환경과 분리한 Compose 프로젝트에서 PostgreSQL, Kafka, Redis, SeaweedFS를 준비한다. 같은 객체 버킷을 사용하되, 서비스별 DB·런타임 사용자는 유지한다. 양쪽 Boot JAR를 빌드하고, Flyway를 각 소유자 계정으로 적용한 뒤 업무 테이블 권한을 부여한다. 런타임은 Flyway를 끈다.
+1. [DB 역할 리허설](../../infra/local/catalog-db/README.md)대로 기존 개발 환경과 분리한 Compose 프로젝트에서 PostgreSQL, Kafka, Redis, SeaweedFS를 준비한다. Kafka 토픽은 [#477 절차](issue-477-catalog-kafka-convergence.md#재현-절차)에 따라 같은 격리 프로젝트에 만든다. 같은 객체 버킷을 사용하되, 서비스별 DB·런타임 사용자는 유지한다. 양쪽 Boot JAR를 빌드하고, Flyway를 각 소유자 계정으로 적용한 뒤 업무 테이블 권한을 부여한다. 런타임은 Flyway를 끈다.
 2. Auction만 `local`로 시작한다. `POST /api/v1/uploads/presign`과 서명된 PUT으로 테스트 사진을 올린 다음, `POST /api/v1/listings`에 테스트 판매자와 고정 `Idempotency-Key`를 보내 `201` 본문과 공개 사진 목록을 기록한다. 경매는 검증 시간 중 자동 마감되지 않게 예약한다. 같은 공개 상세·사진 URL에서 파일 원본 바이트 및 `307` 헤더를 기록한다.
 3. Auction Outbox의 미발행 행이 없는지 확인한 뒤 Auction 프로세스를 멈춘다. 양쪽 서비스와 외부 쓰기가 모두 멈춘 상태에서 이전의 상품·사진·경매·등록 키 행과 거래·Outbox 건수를 기록한다. [스냅샷 절차](../../infra/local/catalog-db/README.md#레거시-스냅샷-스테이징-490)를 DB 소유자 계정으로 실행하고, Catalog에 복사된 상품 공개 플래그, 사진 ID·순서·경로, 경매 ID와 판매자·키·해시를 대조한다. 양쪽 런타임 계정으로 상대 DB에 접속해 방화벽이나 잘못된 암호가 아닌 DB 권한으로 거부되는지를 확인한다.
 4. Catalog만 `local-catalog`로 시작한다. 기존 등록 키와 본문을 **그대로 재전송**해 원래 `201` 본문과 비교하고, 상태 조회 `CREATED`와 본문 변경 `409`를 확인한다. Catalog 내부 사진 목록과 대표 사진으로 원본 ID·파일 바이트를 대조한다. 신규 키는 보내지 않는다.
