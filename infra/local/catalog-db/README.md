@@ -22,7 +22,11 @@
 
 **Catalog 쓰기를 열기 전**에만 `PAUSED → LEGACY`로 돌아갈 수 있다. 전환이 승인된 뒤 `PAUSED → RETIRED`는 되돌릴 수 없으므로 이번 단계만으로 실행하지 않는다. 런타임 계정에는 상태 수정 권한이 없다. #499에서 등록 진입점을 전환하며, 구 경로로 자동 폴백하지 않는다.
 
-#501의 Auction 전달 기능은 기본값에서 꺼져 있다. 격리 환경의 Auction에만 `local,catalog-creation,catalog-cutover`, `--server.address=127.0.0.1`을 지정할 수 있다. 대상 포트 기본값은 8082이고 격리 테스트에서만 `bidflow.catalog.registration-port`로 바꾼다. DB가 `RETIRED`가 아니면 전달하지 않는다. #502의 직접 쓰기 봉쇄와 양쪽 서비스 리허설 전에는 이 프로필을 실제 경로에 사용하지 않는다.
+## 분리 등록 리허설 (#502)
+
+분리 등록은 기본값에서 꺼져 있다. 격리 환경의 Auction은 `local,catalog-creation,catalog-cutover`와 `--server.address=127.0.0.1`, Catalog는 `local-catalog,catalog-creation,catalog-cutover`를 함께 사용한다. 두 프로세스에 같은 일회성 전환 전용 `BIDFLOW_CATALOG_CUTOVER_SECRET`(32바이트 난수의 소문자 16진수 64자)을 환경 변수로만 제공한다. 프런트·로그·리포지터리에는 저장하지 않는다. 셸에서 생성할 때 출력하지 않도록 `export BIDFLOW_CATALOG_CUTOVER_SECRET=$(openssl rand -hex 32)`를 사용할 수 있다.
+
+양방향 HTTP는 루프백 포트만 쓴다. 기본 Catalog 포트는 8082(`bidflow.catalog.registration-port`), Auction 포트는 8080(`bidflow.catalog.auction-port`)이다. DB가 `RETIRED`임을 확인하지 못하면 Auction은 등록을 전달하지 않고 Catalog도 서명·신규 등록을 중지한다. 전체 전환 및 복구 조건은 [#502 사양](../../../docs/specs/issue-502-catalog-cutover-guard.md)을 따른다. 이 설정을 기본 개발 서비스나 AWS에 적용하지 않는다.
 
 ## 레거시 스냅샷 스테이징 (#490)
 

@@ -7,6 +7,8 @@ import com.bidflow.event.EventEnvelope;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.sun.net.httpserver.HttpServer;
+import java.net.InetSocketAddress;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -19,6 +21,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.apache.kafka.clients.admin.Admin;
 import org.apache.kafka.clients.admin.NewTopic;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
@@ -52,6 +55,44 @@ class CatalogHttpOutboxIntegrationTest {
     private static final String LISTINGS = "/api/v1/listings";
     private static final ObjectMapper JSON = new ObjectMapper();
     private final HttpClient client = HttpClient.newHttpClient();
+
+    @Test void cutoverRejectsWritesWithoutProofAndLiveRetirement() throws Exception {
+        String proof = "ab".repeat(32);
+        var gate = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        var phaseStatus = new AtomicInteger(503);
+        var calls = new AtomicInteger();
+        gate.createContext("/internal/v1/listing-cutover/retirement", exchange -> {
+            try (exchange) {
+                calls.incrementAndGet();
+                boolean admitted = "GET".equals(exchange.getRequestMethod())
+                        && proof.equals(exchange.getRequestHeaders().getFirst("X-BidFlow-Cutover-Proof"));
+                exchange.sendResponseHeaders(admitted ? phaseStatus.get() : 401, -1);
+            }
+        });
+        gate.start();
+        try (var app = start("127.0.0.1:" + KAFKA.getMappedPort(9092),
+                "local-catalog,catalog-creation,catalog-cutover",
+                "--bidflow.catalog.cutover-secret=" + proof, "--bidflow.catalog.auction-port=" + gate.getAddress().getPort())) {
+            String upload = "/api/v1/uploads/presign";
+            String body = "{\"contentType\":\"image/png\",\"contentLength\":4}";
+            request(app, "POST", upload, "alice", null, body, 503);
+            request(app, "GET", STATUS, "alice", "missing", null, 503, "cd".repeat(32));
+            assertThat(calls.get()).isZero();
+            assertThat(request(app, "POST", upload, "alice", null, body, 503, proof).path("code").asText())
+                    .isEqualTo("LISTING_REGISTRATION_UNAVAILABLE");
+            request(app, "POST", LISTINGS, "alice", "no-write", "{}", 503, proof);
+            request(app, "GET", STATUS, "alice", "missing", null, 404, proof);
+            assertThat(calls.get()).isEqualTo(2);
+            phaseStatus.set(302);
+            request(app, "POST", upload, "alice", null, body, 503, proof);
+            phaseStatus.set(204);
+            request(app, "POST", upload, "alice", null, body, 201, proof);
+            gate.stop(0);
+            request(app, "POST", upload, "alice", null, body, 503, proof);
+        } finally {
+            gate.stop(0);
+        }
+    }
 
     @Test void replaysImportedRegistrationWithOriginalHttpContractWithoutWritingAnything() throws Exception {
         try (var app = start("127.0.0.1:" + KAFKA.getMappedPort(9092))) {
@@ -218,19 +259,31 @@ class CatalogHttpOutboxIntegrationTest {
     }
 
     private static ConfigurableApplicationContext start(String brokers) {
-        return CatalogApplication.application().run("--spring.profiles.active=local-catalog", "--server.port=0",
+        return start(brokers, "local-catalog");
+    }
+
+    private static ConfigurableApplicationContext start(String brokers, String profiles, String... extra) {
+        var args = new java.util.ArrayList<>(List.of("--spring.profiles.active=" + profiles, "--server.port=0",
                 "--spring.datasource.url=jdbc:postgresql://127.0.0.1:" + DB.getMappedPort(5432) + "/bidflow_catalog",
                 "--spring.datasource.username=" + DB.getUsername(), "--spring.datasource.password=" + DB.getPassword(),
                 "--spring.kafka.bootstrap-servers=" + brokers,
                 "--bidflow.catalog.storage.endpoint=http://127.0.0.1:" + STORAGE.getMappedPort(8333),
-                "--bidflow.catalog.outbox.interval-ms=60000");
+                "--bidflow.catalog.outbox.interval-ms=60000"));
+        args.addAll(List.of(extra));
+        return CatalogApplication.application().run(args.toArray(String[]::new));
     }
 
     private JsonNode request(ConfigurableApplicationContext app, String method, String path, String actor, String key,
                              String body, int expected) throws Exception {
+        return request(app, method, path, actor, key, body, expected, null);
+    }
+
+    private JsonNode request(ConfigurableApplicationContext app, String method, String path, String actor, String key,
+                             String body, int expected, String proof) throws Exception {
         int port = ((WebServerApplicationContext) app).getWebServer().getPort();
         var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path)).timeout(Duration.ofSeconds(12));
         if (actor != null) request.header("X-Actor-Id", actor);
+        if (proof != null) request.header("X-BidFlow-Cutover-Proof", proof);
         if (key != null) request.header("Idempotency-Key", key);
         if (body != null) request.header("Content-Type", "application/json").POST(HttpRequest.BodyPublishers.ofString(body));
         else request.method(method, HttpRequest.BodyPublishers.noBody());

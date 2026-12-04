@@ -48,6 +48,9 @@ public class CatalogApplication {
         if (!"classpath:db/catalog".equals(env.getProperty("spring.flyway.locations", "classpath:db/catalog"))) {
             throw new IllegalStateException("Catalog requires its own migrations");
         }
+        if (env.matchesProfiles("catalog-cutover & !catalog-creation")) {
+            throw new IllegalStateException("Catalog cutover requires catalog-creation");
+        }
     }
 
     private static boolean localEndpoint(Environment env, String key, String format) {
