@@ -2,6 +2,7 @@ package com.bidflow.catalog;
 
 import com.bidflow.application.listing.IdentifierGenerator;
 import com.bidflow.application.listing.IdempotencyConflictException;
+import com.bidflow.application.listing.LegacyListingFingerprint;
 import com.bidflow.application.listing.ListingRegistrationCommand;
 import com.bidflow.application.listing.UploadNotReadyException;
 import com.bidflow.application.storage.ObjectStorage;
@@ -29,12 +30,12 @@ final class CatalogReceiptService {
         this.storage = storage;
     }
 
-    CatalogReceipt accept(ListingRegistrationCommand command, String seller, Instant now, IdentifierGenerator ids) {
+    Submission accept(ListingRegistrationCommand command, String seller, Instant now, IdentifierGenerator ids) {
         String key = command.idempotencyKey();
         validateIdentity(seller, key);
         String hash = fingerprint(command);
         var previous = store.find(seller, key);
-        if (previous.isPresent()) return sameReceipt(previous.get(), hash);
+        if (previous.isPresent()) return sameReceipt(previous.get(), command, hash);
 
         List<String> objects = command.uploadIds().stream().map(id -> "products/" + seller + "/" + id).toList();
         var product = ListingAuctionRules.validateProduct(new ProductDraft(command.title(), command.description(),
@@ -50,7 +51,7 @@ final class CatalogReceiptService {
         if (objects.stream().anyMatch(keyForPhoto -> storage.headObject(keyForPhoto).filter(ProductImagePolicy::accepts).isEmpty())) {
             throw new UploadNotReadyException();
         }
-        return sameReceipt(store.accept(key, hash, registrationId, product, draft, now, ids), hash);
+        return sameReceipt(store.accept(key, hash, registrationId, product, draft, now, ids), command, hash);
     }
 
     Optional<CatalogReceipt> find(String seller, String key) {
@@ -58,10 +59,15 @@ final class CatalogReceiptService {
         return store.find(seller, key).map(JdbcCatalogReceiptStore.StoredReceipt::receipt);
     }
 
-    private static CatalogReceipt sameReceipt(JdbcCatalogReceiptStore.StoredReceipt existing, String hash) {
+    private static Submission sameReceipt(JdbcCatalogReceiptStore.StoredReceipt existing,
+                                          ListingRegistrationCommand command, String catalogHash) {
+        boolean legacy = existing.hashVersion() == 1;
+        String hash = legacy ? LegacyListingFingerprint.hash(command) : catalogHash;
         if (!existing.hash().equals(hash)) throw new IdempotencyConflictException();
-        return existing.receipt();
+        return new Submission(existing.receipt(), legacy);
     }
+
+    record Submission(CatalogReceipt receipt, boolean legacyReplay) { }
 
     private static void validateIdentity(String seller, String key) {
         if (seller == null || seller.isBlank() || seller.length() > 128 || key == null || key.isBlank() || key.length() > 128) {

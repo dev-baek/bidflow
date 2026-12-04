@@ -33,7 +33,7 @@ final class JdbcCatalogReceiptStore {
 
     Optional<StoredReceipt> find(String seller, String key) {
         return jdbc.query("""
-                select registration_id, product_id, state, auction_id, reason_code, payload_hash
+                select registration_id, product_id, state, auction_id, reason_code, payload_hash, hash_version
                 from catalog_registration where seller_id=? and idempotency_key=?
                 """, row -> {
             if (!row.next()) return Optional.empty();
@@ -41,7 +41,7 @@ final class JdbcCatalogReceiptStore {
             return Optional.of(new StoredReceipt(new CatalogReceipt(row.getObject("registration_id", UUID.class),
                     row.getObject("product_id", UUID.class), state,
                     state == CatalogReceipt.State.CREATED ? row.getObject("auction_id", UUID.class) : null,
-                    row.getString("reason_code")), row.getString("payload_hash")));
+                    row.getString("reason_code")), row.getString("payload_hash"), row.getInt("hash_version")));
         }, seller, key);
     }
 
@@ -51,8 +51,8 @@ final class JdbcCatalogReceiptStore {
             Timestamp when = Timestamp.from(acceptedAt);
             UUID productId = draft.productId();
             int claimed = jdbc.update("""
-                    insert into catalog_registration (seller_id,idempotency_key,payload_hash,registration_id,product_id,auction_id,state,accepted_at)
-                    values (?,?,?,?,?,?,'PENDING',?) on conflict (seller_id,idempotency_key) do nothing
+                    insert into catalog_registration (seller_id,idempotency_key,payload_hash,registration_id,product_id,auction_id,state,accepted_at,hash_version)
+                    values (?,?,?,?,?,?,'PENDING',?,2) on conflict (seller_id,idempotency_key) do nothing
                     """, draft.sellerId(), key, hash, registrationId, productId, draft.auctionId(), when);
             // A fresh READ COMMITTED statement sees the conflicting transaction after INSERT waits for its commit.
             if (claimed == 0) return find(draft.sellerId(), key).orElseThrow();
@@ -71,7 +71,7 @@ final class JdbcCatalogReceiptStore {
                     values (?,?,?,?,?,1,?,cast(? as jsonb),?)
                     """, ids.nextUuid(), registrationId, AuctionCreationEvent.COMMAND_TOPIC, productId.toString(),
                     AuctionCreationEvent.REQUESTED, registrationId.toString(), payload(registrationId, product, draft, acceptedAt), when);
-            return new StoredReceipt(new CatalogReceipt(registrationId, productId, CatalogReceipt.State.PENDING, null, null), hash);
+            return new StoredReceipt(new CatalogReceipt(registrationId, productId, CatalogReceipt.State.PENDING, null, null), hash, 2);
         });
     }
 
@@ -107,6 +107,6 @@ final class JdbcCatalogReceiptStore {
         }
     }
 
-    record StoredReceipt(CatalogReceipt receipt, String hash) { }
+    record StoredReceipt(CatalogReceipt receipt, String hash, int hashVersion) { }
     private record FinalState(String state, String reason) { }
 }

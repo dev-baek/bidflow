@@ -61,8 +61,10 @@ class CatalogReceiptIntegrationTest {
         try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
             var left = pool.submit(() -> service.accept(command("same", "Camera A"), "alice", NOW, UUID::randomUUID));
             var right = pool.submit(() -> service.accept(command("same", "Camera A"), "alice", NOW, UUID::randomUUID));
-            var receipt = left.get(10, TimeUnit.SECONDS);
-            assertThat(right.get(10, TimeUnit.SECONDS)).isEqualTo(receipt);
+            var accepted = left.get(10, TimeUnit.SECONDS);
+            assertThat(right.get(10, TimeUnit.SECONDS)).isEqualTo(accepted);
+            var receipt = accepted.receipt();
+            assertThat(accepted.legacyReplay()).isFalse();
             assertThat(receipt.state()).isEqualTo(CatalogReceipt.State.PENDING);
             assertThat(receipt.auctionId()).isNull();
             assertThat(service.find("alice", "same")).contains(receipt);
@@ -94,7 +96,7 @@ class CatalogReceiptIntegrationTest {
                 .isInstanceOf(IdempotencyConflictException.class);
         var other = service(CatalogReceiptIntegrationTest::available)
                 .accept(command("same", "Camera B"), "bob", NOW, UUID::randomUUID);
-        assertThat(other.productId()).isNotEqualTo(accepted.productId());
+        assertThat(other.receipt().productId()).isNotEqualTo(accepted.receipt().productId());
         assertThatThrownBy(() -> service(key -> Optional.empty())
                 .accept(command("missing", "Camera C"), "alice", NOW, UUID::randomUUID))
                 .isInstanceOf(UploadNotReadyException.class);
@@ -113,7 +115,7 @@ class CatalogReceiptIntegrationTest {
         } finally {
             jdbc.execute("alter table catalog_creation_outbox drop constraint fixture_reject_command");
         }
-        assertThat(service.accept(command("retry", "Camera A"), "alice", NOW, UUID::randomUUID).state())
+        assertThat(service.accept(command("retry", "Camera A"), "alice", NOW, UUID::randomUUID).receipt().state())
                 .isEqualTo(CatalogReceipt.State.PENDING);
     }
 
@@ -121,7 +123,7 @@ class CatalogReceiptIntegrationTest {
 
     @Test void finalizesOnlyTheBoundReceiptAndNeverReversesATerminalResult() {
         var pending = service(CatalogReceiptIntegrationTest::available)
-                .accept(command("result", "Camera A"), "alice", NOW, UUID::randomUUID);
+                .accept(command("result", "Camera A"), "alice", NOW, UUID::randomUUID).receipt();
         UUID auction = jdbc.queryForObject("select auction_id from catalog_registration where registration_id=?", UUID.class, pending.registrationId());
         var store = new JdbcCatalogReceiptStore(dataSource, new ObjectMapper());
         assertThatThrownBy(() -> store.applyResult(new AuctionCreationEvent.Result(pending.registrationId(), pending.productId(), UUID.randomUUID(), null)))
@@ -133,6 +135,10 @@ class CatalogReceiptIntegrationTest {
                 .isInstanceOf(IllegalArgumentException.class);
         assertThat(store.find("alice", "result").orElseThrow().receipt())
                 .isEqualTo(new CatalogReceipt(pending.registrationId(), pending.productId(), CatalogReceipt.State.CREATED, auction, null));
+        var replay = service(key -> { throw new AssertionError("replay must not call storage"); })
+                .accept(command("result", "Camera A"), "alice", NOW.plusSeconds(9999), UUID::randomUUID);
+        assertThat(replay.legacyReplay()).isFalse();
+        assertThat(replay.receipt().state()).isEqualTo(CatalogReceipt.State.CREATED);
         assertThat(jdbc.queryForObject("select status from catalog_product where product_id=?", String.class, pending.productId()))
                 .isEqualTo("PUBLISHED");
     }

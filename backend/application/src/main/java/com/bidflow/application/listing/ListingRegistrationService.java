@@ -11,11 +11,7 @@ import com.bidflow.domain.listing.ListingAuctionRules;
 import com.bidflow.domain.listing.ProductDraft;
 import com.bidflow.domain.listing.ProductStatus;
 
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.time.Instant;
-import java.util.HexFormat;
 import java.util.List;
 import java.util.UUID;
 import java.util.stream.IntStream;
@@ -36,7 +32,7 @@ public final class ListingRegistrationService {
             IdentifierGenerator identifiers
     ) {
         WonAmount.require(command.startingPrice());
-        String payloadHash = payloadHash(command);
+        String payloadHash = LegacyListingFingerprint.hash(command);
         var existing = repository.findIdempotency(sellerId, command.idempotencyKey());
         if (existing.isPresent()) {
             if (!existing.get().payloadHash().equals(payloadHash)) {
@@ -75,16 +71,6 @@ public final class ListingRegistrationService {
         );
         repository.save(new NewListingRegistration(sellerId, command.idempotencyKey(), payloadHash, result, product, auction, images, outbox));
         return result;
-    }
-
-    private static String payloadHash(ListingRegistrationCommand command) {
-        String value = String.join("|", command.title().trim(), command.description().trim(), command.categoryId(), command.conditionGrade(),
-                Long.toString(command.startingPrice()), command.startsAt().toString(), command.endsAt().toString(), command.uploadIds().toString());
-        try {
-            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(value.getBytes(StandardCharsets.UTF_8)));
-        } catch (NoSuchAlgorithmException exception) {
-            throw new IllegalStateException(exception);
-        }
     }
 
     private static String listingPublishedPayload(UUID productId, String sellerId, ProductDraft product, Instant publishedAt) {
