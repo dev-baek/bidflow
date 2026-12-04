@@ -2,9 +2,14 @@ package com.bidflow.catalog;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.bidflow.adapters.persistence.JdbcPublicAuctionImageReader;
+import java.util.List;
+import java.util.UUID;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
@@ -36,7 +41,8 @@ class LegacyCatalogImportIntegrationTest {
                 values ('%s','%s','products/seller/object,with comma.jpg',3,now());
                 insert into listing_idempotency values ('seller','old-key','%s','%s','%s',now());
                 """.formatted(PRODUCT, AUCTION, PRODUCT, PHOTO, PRODUCT, HASH, PRODUCT, AUCTION));
-        for (String file : new String[] {"export-legacy.sql", "import-legacy.sql"}) {
+        for (String file : new String[] {"export-legacy.sql", "import-legacy.sql", "export-legacy-media-proof.sql",
+                "switch-legacy-media.sql", "restore-legacy-media.sql"}) {
             DB.copyFileToContainer(MountableFile.forClasspathResource(file), "/tmp/" + file);
         }
 
@@ -62,6 +68,8 @@ class LegacyCatalogImportIntegrationTest {
         assertThat(sql("bidflow", "select search_version from product")).isEqualTo("18");
         assertThat(sql("bidflow", "select count(*) from outbox_event")).isEqualTo("0");
 
+        verifyMediaSwitch(source, target);
+
         sql("bidflow_catalog", "update catalog_product set title='Drifted'");
         var drift = shell(restore + " < /tmp/catalog.csv");
         assertThat(drift.getExitCode()).isNotZero();
@@ -74,6 +82,56 @@ class LegacyCatalogImportIntegrationTest {
         assertThat(nativeRegistration.getExitCode()).isNotZero();
         assertThat(nativeRegistration.getStderr()).contains("requires legacy registrations only");
         assertThat(sql("bidflow_catalog", "select hash_version from catalog_registration")).isEqualTo("2");
+    }
+
+    private static void verifyMediaSwitch(String source, String target) throws Exception {
+        String export = target + " -f /tmp/export-legacy-media-proof.sql > /tmp/media.csv";
+        String apply = source + " -f /tmp/switch-legacy-media.sql < /tmp/media.csv";
+        String restore = source + " -f /tmp/restore-legacy-media.sql";
+        var jdbc = new JdbcTemplate(new DriverManagerDataSource(DB.getJdbcUrl(), DB.getUsername(), DB.getPassword()));
+        var reader = new JdbcPublicAuctionImageReader(jdbc);
+        UUID auction = UUID.fromString(AUCTION), photo = UUID.fromString(PHOTO);
+        UUID unlinked = UUID.randomUUID();
+        sql("bidflow", """
+                insert into auction (auction_id,product_id,seller_id,status,starting_price,current_price,
+                    starts_at,ends_at,created_at,updated_at)
+                select '%s',product_id,seller_id,'ENDED',starting_price,current_price,starts_at,ends_at,created_at,updated_at
+                from auction where auction_id='%s'
+                """.formatted(unlinked, auction));
+        assertThat(reader.findImageIds(auction)).contains(List.of(photo));
+        assertThat(shell(export).getExitCode()).isZero();
+        assertThat(shell(apply).getStderr()).contains("PAUSED");
+        sql("bidflow", "update legacy_listing_write_gate set phase='PAUSED'");
+
+        sql("bidflow_catalog", "update catalog_product_image set display_order=2");
+        assertThat(shell(export).getExitCode()).isZero();
+        var mismatch = shell(apply);
+        assertThat(mismatch.getExitCode()).isNotZero();
+        assertThat(mismatch.getStderr()).contains("legacy media proof mismatch");
+        assertThat(reader.findImageIds(auction)).contains(List.of(photo));
+        sql("bidflow_catalog", "update catalog_product_image set display_order=3");
+
+        assertThat(shell(export).getExitCode()).isZero();
+        for (int attempt = 0; attempt < 2; attempt++) {
+            var applied = shell(apply);
+            assertThat(applied.getExitCode()).as(applied.getStderr()).isZero();
+        }
+        assertThat(reader.isPublicCatalogAuction(auction)).isTrue();
+        assertThat(reader.findImageIds(auction)).isEmpty();
+        assertThat(reader.findThumbnailObjectKey(auction)).isEmpty();
+        assertThat(reader.isPublicCatalogAuction(unlinked)).isFalse();
+        assertThat(reader.findImageIds(unlinked)).contains(List.of(photo));
+        sql("bidflow", "update product set status='UNPUBLISHED'");
+        assertThat(reader.isPublicCatalogAuction(auction)).isFalse();
+        assertThat(reader.findImageIds(auction)).isEmpty();
+        sql("bidflow", "update product set status='PUBLISHED'");
+        assertThat(sql("bidflow", "select search_version from product")).isEqualTo("18");
+        assertThat(shell(restore).getExitCode()).isZero();
+        assertThat(reader.findImageIds(auction)).contains(List.of(photo));
+        assertThat(shell(apply).getExitCode()).isZero();
+        sql("bidflow", "update legacy_listing_write_gate set phase='RETIRED'");
+        assertThat(shell(restore).getStderr()).contains("PAUSED");
+        assertThat(reader.isPublicCatalogAuction(auction)).isTrue();
     }
 
     private static void migrate(String database, String path) {
