@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
 
 import com.bidflow.application.search.ProductSearchDocumentWriter;
+import com.bidflow.application.search.SearchIndexingService;
 import com.bidflow.searchquery.ProductSearchReader;
 import com.bidflow.searchquery.web.SearchController;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -40,5 +41,14 @@ class SearchConfigurationTest {
                         .hasSingleBean(ProductSearchDocumentWriter.class).hasSingleBean(SearchController.class);
             });
         }
+    }
+
+    @Test void independentAwsSearchDoesNotAssembleTheLegacyIndex() {
+        context.withPropertyValues("spring.profiles.active=verification,search-aws")
+                .withUserConfiguration(SearchIndexingKafkaListener.class, SearchReindexController.class)
+                .run(result -> assertThat(result).hasNotFailed()
+                        .doesNotHaveBean(ProductSearchReader.class).doesNotHaveBean(ProductSearchDocumentWriter.class)
+                        .doesNotHaveBean(SearchIndexingService.class).doesNotHaveBean(SearchIndexingKafkaListener.class)
+                        .doesNotHaveBean(SearchReindexController.class));
     }
 }
