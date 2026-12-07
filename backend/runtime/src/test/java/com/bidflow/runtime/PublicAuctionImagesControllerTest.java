@@ -1,11 +1,13 @@
 package com.bidflow.runtime;
 
 import static org.mockito.Mockito.*;
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 import com.bidflow.application.auction.PublicAuctionImageReader;
 import com.bidflow.application.auction.PublicAuctionImages;
+import com.bidflow.application.listing.CutoverProof;
 import com.bidflow.application.storage.ObjectStorage;
 import com.bidflow.application.storage.StoredObject;
 import com.bidflow.adapters.persistence.JdbcPublicAuctionImageReader;
@@ -13,10 +15,14 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.sun.net.httpserver.HttpServer;
 import java.net.InetSocketAddress;
 import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
@@ -94,7 +100,7 @@ class PublicAuctionImagesControllerTest {
             }
         });
         server.start();
-        var route = new LocalCatalogImages(ownership, new ObjectMapper(), server.getAddress().getPort());
+        var route = new CatalogImagesRoute(ownership, new ObjectMapper(), server.getAddress().getPort());
         var mvc = MockMvcBuilders.standaloneSetup(
                 new PublicAuctionImagesController(new PublicAuctionImages(reader, storage), Optional.of(route))).build();
         try {
@@ -127,5 +133,55 @@ class PublicAuctionImagesControllerTest {
                     .andExpect(header().doesNotExist("Location"));
         }
         verifyNoInteractions(storage);
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void awsCatalogPhotosUseInternalProofAndOnlyRedirectToTheExpectedBucket() throws Exception {
+        var ownership = mock(JdbcPublicAuctionImageReader.class);
+        var client = mock(HttpClient.class);
+        var reply = (HttpResponse<byte[]>) mock(HttpResponse.class);
+        var forwarded = new AtomicReference<HttpRequest>();
+        when(client.sendAsync(any(HttpRequest.class), org.mockito.ArgumentMatchers.<HttpResponse.BodyHandler<byte[]>>any()))
+                .thenAnswer(invocation -> {
+                    forwarded.set(invocation.getArgument(0));
+                    return CompletableFuture.completedFuture(reply);
+                });
+        String origin = "https://catalog.internal.example";
+        String proof = "ab".repeat(32);
+        String bucketHost = "bidflow-verification-123456789012-images.s3.ap-northeast-1.amazonaws.com";
+        String object = "/products/seller/" + imageId;
+        String signedUrl = "https://" + bucketHost + object + "?signed=fixture";
+        var destination = new CatalogRegistrationRoute.Destination(URI.create(origin), new CutoverProof(proof),
+                new CutoverProof("cd".repeat(32)), bucketHost);
+        try (var route = new CatalogImagesRoute(ownership, new ObjectMapper(), destination, client)) {
+            var mvc = MockMvcBuilders.standaloneSetup(
+                    new PublicAuctionImagesController(new PublicAuctionImages(reader, storage), Optional.of(route))).build();
+            mvc.perform(get(path + "/thumbnail")).andExpect(status().isNotFound());
+            verifyNoInteractions(client);
+            when(ownership.isPublicCatalogAuction(auctionId)).thenReturn(true);
+            when(reply.statusCode()).thenReturn(200);
+            when(reply.body()).thenReturn(("{\"signedUrl\":\"" + signedUrl + "\"}").getBytes(StandardCharsets.UTF_8));
+            mvc.perform(get(path + "/thumbnail").param("source", "ignored").header("Authorization", "Bearer untrusted")
+                            .header(CutoverProof.HEADER, "ignored"))
+                    .andExpect(status().isTemporaryRedirect()).andExpect(header().string("Location", signedUrl))
+                    .andExpect(header().string("Cache-Control", "no-store"));
+            var request = forwarded.get();
+            assertThat(request.uri().toString()).isEqualTo(origin + "/internal/v1/auctions/" + auctionId + "/images/thumbnail");
+            assertThat(request.headers().allValues(CutoverProof.HEADER)).containsExactly(proof);
+            assertThat(request.headers().firstValue("Authorization")).isEmpty();
+
+            for (String rejected : List.of("https://untrusted.example" + object + "?signed=fixture",
+                    "https://" + bucketHost + "/unrelated/file?signed=fixture", "https://" + bucketHost + object)) {
+                when(reply.body()).thenReturn(("{\"signedUrl\":\"" + rejected + "\"}").getBytes(StandardCharsets.UTF_8));
+                mvc.perform(get(path + "/" + imageId)).andExpect(status().isServiceUnavailable())
+                        .andExpect(header().doesNotExist("Location"));
+            }
+            when(reply.statusCode()).thenReturn(503);
+            mvc.perform(get(path)).andExpect(status().isServiceUnavailable());
+            when(reply.statusCode()).thenReturn(404);
+            mvc.perform(get(path)).andExpect(status().isNotFound());
+            verifyNoInteractions(storage);
+        }
     }
 }

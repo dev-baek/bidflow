@@ -22,10 +22,16 @@ class AuctionDetailConfiguration {
     }
 
     @Bean
-    @Profile("local & catalog-creation & !verification & !msk")
-    LocalCatalogImages localCatalogImages(JdbcTemplate jdbc, ObjectMapper mapper,
+    @Profile("local & catalog-creation & !verification & !msk & !catalog-aws")
+    CatalogImagesRoute localCatalogImages(JdbcTemplate jdbc, ObjectMapper mapper,
                                          @Value("${bidflow.catalog.images-port:8082}") int port) {
-        return new LocalCatalogImages(new JdbcPublicAuctionImageReader(jdbc), mapper, port);
+        return new CatalogImagesRoute(new JdbcPublicAuctionImageReader(jdbc), mapper, port);
+    }
+
+    @Bean
+    @Profile("catalog-aws")
+    CatalogImagesRoute awsCatalogImages(JdbcTemplate jdbc, ObjectMapper mapper, CatalogRegistrationRoute registration) {
+        return new CatalogImagesRoute(new JdbcPublicAuctionImageReader(jdbc), mapper, registration.destination());
     }
 
     @Bean

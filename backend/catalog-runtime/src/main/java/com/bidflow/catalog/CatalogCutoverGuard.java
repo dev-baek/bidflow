@@ -11,34 +11,54 @@ import java.time.Duration;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
-import org.springframework.beans.factory.annotation.Value;
+import org.springframework.core.env.Environment;
 import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Component;
 
 @Component
-@Profile("catalog-cutover")
+@Profile({"catalog-cutover", "catalog-aws"})
 final class CatalogCutoverGuard implements AutoCloseable {
     private static final Duration TIMEOUT = Duration.ofSeconds(1);
     private final CutoverProof proof;
     private final HttpClient client;
     private final HttpRequest check;
+    private final boolean aws;
 
-    CatalogCutoverGuard(@Value("${bidflow.catalog.cutover-secret:}") String secret,
-                        @Value("${bidflow.catalog.auction-port:8080}") int port) {
-        proof = new CutoverProof(secret);
-        if (port < 1 || port > 65_535) throw new IllegalArgumentException("Invalid local Auction port");
-        check = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + CutoverProof.RETIREMENT_PATH))
-                .timeout(TIMEOUT).header(CutoverProof.HEADER, proof.outbound()).GET().build();
+    CatalogCutoverGuard(Environment env) {
+        aws = env.matchesProfiles("catalog-aws");
+        CutoverProof retirementProof;
+        URI origin;
+        if (aws) {
+            if (!env.matchesProfiles("verification") || env.matchesProfiles("local", "local-catalog", "e2e", "catalog-cutover")) {
+                throw new IllegalArgumentException("AWS Catalog requires verification without local profiles");
+            }
+            origin = CutoverProof.httpsOrigin(env.getProperty("bidflow.catalog.aws-auction-origin", ""));
+            proof = new CutoverProof(env.getProperty("bidflow.catalog.aws-registration-proof", ""));
+            retirementProof = new CutoverProof(env.getProperty("bidflow.catalog.aws-retirement-proof", ""));
+            if (proof.outbound().equals(retirementProof.outbound())) {
+                throw new IllegalArgumentException("AWS Catalog proofs must differ");
+            }
+        } else {
+            proof = new CutoverProof(env.getProperty("bidflow.catalog.cutover-secret", ""));
+            retirementProof = proof;
+            int port = env.getProperty("bidflow.catalog.auction-port", Integer.class, 8080);
+            if (port < 1 || port > 65_535) throw new IllegalArgumentException("Invalid local Auction port");
+            origin = URI.create("http://127.0.0.1:" + port);
+        }
+        check = HttpRequest.newBuilder(origin.resolve(CutoverProof.RETIREMENT_PATH))
+                .timeout(TIMEOUT).header(CutoverProof.HEADER, retirementProof.outbound()).GET().build();
         client = HttpClient.newBuilder().connectTimeout(TIMEOUT).proxy(HttpClient.Builder.NO_PROXY)
                 .followRedirects(HttpClient.Redirect.NEVER).build();
     }
+
+    boolean aws() { return aws; }
 
     void require(HttpServletRequest request, boolean write) {
         if (!proof.matches(request.getHeaders(CutoverProof.HEADER))) {
             throw new ListingRegistrationUnavailableException(null);
         }
         if (!write) return;
-        var pending = client.sendAsync(check, HttpResponse.BodyHandlers.discarding());
+        var pending = client.sendAsync(retirementRequest(), HttpResponse.BodyHandlers.discarding());
         try {
             if (pending.get(TIMEOUT.toMillis(), TimeUnit.MILLISECONDS).statusCode() != 204) {
                 throw new ListingRegistrationUnavailableException(null);
@@ -52,6 +72,8 @@ final class CatalogCutoverGuard implements AutoCloseable {
             pending.cancel(true);
         }
     }
+
+    HttpRequest retirementRequest() { return check; }
 
     @Override public void close() { client.shutdownNow(); }
 }
