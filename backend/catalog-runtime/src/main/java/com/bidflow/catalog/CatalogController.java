@@ -86,9 +86,13 @@ class CatalogController {
                 .orElseGet(() -> ResponseEntity.status(HttpStatus.NOT_FOUND).cacheControl(CacheControl.noStore()).build());
     }
 
-    private static String actor(HttpServletRequest request) {
+    private String actor(HttpServletRequest request) {
         String value = request.getHeader("X-Actor-Id");
         if (value == null || !LOCAL_ACTOR.matcher(value).matches()) throw new ResponseStatusException(HttpStatus.UNAUTHORIZED);
+        if (guard.filter(CatalogCutoverGuard::aws).isPresent()
+                && java.util.Collections.list(request.getHeaders("X-Actor-Id")).size() != 1) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED);
+        }
         return value;
     }
 

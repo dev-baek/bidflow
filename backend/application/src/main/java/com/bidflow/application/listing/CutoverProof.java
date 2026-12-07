@@ -1,5 +1,6 @@
 package com.bidflow.application.listing;
 
+import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.Enumeration;
@@ -19,6 +20,22 @@ public final class CutoverProof {
     }
 
     public String outbound() { return secret; }
+
+    public static URI httpsOrigin(String value) {
+        URI origin;
+        try {
+            origin = URI.create(value);
+        } catch (IllegalArgumentException invalid) {
+            throw new IllegalArgumentException("Invalid Catalog cutover HTTPS origin");
+        }
+        String host = origin.getHost();
+        if (!"https".equals(origin.getScheme()) || host == null || !host.contains(".") || host.matches("[0-9.]+")
+                || origin.getRawUserInfo() != null || origin.getRawQuery() != null || origin.getRawFragment() != null
+                || !"".equals(origin.getRawPath()) || (origin.getPort() != -1 && origin.getPort() != 443)) {
+            throw new IllegalArgumentException("Catalog cutover requires a fixed HTTPS DNS origin");
+        }
+        return origin;
+    }
 
     public boolean matches(Enumeration<String> headers) {
         if (headers == null || !headers.hasMoreElements()) return false;

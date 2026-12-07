@@ -38,3 +38,9 @@ Catalog나 내부 퇴역 확인에 실패하면 새 등록은 `503`과 `no-store
 - `bidflow.catalog.aws-origin`: 경로·쿼리 없는 고정 HTTPS 호스트(기본 포트 또는 443).
 - `bidflow.catalog.aws-registration-proof` / `bidflow.catalog.aws-retirement-proof`: 서로 다른 검증 전용 내부 비밀값. 브라우저에는 전달하지 않는다.
 - `bidflow.catalog.aws-images-bucket`: 기존 도쿄 검증 전용 이미지 버킷 이름. Auction은 Catalog의 업로드 응답이 같은 버킷·같은 객체이며 기존 조건부 PUT 헤더를 요구하는지 확인한다.
+
+### Catalog 수신 및 공개 사진 연결 (2단계)
+
+- Catalog의 `bidflow.catalog.aws-auction-origin`은 경로 없는 사설 HTTPS 호스트다. 양쪽에 같은 등록/퇴역 비밀값 쌍을 각각 주입한다. Catalog는 등록/사진/상태 요청에서 등록용 값만 확인하고, 새 쓰기 전 퇴역 확인 요청에만 반대 방향 값을 보낸다. 사진·상태 읽기는 퇴역 확인을 호출하지 않는다.
+- Auction은 공개 상태인 Catalog 소유 경매만 내부 사진 API에 전달한다. 응답이 같은 이미지 버킷과 상품 사진 객체 경로를 가리킬 때만 리다이렉트한다. Catalog 실패나 응답 불일치를 레거시 사진 조회로 바꾸지 않는다.
+- 이 단계는 수신/사진 경계만 구현한다. Catalog 런타임은 아직 로컬 전용 시작 가드를 유지하고, 실제 AWS 실행용 DB·저장소 부팅과 #522의 이벤트 준비가 끝나기 전까지 분리 프로필을 배포하지 않는다.

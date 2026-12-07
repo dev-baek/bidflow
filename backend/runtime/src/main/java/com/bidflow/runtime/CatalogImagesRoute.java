@@ -1,6 +1,7 @@
 package com.bidflow.runtime;
 
 import com.bidflow.adapters.persistence.JdbcPublicAuctionImageReader;
+import com.bidflow.application.listing.CutoverProof;
 import com.fasterxml.jackson.core.JsonParser;
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -20,20 +21,44 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 
-final class LocalCatalogImages implements AutoCloseable {
+final class CatalogImagesRoute implements AutoCloseable {
     private static final Duration TIMEOUT = Duration.ofSeconds(2);
     private final JdbcPublicAuctionImageReader ownership;
     private final ObjectReader json;
     private final String root;
-    private final HttpClient http = HttpClient.newBuilder().connectTimeout(TIMEOUT)
-            .proxy(HttpClient.Builder.NO_PROXY).followRedirects(HttpClient.Redirect.NEVER).build();
+    private final HttpClient http;
+    private final CatalogRegistrationRoute.Destination aws;
 
-    LocalCatalogImages(JdbcPublicAuctionImageReader ownership, ObjectMapper mapper, int port) {
-        if (port < 1 || port > 65_535) throw new IllegalArgumentException("Invalid local Catalog port");
+    CatalogImagesRoute(JdbcPublicAuctionImageReader ownership, ObjectMapper mapper, int port) {
+        this(ownership, mapper, localOrigin(port), null, client());
+    }
+
+    CatalogImagesRoute(JdbcPublicAuctionImageReader ownership, ObjectMapper mapper, CatalogRegistrationRoute.Destination aws) {
+        this(ownership, mapper, aws, client());
+    }
+
+    CatalogImagesRoute(JdbcPublicAuctionImageReader ownership, ObjectMapper mapper, CatalogRegistrationRoute.Destination aws, HttpClient http) {
+        this(ownership, mapper, aws.origin(), aws, http);
+    }
+
+    private CatalogImagesRoute(JdbcPublicAuctionImageReader ownership, ObjectMapper mapper, URI origin,
+                               CatalogRegistrationRoute.Destination aws, HttpClient http) {
         this.ownership = ownership;
+        this.http = http;
+        this.aws = aws;
         json = mapper.readerFor(JsonNode.class).with(JsonParser.Feature.STRICT_DUPLICATE_DETECTION)
                 .with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
-        root = "http://127.0.0.1:" + port + "/internal/v1/auctions/";
+        root = origin + "/internal/v1/auctions/";
+    }
+
+    private static URI localOrigin(int port) {
+        if (port < 1 || port > 65_535) throw new IllegalArgumentException("Invalid local Catalog port");
+        return URI.create("http://127.0.0.1:" + port);
+    }
+
+    private static HttpClient client() {
+        return HttpClient.newBuilder().connectTimeout(TIMEOUT)
+                .proxy(HttpClient.Builder.NO_PROXY).followRedirects(HttpClient.Redirect.NEVER).build();
     }
 
     boolean serves(UUID auctionId) { return ownership.isPublicCatalogAuction(auctionId); }
@@ -41,21 +66,22 @@ final class LocalCatalogImages implements AutoCloseable {
     @Override public void close() { http.shutdownNow(); }
 
     Optional<List<UUID>> list(UUID auctionId) {
-        return get(auctionId, "", "imageIds").map(LocalCatalogImages::imageIds);
+        return get(auctionId, "", "imageIds").map(CatalogImagesRoute::imageIds);
     }
 
     Optional<URI> read(UUID auctionId, UUID imageId) {
-        return get(auctionId, "/" + imageId, "signedUrl").map(LocalCatalogImages::signedUrl);
+        return get(auctionId, "/" + imageId, "signedUrl").map(this::signedUrl);
     }
 
     Optional<URI> thumbnail(UUID auctionId) {
-        return get(auctionId, "/thumbnail", "signedUrl").map(LocalCatalogImages::signedUrl);
+        return get(auctionId, "/thumbnail", "signedUrl").map(this::signedUrl);
     }
 
     private Optional<JsonNode> get(UUID auctionId, String suffix, String field) {
         var request = HttpRequest.newBuilder(URI.create(root + auctionId + "/images" + suffix))
-                .timeout(TIMEOUT).header("Accept", "application/json").GET().build();
-        var pending = http.sendAsync(request, info -> info.statusCode() == 200
+                .timeout(TIMEOUT).header("Accept", "application/json").GET();
+        if (aws != null) request.header(CutoverProof.HEADER, aws.registrationProof().outbound());
+        var pending = http.sendAsync(request.build(), info -> info.statusCode() == 200
                 ? new BoundedHttpBody() : HttpResponse.BodySubscribers.replacing(new byte[0]));
         try {
             var result = pending.get(TIMEOUT.toMillis(), TimeUnit.MILLISECONDS);
@@ -90,10 +116,17 @@ final class LocalCatalogImages implements AutoCloseable {
         return List.copyOf(result);
     }
 
-    private static URI signedUrl(JsonNode node) {
+    private URI signedUrl(JsonNode node) {
         if (!node.isTextual()) throw new Unavailable();
         try {
             URI url = URI.create(node.textValue());
+            if (aws != null) {
+                if (!aws.allowsAwsImageUrl(url) || !url.getPath().matches(
+                        "/products/[A-Za-z0-9][A-Za-z0-9._@-]{0,127}/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")) {
+                    throw new Unavailable();
+                }
+                return url;
+            }
             if (!"http".equals(url.getScheme()) || !"127.0.0.1".equals(url.getHost())
                     || url.getPort() < 1 || url.getPort() > 65_535 || url.getRawUserInfo() != null
                     || url.getRawFragment() != null) throw new Unavailable();

@@ -1,6 +1,9 @@
 package com.bidflow.catalog;
 
+import com.bidflow.application.listing.ListingRegistrationUnavailableException;
+import jakarta.servlet.http.HttpServletRequest;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 import org.springframework.http.CacheControl;
 import org.springframework.http.HttpStatus;
@@ -15,24 +18,40 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/internal/v1/auctions/{auctionId}/images")
 class CatalogImagesController {
     private final JdbcCatalogImages images;
+    private final Optional<CatalogCutoverGuard> guard;
 
-    CatalogImagesController(JdbcCatalogImages images) { this.images = images; }
+    CatalogImagesController(JdbcCatalogImages images, Optional<CatalogCutoverGuard> guard) {
+        this.images = images;
+        this.guard = guard.filter(CatalogCutoverGuard::aws);
+    }
 
     @GetMapping
-    ResponseEntity<ImageList> list(@PathVariable UUID auctionId) {
+    ResponseEntity<ImageList> list(@PathVariable UUID auctionId, HttpServletRequest request) {
+        requireCaller(request);
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(new ImageList(images.imageIds(auctionId)));
     }
 
     @GetMapping("/{imageId}")
-    ResponseEntity<SignedImage> image(@PathVariable UUID auctionId, @PathVariable UUID imageId) {
+    ResponseEntity<SignedImage> image(@PathVariable UUID auctionId, @PathVariable UUID imageId, HttpServletRequest request) {
+        requireCaller(request);
         return images.signedUrl(auctionId, imageId).map(this::signed)
                 .orElseGet(() -> ResponseEntity.status(HttpStatus.NOT_FOUND).cacheControl(CacheControl.noStore()).build());
     }
 
     @GetMapping("/thumbnail")
-    ResponseEntity<SignedImage> thumbnail(@PathVariable UUID auctionId) {
+    ResponseEntity<SignedImage> thumbnail(@PathVariable UUID auctionId, HttpServletRequest request) {
+        requireCaller(request);
         return images.thumbnail(auctionId).map(this::signed)
                 .orElseGet(() -> ResponseEntity.status(HttpStatus.NOT_FOUND).cacheControl(CacheControl.noStore()).build());
+    }
+
+    private void requireCaller(HttpServletRequest request) {
+        guard.ifPresent(gate -> gate.require(request, false));
+    }
+
+    @ExceptionHandler(ListingRegistrationUnavailableException.class)
+    ResponseEntity<Void> callerUnavailable() {
+        return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).cacheControl(CacheControl.noStore()).build();
     }
 
     @ExceptionHandler(JdbcCatalogImages.Unavailable.class)

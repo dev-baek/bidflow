@@ -90,18 +90,7 @@ class CatalogRegistrationRoute implements HandlerInterceptor, WebMvcConfigurer, 
         if (!env.matchesProfiles("verification") || env.matchesProfiles("local", "local-catalog", "e2e", "catalog-cutover") || !cognito) {
             throw new IllegalArgumentException("AWS Catalog registration requires verification and Cognito without local profiles");
         }
-        URI origin;
-        try {
-            origin = URI.create(env.getProperty("bidflow.catalog.aws-origin", ""));
-        } catch (IllegalArgumentException invalid) {
-            throw new IllegalArgumentException("Invalid AWS Catalog origin");
-        }
-        String host = origin.getHost();
-        if (!"https".equals(origin.getScheme()) || host == null || !host.contains(".") || host.matches("[0-9.]+")
-                || origin.getRawUserInfo() != null || origin.getRawQuery() != null || origin.getRawFragment() != null
-                || !"".equals(origin.getRawPath()) || !standardHttpsPort(origin)) {
-            throw new IllegalArgumentException("AWS Catalog requires a fixed HTTPS DNS origin");
-        }
+        URI origin = CutoverProof.httpsOrigin(env.getProperty("bidflow.catalog.aws-origin", ""));
         var forward = new CutoverProof(env.getProperty("bidflow.catalog.aws-registration-proof", ""));
         var reverse = new CutoverProof(env.getProperty("bidflow.catalog.aws-retirement-proof", ""));
         if (forward.outbound().equals(reverse.outbound())) throw new IllegalArgumentException("AWS Catalog proofs must differ");
@@ -114,7 +103,14 @@ class CatalogRegistrationRoute implements HandlerInterceptor, WebMvcConfigurer, 
 
     record Destination(URI origin, CutoverProof registrationProof, CutoverProof retirementProof, String imageHost) {
         boolean aws() { return imageHost != null; }
+        boolean allowsAwsImageUrl(URI url) {
+            return "https".equals(url.getScheme()) && imageHost.equals(url.getHost()) && standardHttpsPort(url)
+                    && url.getRawUserInfo() == null && url.getRawFragment() == null
+                    && url.getRawQuery() != null && !url.getRawQuery().isBlank();
+        }
     }
+
+    Destination destination() { return destination; }
 
     private static HttpClient httpClient() {
         return HttpClient.newBuilder().connectTimeout(TIMEOUT).proxy(HttpClient.Builder.NO_PROXY)
@@ -239,10 +235,8 @@ class CatalogRegistrationRoute implements HandlerInterceptor, WebMvcConfigurer, 
             URI url = URI.create(node.path("uploadUrl").asText());
             if (url.getRawUserInfo() != null || url.getRawFragment() != null) return false;
             if (destination.aws()) {
-                return "*".equals(headers.path("If-None-Match").asText())
-                        && "https".equals(url.getScheme()) && destination.imageHost().equals(url.getHost())
-                        && standardHttpsPort(url) && ("/" + node.get("objectKey").asText()).equals(url.getPath())
-                        && url.getRawQuery() != null && !url.getRawQuery().isBlank();
+                return "*".equals(headers.path("If-None-Match").asText()) && destination.allowsAwsImageUrl(url)
+                        && ("/" + node.get("objectKey").asText()).equals(url.getPath());
             }
             return "http".equals(url.getScheme()) && "127.0.0.1".equals(url.getHost())
                     && url.getPort() > 0 && url.getPort() <= 65_535;
