@@ -8,13 +8,72 @@ const sold = { ...detail, status: "ENDED", outcome: "SOLD", finalPrice: 21_000 }
 const outcomePath = "/api/v1/me/auctions/auction-1/outcome";
 const baseProps = { auctionId: detail.auctionId, apiBaseUrl: "http://api", wsBaseUrl: "ws://api" };
 
+const { subscribe } = vi.hoisted(() => ({
+  subscribe: vi.fn<typeof import("../../features/auction-realtime/auction-realtime-client").subscribeAuctionUpdates>(() => () => {}),
+}));
 vi.mock("../../features/auction-realtime/auction-realtime-client", () => ({
-  subscribeAuctionUpdates: () => () => {},
+  subscribeAuctionUpdates: subscribe,
 }));
 
-afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+afterEach(() => { cleanup(); vi.restoreAllMocks(); subscribe.mockClear(); vi.useRealTimers(); vi.unstubAllGlobals(); });
 
 describe("AuctionDetailPage", () => {
+  it.each(["2020-01-01", "2040-01-01"])("uses the same server countdown with wall clock %s", async (clock) => {
+    vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval", "performance"] });
+    vi.setSystemTime(new Date(clock));
+    const get = vi.fn().mockResolvedValue({ ...detail, serverTime: "2030-01-01T11:58:20Z" });
+    render(<AuctionDetailPage {...baseProps} client={{ get, post: vi.fn() }} />);
+    await act(async () => {});
+    expect(screen.getByText("남은 시간 1분")).toBeVisible();
+    vi.setSystemTime(new Date("2050-01-01"));
+    act(() => vi.advanceTimersByTime(60_000));
+    expect(screen.getByText("남은 시간 1분 미만")).toBeVisible();
+    act(() => vi.advanceTimersByTime(40_000));
+    expect(screen.getByText("마감 시각 지남")).toBeVisible();
+    expect(screen.getByText("진행 중")).toBeVisible();
+    expect(screen.queryByRole("heading", { name: "공개 경매 결과" })).not.toBeInTheDocument();
+    expect(get).toHaveBeenCalledTimes(1);
+
+    get.mockResolvedValueOnce({ ...sold, auctionVersion: 3, serverTime: detail.endsAt });
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "상태 다시 확인" })); });
+    expect(screen.getByText("낙찰 · 21,000원")).toBeVisible();
+    expect(screen.queryByText("마감 시각 지남")).not.toBeInTheDocument();
+  });
+
+  it("retains the UTC deadline when the initial server clock is unavailable", async () => {
+    const get = vi.fn().mockResolvedValue({ ...detail, serverTime: "not a timestamp" });
+    render(<AuctionDetailPage {...baseProps} client={{ get, post: vi.fn() }} />);
+    expect(await screen.findByText("남은 시간 확인 불가")).toBeVisible();
+    expect(screen.getByText(/2030/).closest("time")).toHaveAttribute("datetime", detail.endsAt);
+  });
+
+  it("refreshes on reconnection and tab return without accepting a superseded response", async () => {
+    const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+    let resolveDelayed!: (value: unknown) => void;
+    const first = { ...detail, status: "SCHEDULED", serverTime: "2030-01-01T11:58:20Z" };
+    const extended = { ...detail, endsAt: "2030-01-01T12:05:00Z", auctionVersion: 3, serverTime: "2030-01-01T11:59:30Z" };
+    const get = vi.fn().mockResolvedValueOnce(first)
+      .mockReturnValueOnce(new Promise(resolve => { resolveDelayed = resolve; })).mockResolvedValueOnce(extended)
+      .mockRejectedValueOnce(new ApiError(503));
+    render(<AuctionDetailPage {...baseProps} localActorId="bidder-a" client={{ get, post: vi.fn() }} />);
+    expect(await screen.findByText("남은 시간 1분")).toBeVisible();
+    expect(screen.getByText("시작 전")).toBeVisible();
+    const reloadFromSocket = subscribe.mock.calls[0]![3];
+    act(reloadFromSocket);
+    visibility.mockReturnValue("hidden");
+    fireEvent(document, new Event("visibilitychange"));
+    expect(get).toHaveBeenCalledTimes(2);
+    visibility.mockReturnValue("visible");
+    fireEvent(document, new Event("visibilitychange"));
+    expect(await screen.findByText("남은 시간 5분")).toBeVisible();
+
+    await act(async () => { resolveDelayed({ ...extended, auctionVersion: 4, serverTime: "2030-01-01T12:05:00Z" }); });
+    expect(screen.getByText("남은 시간 5분")).toBeVisible();
+    act(reloadFromSocket);
+    expect(await screen.findByRole("alert")).toHaveTextContent("이전 조회 결과를 표시합니다.");
+    expect(screen.getByText("남은 시간 5분")).toBeVisible();
+  });
+
   it("renders ordered public photos and falls back for an individual missing photo", async () => {
     const get = vi.fn()
       .mockResolvedValueOnce({ ...detail, hasThumbnail: true })
