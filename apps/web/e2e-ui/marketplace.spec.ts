@@ -54,11 +54,13 @@ async function fixture(page: Page) {
       return route.fulfill({ json: { items: q === "빈 결과" ? [] : [auction], nextCursor: null } });
     }
     const matchedAuction = comparisonAuctions.find(item => url.pathname === `/api/v1/auctions/${item.auctionId}`);
-    if (matchedAuction) return route.fulfill({ json: matchedAuction });
+    if (matchedAuction) return route.fulfill({ json: { ...matchedAuction, serverTime: "2026-12-01T12:11:30Z" } });
     if (/^\/api\/v1\/auctions\/camera-\d+\/images\/thumbnail$/.test(url.pathname)) {
       return route.fulfill({ contentType: auctionPhoto.mimeType, body: auctionPhoto.buffer });
     }
-    if (url.pathname === "/api/v1/auctions/test-camera") return route.fulfill({ json: auction });
+    if (url.pathname === "/api/v1/auctions/test-camera") {
+      return route.fulfill({ json: { ...auction, serverTime: "2026-12-01T12:11:30Z" } });
+    }
     if (url.pathname === "/api/v1/auctions/test-camera/images") return route.fulfill({ json: { imageIds: ["front", "back"] } });
     if (/^\/api\/v1\/auctions\/test-camera\/images\/(thumbnail|front|back)$/.test(url.pathname)) {
       return route.fulfill({ contentType: auctionPhoto.mimeType, body: auctionPhoto.buffer });

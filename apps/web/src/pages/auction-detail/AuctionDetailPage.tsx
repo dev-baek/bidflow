@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { ApiError, createApiClient, createProtectedApiClient, joinApiUrl, type AccessTokenSource, type ApiClient } from "../../shared/api/api-client";
-import { auctionDetailReducer, createAuctionDetailState, type AuctionDetail } from "../../features/auction-detail/auction-detail-state";
+import { auctionDetailReducer, createAuctionDetailState, estimatedServerTime, type AuctionDetail, type AuctionTimeAnchor } from "../../features/auction-detail/auction-detail-state";
 import { BidRequestForm } from "./BidRequestForm";
 import { PrivateAuctionOutcome } from "./PrivateAuctionOutcome";
 import { subscribeAuctionUpdates, type BidResultMessage } from "../../features/auction-realtime/auction-realtime-client";
@@ -43,7 +43,8 @@ function AuctionDetailContent({ auctionId, apiBaseUrl, wsBaseUrl, client, localA
     resolvedClient.get<AuctionDetail>(`/api/v1/auctions/${encodeURIComponent(auctionId)}`)
       .then((detail) => {
         if (request.current !== sequence) return;
-        dispatch(detail.auctionId === auctionId ? { type: "SNAPSHOT_LOADED", detail } : { type: "LOAD_FAILED" });
+        dispatch(detail.auctionId === auctionId
+          ? { type: "SNAPSHOT_LOADED", detail, receivedAt: performance.now() } : { type: "LOAD_FAILED" });
       })
       .catch((error: unknown) => {
         if (request.current !== sequence) return;
@@ -53,7 +54,12 @@ function AuctionDetailContent({ auctionId, apiBaseUrl, wsBaseUrl, client, localA
 
   useEffect(() => {
     load();
-    return () => { request.current += 1; };
+    const refreshVisible = () => { if (document.visibilityState === "visible") load(); };
+    document.addEventListener("visibilitychange", refreshVisible);
+    return () => {
+      request.current += 1;
+      document.removeEventListener("visibilitychange", refreshVisible);
+    };
   }, [load]);
   useEffect(() => {
     setReconnecting(false);
@@ -88,7 +94,10 @@ function AuctionDetailContent({ auctionId, apiBaseUrl, wsBaseUrl, client, localA
         <dl className="auction-summary">
           <div><dt>현재가</dt><dd className="auction-detail__price">{detail.currentPrice.toLocaleString("ko-KR")}원</dd></div>
           <div className="auction-summary__status"><dt>경매 상태</dt><dd data-auction-status={detail.status}><Badge tone={status?.tone}>{status?.text ?? "상태 확인 불가"}</Badge></dd></div>
-          <div className="auction-summary__deadline"><dt>마감 시각</dt><dd><AuctionDeadline endsAt={detail.endsAt} showRemaining={detail.status === "ACTIVE" || detail.status === "SCHEDULED"} /></dd></div>
+          <div className="auction-summary__deadline"><dt>마감 시각</dt><dd>
+            <AuctionDeadline endsAt={detail.endsAt} anchor={state.timeAnchor}
+              showRemaining={detail.status === "ACTIVE" || detail.status === "SCHEDULED"} onRefresh={load} />
+          </dd></div>
         </dl>
         {credential && reconnecting && <StatusMessage kind="warning">실시간 연결을 다시 시도하고 있어요.</StatusMessage>}
         {state.refreshFailed && <div className="auction-detail-message">
@@ -116,18 +125,24 @@ function AuctionDetailContent({ auctionId, apiBaseUrl, wsBaseUrl, client, localA
   </section></PageLayout>;
 }
 
-function AuctionDeadline({ endsAt, showRemaining }: Readonly<{ endsAt: string; showRemaining: boolean }>) {
-  const [now, setNow] = useState(Date.now);
-  useEffect(() => {
-    if (!showRemaining) return;
-    const timer = window.setInterval(() => setNow(Date.now()), 30_000);
-    return () => window.clearInterval(timer);
-  }, [showRemaining]);
+function AuctionDeadline({ endsAt, anchor, showRemaining, onRefresh }: Readonly<{
+  endsAt: string; anchor?: AuctionTimeAnchor; showRemaining: boolean; onRefresh(): void;
+}>) {
+  const [monotonicNow, setMonotonicNow] = useState(() => performance.now());
   const deadline = Date.parse(endsAt);
-  const remaining = showRemaining ? remainingTime(deadline, now) : undefined;
+  const now = anchor ? estimatedServerTime(anchor, monotonicNow) : undefined;
+  const elapsed = showRemaining && now !== undefined && deadline <= now;
+  const ticking = showRemaining && Number.isFinite(deadline) && !!anchor && !elapsed;
+  useEffect(() => {
+    if (!ticking) return;
+    const timer = window.setInterval(() => setMonotonicNow(performance.now()), 1_000);
+    return () => window.clearInterval(timer);
+  }, [ticking]);
+  const remaining = now === undefined ? undefined : remainingTime(deadline, now);
   return <>
-    {remaining && <strong>{deadline > now ? `남은 시간 ${remaining}` : remaining}</strong>}
+    {showRemaining && <strong>{elapsed ? remaining : remaining ? `남은 시간 ${remaining}` : "남은 시간 확인 불가"}</strong>}
     {Number.isFinite(deadline) ? <time dateTime={endsAt}>{deadlineFormat.format(deadline)} UTC</time> : <span>마감 시각 확인 불가</span>}
+    {elapsed && <Button variant="secondary" size="sm" onClick={onRefresh}>상태 다시 확인</Button>}
   </>;
 }
 
