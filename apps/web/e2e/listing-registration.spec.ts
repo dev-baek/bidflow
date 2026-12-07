@@ -626,7 +626,7 @@ async function registerAuction(page: Page, sellerId: string, title = "e2e-camera
 
   await expect(page.getByText("업로드 완료")).toBeVisible();
   await page.getByRole("button", { name: "상품 등록" }).click();
-  await expect(page.getByRole("status")).toHaveText("상품을 등록했어요.");
+  await expect(page.getByRole("status")).toHaveText("경매가 생성됐어요.");
   const detailLink = page.getByRole("link", { name: "경매 상세 보기" });
   await expect(detailLink).toHaveAttribute("href", /^\/auctions\/[0-9a-f-]{36}$/);
   const auctionId = (await detailLink.getAttribute("href"))!.split("/").at(-1)!;

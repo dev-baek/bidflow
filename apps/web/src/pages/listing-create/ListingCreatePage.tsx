@@ -10,7 +10,8 @@ import {
   validateListingDraft,
   validatePhotoSelection,
 } from "../../features/listing-form/listing-form-state";
-import { ApiError, createApiClient, createProtectedApiClient, type AccessTokenSource, type ApiClient } from "../../shared/api/api-client";
+import { createApiClient, createProtectedApiClient, type AccessTokenSource, type ApiClient } from "../../shared/api/api-client";
+import { useListingRegistration } from "../../features/listing-form/use-listing-registration";
 import { MAX_WON_AMOUNT, MIN_WON_AMOUNT, WON_AMOUNT_MESSAGE } from "../../shared/won-amount";
 import { Button } from "../../shared/ui/Button";
 import { StatusMessage } from "../../shared/ui/Feedback";
@@ -27,7 +28,6 @@ export type ListingCreatePageProps = Readonly<{
 }>;
 
 type PresignedUpload = Readonly<{ uploadId: string; objectKey: string; uploadUrl: string; requiredHeaders: Record<string, string> }>;
-type ListingResponse = Readonly<{ auctionId: string }>;
 
 const categories = [
   ["DIGITAL", "디지털·가전"],
@@ -51,20 +51,25 @@ const photoStatuses = {
   FAILED: "업로드 실패",
 } satisfies Record<ListingImage["status"], string>;
 
-export function ListingCreatePage({ now = () => new Date(), apiBaseUrl = "", localActorId, cognitoAccess, client, upload = fetch }: ListingCreatePageProps) {
+export function ListingCreatePage(props: ListingCreatePageProps) {
+  return <ListingCreateForm key={JSON.stringify([props.apiBaseUrl, props.localActorId, Boolean(props.cognitoAccess)])} {...props} />;
+}
+
+function ListingCreateForm({ now = () => new Date(), apiBaseUrl = "", localActorId, cognitoAccess, client, upload = fetch }: ListingCreatePageProps) {
   const [state, dispatch] = useReducer(
     listingFormReducer,
     undefined,
-    () => createListingFormState(createIdempotencyKey()),
+    () => createListingFormState(),
   );
   const form = useRef<HTMLFormElement>(null);
-  const submitLocked = useRef(false);
   const files = useRef(new Map<string, File>());
   const [selectionError, setSelectionError] = useState<string>();
   const defaultClient = useMemo(() => cognitoAccess ? createProtectedApiClient(apiBaseUrl, fetch, cognitoAccess)
     : createApiClient(apiBaseUrl, fetch), [apiBaseUrl, cognitoAccess]);
   const resolvedClient = client ?? defaultClient;
   const actorHeaders: Record<string, string> = !cognitoAccess && localActorId ? { "X-Actor-Id": localActorId } : {};
+  const registration = useListingRegistration(apiBaseUrl, localActorId, cognitoAccess);
+  const { view } = registration;
 
   const changeField = (field: Exclude<ListingField, "images">) => (event: ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>) => {
     dispatch({ type: "FIELD_CHANGED", field, value: event.target.value });
@@ -79,7 +84,7 @@ export function ListingCreatePage({ now = () => new Date(), apiBaseUrl = "", loc
     if (error) return;
 
     const images: ListingImage[] = selected.map((file) => {
-      const localId = createIdempotencyKey();
+      const localId = crypto.randomUUID();
       files.current.set(localId, file);
       return { localId, fileName: file.name, contentType: file.type, size: file.size, status: "PENDING" };
     });
@@ -92,9 +97,9 @@ export function ListingCreatePage({ now = () => new Date(), apiBaseUrl = "", loc
     setSelectionError(undefined);
     dispatch({ type: "IMAGE_REMOVED", localId });
   };
-  const submitting = state.mode === "SUBMITTING";
-  const completed = state.mode === "SUCCEEDED";
-  const formLocked = submitting || completed;
+  const submitting = view.phase === "SENDING";
+  const completed = view.phase === "CREATED";
+  const formLocked = view.phase !== "EDITING";
   const photosError = selectionError ?? state.errors.images;
 
   useEffect(() => {
@@ -102,6 +107,9 @@ export function ListingCreatePage({ now = () => new Date(), apiBaseUrl = "", loc
       form.current?.querySelector<HTMLElement>('[aria-invalid="true"]:not(:disabled)')?.focus();
     }
   }, [state.mode, state.errors]);
+  useEffect(() => {
+    if (view.notice === "INVALID_AMOUNT") dispatch({ type: "VALIDATION_FAILED", errors: { startingPrice: WON_AMOUNT_MESSAGE } });
+  }, [view.notice]);
 
   const uploadImage = async (localId: string) => {
     const file = files.current.get(localId);
@@ -125,23 +133,19 @@ export function ListingCreatePage({ now = () => new Date(), apiBaseUrl = "", loc
 
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (submitLocked.current) return;
+    if (formLocked) return;
     const currentNow = now();
     const errors = validateListingDraft(state.draft, currentNow);
-    dispatch({ type: "SUBMIT_REQUESTED", now: currentNow });
-    if (Object.keys(errors).length > 0 || (!cognitoAccess && !localActorId)) return;
-    submitLocked.current = true;
-    void resolvedClient.post<ListingResponse>("/api/v1/listings", {
+    if (Object.keys(errors).length > 0) {
+      dispatch({ type: "VALIDATION_FAILED", errors });
+      return;
+    }
+    registration.start({
       title: state.draft.title, description: state.draft.description, categoryId: state.draft.categoryId,
       conditionGrade: state.draft.conditionGrade, startingPrice: Number(state.draft.startingPrice),
       startsAt: `${state.draft.startsAt}:00Z`, endsAt: `${state.draft.endsAt}:00Z`,
       images: state.draft.images.map((image) => ({ uploadId: image.uploadId })),
-    }, { "Idempotency-Key": state.idempotencyKey, ...actorHeaders })
-      .then((result) => dispatch({ type: "SUBMIT_SUCCEEDED", auctionId: result.auctionId }))
-      .catch((error: unknown) => {
-        submitLocked.current = false;
-        dispatch({ type: "SUBMIT_FAILED", invalidAmount: error instanceof ApiError && error.code === "INVALID_WON_AMOUNT" });
-      });
+    });
   };
 
   return (
@@ -234,14 +238,43 @@ export function ListingCreatePage({ now = () => new Date(), apiBaseUrl = "", loc
         </section>
 
         <div className="listing-create-actions">
-          {state.mode === "SUBMIT_ERROR" && <StatusMessage kind="error">등록 요청에 실패했어요. 입력한 내용은 그대로 유지됩니다. 다시 시도하세요.</StatusMessage>}
-          {completed && state.auctionId ? (
+          {view.notice === "STORAGE" && <StatusMessage kind="error">등록 키를 저장할 수 없어요. 브라우저 저장 설정을 확인하고 다시 열어주세요.</StatusMessage>}
+          {view.notice === "INVALID_INPUT" && <StatusMessage kind="error">상품 정보와 사진을 확인하고 다시 등록하세요.</StatusMessage>}
+          {registration.checkingStatus && (
             <>
-              <StatusMessage kind="success">상품을 등록했어요.</StatusMessage>
-              <Link className="ui-button ui-button--primary ui-button--md" to={`/auctions/${encodeURIComponent(state.auctionId)}`}>경매 상세 보기</Link>
+              <StatusMessage kind={view.phase === "CONFLICT" || registration.delayed ? "warning" : "loading"}>{
+                view.phase === "PENDING" ? registration.delayed ? "경매 생성이 지연되고 있어요." : "상품을 접수했어요. 경매 생성 대기 중입니다."
+                  : view.phase === "CONFLICT" ? "이 등록 키와 이전 요청 내용이 달라요." : "등록 결과를 아직 확인하지 못했어요."
+              }</StatusMessage>
+              {view.notice === "NOT_FOUND" && <p>아직 조회되지 않아요. 같은 등록의 상태를 다시 확인하세요.</p>}
+              <Button variant="secondary" onClick={registration.check} disabled={registration.checking}>상태 다시 확인</Button>
+              {registration.canRetry && <Button variant="secondary" onClick={registration.retry} disabled={registration.checking}>같은 요청 다시 보내기</Button>}
             </>
-          ) : (
-            <Button type="submit" disabled={formLocked} pendingLabel={submitting ? "등록 중…" : undefined}>상품 등록</Button>
+          )}
+          {view.phase === "REJECTED" && (
+            <>
+              <StatusMessage kind="error">{view.reason === "START_TIME_PASSED"
+                ? "경매를 생성하지 못했어요. 시작 시각이 지났습니다."
+                : "경매를 생성하지 못했어요. 경매 일정을 확인하세요."}</StatusMessage>
+              <Button variant="secondary" onClick={registration.reset}>일정 수정 후 새로 등록</Button>
+            </>
+          )}
+          {completed && view.auctionId && (
+            <>
+              <StatusMessage kind="success">경매가 생성됐어요.</StatusMessage>
+              <Link className="ui-button ui-button--primary ui-button--md" to={`/auctions/${encodeURIComponent(view.auctionId)}`}>경매 상세 보기</Link>
+              <Button variant="secondary" onClick={() => {
+                if (registration.reset()) {
+                  files.current.clear();
+                  setSelectionError(undefined);
+                  dispatch({ type: "RESET_DRAFT" });
+                }
+              }}>새 상품 등록</Button>
+            </>
+          )}
+          {(view.phase === "EDITING" || submitting) && (
+            <Button type="submit" disabled={submitting || view.notice === "STORAGE"}
+              pendingLabel={submitting ? "등록 중…" : undefined}>상품 등록</Button>
           )}
         </div>
       </form>
@@ -258,8 +291,4 @@ function PhotoPreview({ file }: Readonly<{ file?: File }>) {
     return () => URL.revokeObjectURL(previewUrl);
   }, [file]);
   return file && url ? <img src={url} alt={`${file.name} 미리보기`} /> : null;
-}
-
-function createIdempotencyKey(): string {
-  return globalThis.crypto.randomUUID();
 }

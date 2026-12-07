@@ -60,7 +60,11 @@ export function createApiClient(baseUrl: string, request: typeof fetch): ApiClie
 }
 
 export function createProtectedApiClient(baseUrl: string, request: typeof fetch, access: AccessTokenSource): ApiClient {
-  return createApiClient(baseUrl, async (input, init) => {
+  return createApiClient(baseUrl, protectApiRequest(baseUrl, request, access));
+}
+
+export function protectApiRequest(baseUrl: string, request: typeof fetch, access: AccessTokenSource): typeof fetch {
+  return async (input, init) => {
     const base = new URL(baseUrl);
     const url = new URL(String(input));
     if (base.protocol !== "https:" || base.username || base.password || base.search || base.hash || url.origin !== base.origin) {
@@ -74,5 +78,5 @@ export function createProtectedApiClient(baseUrl: string, request: typeof fetch,
     const response = await request(url.href, { ...init, headers, credentials: "omit", redirect: "error" });
     if (response.status === 401) access.unauthorized();
     return response;
-  });
+  };
 }

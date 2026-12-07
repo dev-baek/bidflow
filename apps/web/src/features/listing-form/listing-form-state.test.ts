@@ -71,7 +71,7 @@ describe("validateListingDraft", () => {
 
 describe("listingFormReducer", () => {
   it("keeps file metadata in state and blocks submission until every image upload completes", () => {
-    const selected = listingFormReducer(createListingFormState("request-1"), {
+    const selected = listingFormReducer(createListingFormState(), {
       type: "IMAGES_SELECTED",
       images: [
         {
@@ -84,8 +84,8 @@ describe("listingFormReducer", () => {
       ],
     });
     const submitted = listingFormReducer(selected, {
-      type: "SUBMIT_REQUESTED",
-      now,
+      type: "VALIDATION_FAILED",
+      errors: validateListingDraft(selected.draft, now),
     });
 
     expect(selected.mode).toBe("EDITING");
@@ -95,7 +95,7 @@ describe("listingFormReducer", () => {
   });
 
   it("changes only the selected image status after upload completion", () => {
-    const state = createListingFormState("request-1", validDraft({
+    const state = createListingFormState(validDraft({
       images: [
         {
           localId: "image-1",
@@ -128,7 +128,7 @@ describe("listingFormReducer", () => {
   });
 
   it("keeps an actionable error code when image upload fails", () => {
-    const state = createListingFormState("request-1", validDraft({
+    const state = createListingFormState(validDraft({
       images: [{
         localId: "image-1",
         fileName: "camera.jpg",
@@ -147,20 +147,10 @@ describe("listingFormReducer", () => {
     expect(next.draft.images[0]).toMatchObject({ status: "FAILED", errorCode: "PRESIGN_FAILED" });
   });
 
-  it("moves a valid completed form to submitting without replacing its idempotency key", () => {
-    const state = createListingFormState("request-1", validDraft());
-
-    const next = listingFormReducer(state, { type: "SUBMIT_REQUESTED", now });
-
-    expect(next.mode).toBe("SUBMITTING");
-    expect(next.idempotencyKey).toBe("request-1");
-    expect(next.errors).toEqual({});
-  });
-
-  it("records only the returned auction id after a successful registration", () => {
-    const submitting = listingFormReducer(createListingFormState("request-1", validDraft()), { type: "SUBMIT_REQUESTED", now });
-
-    expect(listingFormReducer(submitting, { type: "SUBMIT_SUCCEEDED", auctionId: "auction-1" }))
-      .toMatchObject({ mode: "SUCCEEDED", auctionId: "auction-1", idempotencyKey: "request-1" });
+  it("clears the draft and validation after starting a new listing", () => {
+    const invalid = listingFormReducer(createListingFormState(validDraft()), {
+      type: "VALIDATION_FAILED", errors: { startingPrice: "Invalid price" },
+    });
+    expect(listingFormReducer(invalid, { type: "RESET_DRAFT" })).toEqual(createListingFormState());
   });
 });

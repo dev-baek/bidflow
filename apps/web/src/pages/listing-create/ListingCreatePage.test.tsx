@@ -3,7 +3,12 @@ import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ListingCreatePage } from "./ListingCreatePage";
 
-afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+afterEach(() => { cleanup(); sessionStorage.clear(); vi.unstubAllGlobals(); });
+const auctionId = "3d777e5e-e42a-4663-93b6-3ea67309c847";
+const productId = "0b081481-9229-4f3a-9d88-6e77f3c83607";
+const registrationId = "3255df07-9bea-4d4b-8ce7-859e8afec95a";
+const receipt = { registrationId, productId, state: "PENDING" };
+const legacyReply = () => Response.json({ auctionId, productId, status: "SCHEDULED" }, { status: 201 });
 
 describe("ListingCreatePage", () => {
   it("previews photos in selection order and releases previews when removed", () => {
@@ -97,7 +102,7 @@ describe("ListingCreatePage", () => {
         uploadId: "upload-1", objectKey: "image.png", uploadUrl: "https://storage.example.test/presigned",
         requiredHeaders: { "Content-Type": "image/png", aUtHoRiZaTiOn: "never-forward", "X-Actor-Id": "local-id" },
       }))
-      .mockResolvedValueOnce(Response.json({ auctionId: "auction-1" }));
+      .mockResolvedValueOnce(legacyReply());
     vi.stubGlobal("fetch", request);
     const upload = vi.fn<typeof fetch>().mockResolvedValue(new Response(null, { status: 200 }));
     render(<MemoryRouter><ListingCreatePage apiBaseUrl="https://api.example.test" now={() => new Date("2030-01-01T00:00:00Z")}
@@ -105,8 +110,8 @@ describe("ListingCreatePage", () => {
 
     await fillValidListing();
     fireEvent.click(screen.getByRole("button", { name: "상품 등록" }));
-    expect(await screen.findByRole("link", { name: "경매 상세 보기" })).toHaveAttribute("href", "/auctions/auction-1");
-    expect(screen.getByRole("status")).toHaveTextContent("상품을 등록했어요.");
+    expect(await screen.findByRole("link", { name: "경매 상세 보기" })).toHaveAttribute("href", `/auctions/${auctionId}`);
+    expect(screen.getByRole("status")).toHaveTextContent("경매가 생성됐어요.");
     expect(JSON.parse(String(request.mock.calls[1]![1]?.body))).toMatchObject({ endsAt: "2030-01-03T21:37:00Z" });
     expect(request.mock.calls.map(([url]) => url)).toEqual([
       "https://api.example.test/api/v1/uploads/presign", "https://api.example.test/api/v1/listings",
@@ -126,7 +131,7 @@ describe("ListingCreatePage", () => {
         uploadId: "upload-1", objectKey: "image.png", uploadUrl: "https://storage.example.test/presigned", requiredHeaders: {},
       }))
       .mockReturnValueOnce(pending)
-      .mockResolvedValueOnce(Response.json({ auctionId: "auction-1" }));
+      .mockResolvedValueOnce(legacyReply());
     vi.stubGlobal("fetch", request);
     const upload = vi.fn<typeof fetch>().mockResolvedValue(new Response(null, { status: 200 }));
     render(<MemoryRouter><ListingCreatePage apiBaseUrl="https://api.example.test" localActorId="seller"
@@ -140,11 +145,11 @@ describe("ListingCreatePage", () => {
     expect(request).toHaveBeenCalledTimes(2);
 
     resolveSubmission(new Response(null, { status: 503 }));
-    expect(await screen.findByRole("alert")).toHaveTextContent("다시 시도");
+    expect(await screen.findByText(/등록 결과를 아직 확인하지 못했어요/)).toBeVisible();
     expect(screen.getByLabelText("상품 제목")).toHaveValue("경매 카메라");
     expect(screen.getByLabelText("마감 시각 (UTC)")).toHaveValue("2030-01-03T21:37");
     expect(screen.getByText("업로드 완료")).toBeVisible();
-    fireEvent.click(screen.getByRole("button", { name: "상품 등록" }));
+    fireEvent.click(screen.getByRole("button", { name: "같은 요청 다시 보내기" }));
     await screen.findByRole("link", { name: "경매 상세 보기" });
     fireEvent.submit(form);
     expect(request).toHaveBeenCalledTimes(3);
@@ -154,6 +159,42 @@ describe("ListingCreatePage", () => {
     expect(firstKey).toBeTruthy();
     expect(new Headers(retry![1]?.headers).get("Idempotency-Key")).toBe(firstKey);
     expect(retry![1]?.body).toBe(first![1]?.body);
+  });
+
+  it("keeps 202 pending without a link and recovers via GET only after reload", async () => {
+    const request = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(Response.json({ uploadId: "photo", uploadUrl: "https://storage.example.test/signed", requiredHeaders: {} }))
+      .mockResolvedValueOnce(Response.json(receipt, { status: 202 }))
+      .mockResolvedValueOnce(new Response(null, { status: 404 }))
+      .mockResolvedValueOnce(Response.json({ ...receipt, auctionId, state: "CREATED" }));
+    vi.stubGlobal("fetch", request);
+    const upload = vi.fn<typeof fetch>().mockResolvedValue(new Response(null, { status: 200 }));
+    const page = (actor = "seller") => <MemoryRouter><ListingCreatePage apiBaseUrl="https://api.example.test"
+      localActorId={actor} upload={upload} now={() => new Date("2030-01-01T00:00:00Z")} /></MemoryRouter>;
+    const first = render(page());
+    await fillValidListing();
+    fireEvent.click(screen.getByRole("button", { name: "상품 등록" }));
+    expect(await screen.findByText(/경매 생성 대기 중/)).toBeVisible();
+    const key = new Headers(request.mock.calls[1]![1]?.headers).get("Idempotency-Key");
+    expect(sessionStorage.length).toBe(1);
+    expect(sessionStorage.getItem(sessionStorage.key(0)!)).toBe(key);
+    expect(screen.queryByRole("link", { name: "경매 상세 보기" })).not.toBeInTheDocument();
+    first.unmount();
+    const other = render(page("other"));
+    expect(screen.getByRole("button", { name: "상품 등록" })).toBeEnabled();
+    expect(request).toHaveBeenCalledTimes(2);
+    other.unmount();
+    render(page());
+    expect(await screen.findByText(/아직 조회되지 않아요/)).toBeVisible();
+    expect(screen.queryByRole("button", { name: "같은 요청 다시 보내기" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "상태 다시 확인" }));
+    expect(await screen.findByRole("link", { name: "경매 상세 보기" })).toHaveAttribute("href", `/auctions/${auctionId}`);
+    for (const [url, init] of request.mock.calls.slice(2)) {
+      expect(String(url)).toMatch(/\/api\/v1\/me\/listing-registration$/);
+      expect(init?.method).toBe("GET");
+      expect(new Headers(init?.headers).get("Idempotency-Key")).toBe(key);
+    }
+    expect(upload).toHaveBeenCalledTimes(1);
   });
 });
 
