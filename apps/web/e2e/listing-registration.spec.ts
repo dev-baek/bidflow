@@ -8,7 +8,7 @@ import { windowMarker } from "../../../scripts/outbox-delay-observation.mjs";
 import { collectConcurrentRound } from "../../../scripts/collect-concurrent-browser.mjs";
 import { summarizeConcurrentRun } from "../../../scripts/concurrent-browser-observation.mjs";
 import { readConcurrentSql, judgeConcurrentSql } from "../../../scripts/concurrent-browser-sql.mjs";
-import { expect, test, type APIRequestContext, type Browser, type Page, type WebSocket } from "@playwright/test";
+import { expect, test, type APIRequestContext, type Browser, type Page, type Request, type WebSocket } from "@playwright/test";
 import { parseBidResultMessage } from "../src/features/auction-realtime/auction-realtime-client";
 import { createDirectFailureDiagnostics } from "./failure-correlation";
 import { validateFailureProbe } from "../../../scripts/failure-correlation.mjs";
@@ -17,6 +17,10 @@ import { auctionPhoto, auctionPhotoWidth } from "../e2e-fixtures/auction-photo";
 const enabled = Boolean(process.env.BIDFLOW_E2E_BASE_URL);
 const webBaseUrl = process.env.BIDFLOW_E2E_BASE_URL ?? "http://127.0.0.1:5173";
 const apiBaseUrl = process.env.BIDFLOW_E2E_API_BASE_URL ?? "http://127.0.0.1:8080";
+const catalogJourney = process.env.BIDFLOW_E2E_CATALOG_JOURNEY === "1";
+if (catalogJourney && (!enabled || ![webBaseUrl, apiBaseUrl].every(url => /^http:\/\/127\.0\.0\.1:[1-9]\d*$/.test(url)))) {
+  throw new Error("Catalog 분리 검증은 명시적인 127.0.0.1 주소에서만 실행할 수 있습니다.");
+}
 if(process.env.BIDFLOW_E2E_FAILURE_PROBE!==undefined&&!enabled)throw Error('INVALID_FAILURE_PROBE');
 
 test.describe("상품 등록·입찰 Browser 흐름", () => {
@@ -550,7 +554,136 @@ test.describe("상품 등록·입찰 Browser 흐름", () => {
       await bidder.context.close();
     }
   });
+  test.describe("Catalog 분리 검증", () => {
+    test.skip(!catalogJourney, "BIDFLOW_E2E_CATALOG_JOURNEY=1과 독립 로컬 서비스가 필요합니다.");
+
+    test("Auction 중단 후 같은 접수로 복구하고 POST는 한 번만 보낸다", async ({ page, request }) => {
+      test.setTimeout(180_000);
+      const clock = await catalogClock(request);
+      const title = `catalog507recovery${randomUUID().replaceAll("-", "")}`;
+      const seller = "e2e-catalog-recovery-seller";
+      await fillListing(page, seller, title, "10000", clock.startsAt, clock.endsAt);
+      const registrationPost = (call: Request) => matchesListingApi(call, "POST", "/api/v1/listings");
+      const lookup = (call: Request) => matchesListingApi(call, "GET", "/api/v1/me/listing-registration");
+      let posts = 0;
+      const keys = new Set<string | undefined>();
+      page.on("request", call => {
+        if (registrationPost(call)) posts++;
+        if (lookup(call)) keys.add(call.headers()["idempotency-key"]);
+      });
+      const [receipt] = await Promise.all([
+        page.waitForResponse(response => registrationPost(response.request())),
+        page.getByRole("button", { name: "상품 등록" }).click(),
+      ]);
+      expect(receipt.status()).toBe(202);
+      const pending = await receipt.json();
+      expect(pending).toMatchObject({ state: "PENDING" });
+      expect(pending).not.toHaveProperty("auctionId");
+      await expect(page.getByText("경매 생성 대기 중", { exact: false })).toBeVisible();
+      await expect(page.getByRole("link", { name: "경매 상세 보기" })).toHaveCount(0);
+
+      await page.reload();
+      await signInLocal(page, seller);
+      const restored = page.waitForResponse(response => lookup(response.request()) && response.ok(), { timeout: 15_000 });
+      await page.getByRole("main").getByRole("link", { name: "상품 등록하기" }).click();
+      expect(await (await restored).json()).toMatchObject({
+        state: "PENDING", registrationId: pending.registrationId, productId: pending.productId,
+      });
+      await expect(page.getByText("경매 생성 대기 중", { exact: false })).toBeVisible();
+      expect(posts).toBe(1);
+      const failed = page.waitForEvent("requestfailed", { predicate: lookup, timeout: 75_000 });
+      console.log("CATALOG_JOURNEY_STOP_AUCTION");
+      await failed;
+      await expect(page.getByRole("link", { name: "경매 상세 보기" })).toHaveCount(0);
+      await expect(page.getByText("경매를 생성하지 못했어요.")).toHaveCount(0);
+
+      const confirmed = page.waitForResponse(async response => lookup(response.request()) && response.ok()
+        && (await response.json()).state === "CREATED", { timeout: 90_000 });
+      console.log("CATALOG_JOURNEY_START_AUCTION");
+      const created = await (await confirmed).json();
+      expect(created).toMatchObject({ registrationId: pending.registrationId, productId: pending.productId });
+      await expect(page.getByRole("link", { name: "경매 상세 보기" })).toHaveAttribute("href", `/auctions/${created.auctionId}`);
+      expect(posts).toBe(1);
+      const originalKey = await receipt.request().headerValue("idempotency-key");
+      expect(Boolean(originalKey && keys.size === 1 && keys.has(originalKey)), "모든 조회는 첫 POST의 키를 사용해야 한다.").toBe(true);
+      const search = `${apiBaseUrl}/api/v1/listings/search?${new URLSearchParams({ q: title })}`;
+      await expect.poll(async () => {
+        const response = await request.get(search);
+        return response.ok() ? (await response.json()).items.map((item: { auctionId: string }) => item.auctionId) : null;
+      }, { timeout: 20_000 }).toEqual([created.auctionId]);
+      console.log(`CATALOG_JOURNEY_RECOVERY ${created.auctionId}`);
+    });
+
+    test("사진 접수에서 Search·Auction 입찰과 공개 및 본인 낙찰까지 연결한다", async ({ page, browser, request }) => {
+      test.setTimeout(90_000);
+      const clock = await catalogClock(request);
+      const title = `catalog507sale${randomUUID().replaceAll("-", "")}`;
+      await fillListing(page, "e2e-catalog-sale-seller", title, "10000", clock.startsAt, clock.endsAt);
+      const [receipt] = await Promise.all([
+        page.waitForResponse(response => matchesListingApi(response.request(), "POST", "/api/v1/listings")),
+        page.getByRole("button", { name: "상품 등록" }).click(),
+      ]);
+      expect(receipt.status()).toBe(202);
+      const detail = page.getByRole("link", { name: "경매 상세 보기" });
+      await expect(detail).toHaveAttribute("href", /^\/auctions\/[0-9a-f-]{36}$/, { timeout: 25_000 });
+      const path = (await detail.getAttribute("href"))!;
+      const auctionId = path.split("/").at(-1)!;
+      await detail.click();
+
+      const bidder = await browser.newContext({ baseURL: webBaseUrl });
+      try {
+        const buyer = await bidder.newPage();
+        await signInLocal(buyer, "e2e-catalog-sale-bidder");
+        const search = `${apiBaseUrl}/api/v1/listings/search?${new URLSearchParams({ q: title })}`;
+        await expect.poll(async () => {
+          const response = await request.get(search);
+          return response.ok() ? (await response.json()).items.map((item: { auctionId: string }) => item.auctionId) : null;
+        }, { timeout: 20_000 }).toEqual([auctionId]);
+        const form = buyer.getByRole("search", { name: "홈 상품 검색" });
+        await form.getByRole("searchbox").fill(title);
+        await form.getByRole("searchbox").press("Enter");
+        const link = buyer.getByRole("link", { name: title, exact: true });
+        const thumb = buyer.getByRole("img", { name: `${title} 대표 사진` });
+        await expect(thumb).toHaveJSProperty("naturalWidth", auctionPhotoWidth, { timeout: 15_000 });
+        await expect(link).toHaveAttribute("href", path);
+        await Promise.all([waitForAuctionSubscriptions(buyer, auctionId), link.click()]);
+        const photo = buyer.getByRole("img", { name: `${title} 사진 1` });
+        await expect(photo).toHaveJSProperty("naturalWidth", auctionPhotoWidth, { timeout: 15_000 });
+        await setE2eClock(request, clock.bidding);
+        await submitDirectBid(buyer, auctionId, "12000");
+        const trade = buyer.getByRole("region", { name: "경매 정보" });
+        await expect(trade.getByText(/입찰이 승인되었습니다/)).toBeVisible({ timeout: 15_000 });
+        await expect(trade.getByText("12,000원", { exact: true })).toBeVisible();
+        await setE2eClock(request, clock.closing);
+        await expect(trade.getByText("낙찰 · 12,000원", { exact: true })).toBeVisible({ timeout: 15_000 });
+        await expect(trade.getByRole("region", { name: "본인 입찰 결과" }).getByRole("status")).toHaveText("내가 낙찰받았습니다.");
+        await expect(page.getByText("낙찰 · 12,000원", { exact: true })).toBeVisible({ timeout: 15_000 });
+        await expect(page.getByText("내가 낙찰받았습니다.")).toHaveCount(0);
+        await expect.poll(async () => {
+          const response = await request.get(search);
+          return response.ok() ? (await response.json()).items : null;
+        }, { timeout: 20_000 }).toEqual([]);
+        console.log(`CATALOG_JOURNEY_SALE ${auctionId}`);
+      } finally {
+        await bidder.close();
+      }
+    });
+  });
 });
+
+function matchesListingApi(call: Request, method: string, path: string) {
+  return call.method() === method && call.url() === `${apiBaseUrl}${path}`;
+}
+
+async function catalogClock(request: APIRequestContext) {
+  // The Catalog process uses real time. Keep Auction's clock ahead of acceptance but before opening.
+  const minute = 60_000;
+  const base = Math.ceil(Date.now() / minute) * minute;
+  const instant = (offset: number) => new Date(base + offset * minute).toISOString();
+  await setE2eClock(request, new Date(Date.now() + 20_000).toISOString());
+  return { startsAt: instant(30).slice(0, 16), endsAt: instant(60).slice(0, 16),
+    bidding: instant(40), closing: instant(60) };
+}
 
 async function openBidderPage(browser: Browser, auctionId: string, actorId: string, title?: string) {
   const context = await browser.newContext({ baseURL: webBaseUrl });
@@ -612,19 +745,7 @@ async function submitDirectBid(page: Page, auctionId: string, amount: string,obs
 }
 
 async function registerAuction(page: Page, sellerId: string, title = "e2e-camera", startingPrice = "10000"): Promise<string> {
-  await signInLocal(page, sellerId);
-  await page.getByRole("main").getByRole("link", { name: "상품 등록하기" }).click();
-
-  await page.getByLabel("상품 제목").fill(title);
-  await page.getByLabel("상품 설명").fill("Playwright가 등록 흐름을 검증하는 테스트 상품입니다.");
-  await page.getByLabel("카테고리").selectOption("DIGITAL");
-  await page.getByLabel("상품 상태").selectOption("GOOD");
-  await page.getByLabel("시작가 (원)").fill(startingPrice);
-  await page.getByLabel("시작 시각 (UTC)").fill("2030-01-01T12:10");
-  await page.getByLabel("마감 시각 (UTC)").fill("2030-01-01T12:30");
-  await page.getByLabel("사진 추가").setInputFiles(auctionPhoto);
-
-  await expect(page.getByText("업로드 완료")).toBeVisible();
+  await fillListing(page, sellerId, title, startingPrice, "2030-01-01T12:10", "2030-01-01T12:30");
   await page.getByRole("button", { name: "상품 등록" }).click();
   await expect(page.getByRole("status")).toHaveText("경매가 생성됐어요.");
   const detailLink = page.getByRole("link", { name: "경매 상세 보기" });
@@ -634,6 +755,22 @@ async function registerAuction(page: Page, sellerId: string, title = "e2e-camera
     process.stdout.write(JSON.stringify({ startupObservation: "auction", auctionId }) + "\n");
   }
   return auctionId;
+}
+
+async function fillListing(page: Page, sellerId: string, title: string, startingPrice: string, startsAt: string, endsAt: string) {
+  await signInLocal(page, sellerId);
+  await page.getByRole("main").getByRole("link", { name: "상품 등록하기" }).click();
+
+  await page.getByLabel("상품 제목").fill(title);
+  await page.getByLabel("상품 설명").fill("Playwright가 등록 흐름을 검증하는 테스트 상품입니다.");
+  await page.getByLabel("카테고리").selectOption("DIGITAL");
+  await page.getByLabel("상품 상태").selectOption("GOOD");
+  await page.getByLabel("시작가 (원)").fill(startingPrice);
+  await page.getByLabel("시작 시각 (UTC)").fill(startsAt);
+  await page.getByLabel("마감 시각 (UTC)").fill(endsAt);
+  await page.getByLabel("사진 추가").setInputFiles(auctionPhoto);
+
+  await expect(page.getByText("업로드 완료")).toBeVisible();
 }
 
 async function setE2eClock(request: APIRequestContext, instant: string): Promise<void> {

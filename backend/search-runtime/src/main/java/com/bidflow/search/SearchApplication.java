@@ -15,12 +15,16 @@ import org.springframework.boot.autoconfigure.SpringBootApplication;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.springframework.context.annotation.Profile;
+import org.springframework.core.env.Environment;
+import org.springframework.core.env.Profiles;
 import org.springframework.kafka.config.KafkaListenerEndpointRegistry;
 import org.springframework.kafka.core.KafkaAdmin;
 import org.springframework.kafka.listener.CommonContainerStoppingErrorHandler;
 
 import java.net.URI;
 import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneOffset;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
 
@@ -39,8 +43,18 @@ public class SearchApplication {
 
     @Bean
     @Profile("!local-candidate")
-    SearchStateConsumer searchStateConsumer(ObjectMapper mapper, SearchIndex index) {
-        return new SearchStateConsumer(mapper, Clock.systemUTC(), index);
+    SearchStateConsumer searchStateConsumer(ObjectMapper mapper, SearchIndex index, Clock searchConsumerClock) {
+        return new SearchStateConsumer(mapper, searchConsumerClock, index);
+    }
+
+    @Bean
+    @Profile("!local-candidate")
+    Clock searchConsumerClock(Environment env) {
+        if (!env.acceptsProfiles(Profiles.of("local-split-e2e"))) return Clock.systemUTC();
+        if (!"127.0.0.1".equals(env.getProperty("server.address"))) {
+            throw new IllegalStateException("The split journey clock requires loopback binding");
+        }
+        return Clock.fixed(Instant.parse(env.getRequiredProperty("bidflow.search.e2e-clock")), ZoneOffset.UTC);
     }
 
     @Bean
