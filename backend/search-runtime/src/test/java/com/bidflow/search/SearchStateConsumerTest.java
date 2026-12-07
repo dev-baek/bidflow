@@ -3,6 +3,7 @@ package com.bidflow.search;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.junit.jupiter.api.Test;
+import org.springframework.mock.env.MockEnvironment;
 
 import java.time.Clock;
 import java.time.Instant;
@@ -26,6 +27,18 @@ class SearchStateConsumerTest {
                 assertThat(((Number) document.get("searchVersion")).longValue()).isEqualTo(version - 1);
                 writtenVersions.add(version);
             });
+
+    @Test
+    void fixedClockRequiresExplicitRehearsalAndLoopbackBinding() {
+        var app = new SearchApplication();
+        var env = new MockEnvironment().withProperty("bidflow.search.e2e-clock", "2030-01-01T12:00:00Z")
+                .withProperty("server.address", "127.0.0.1");
+        assertThat(app.searchConsumerClock(env)).isEqualTo(Clock.systemUTC());
+        env.setActiveProfiles("local-split-e2e");
+        assertThat(app.searchConsumerClock(env).instant()).isEqualTo(Instant.parse("2030-01-01T12:00:00Z"));
+        env.setProperty("server.address", "0.0.0.0");
+        assertThatThrownBy(() -> app.searchConsumerClock(env)).isInstanceOf(IllegalStateException.class);
+    }
 
     @Test
     void hiddenStateIsWrittenWithAnExternalVersion() {

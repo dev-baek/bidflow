@@ -5,6 +5,7 @@ import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.Objects;
 import java.util.concurrent.atomic.AtomicReference;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Profile;
@@ -13,8 +14,8 @@ import org.springframework.context.annotation.Profile;
 @Profile("e2e")
 class E2eClockConfiguration {
     @Bean
-    E2eClock e2eClock() {
-        return new E2eClock(Instant.parse("2030-01-01T12:00:00Z"));
+    E2eClock e2eClock(@Value("${bidflow.e2e.clock-initial:2030-01-01T12:00:00Z}") String initial) {
+        return new E2eClock(Instant.parse(initial));
     }
 
     @Bean

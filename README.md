@@ -110,6 +110,8 @@ VITE_API_BASE_URL=http://127.0.0.1:8080 VITE_WS_BASE_URL=ws://127.0.0.1:8080 npm
 
 로컬에서도 이전 1,000ms 간격을 쓰려면 기존 API를 종료한 뒤 명시적으로 지정한다. 설정 파일 변경만으로 실행 중 프로세스가 바뀌지는 않는다.
 
+Catalog·Auction·Search를 별도 실행해 출품·검색·입찰·낙찰과 Auction 중단 후 동일 등록 복구를 검증하려면 [분리 서비스 브라우저 실행 절차 및 결과](docs/reports/issue-507-local-split-marketplace-journey.md)를 참고한다. 이 절차에는 별도 로컬 Compose 프로젝트가 필요하며, 기본 개발 데이터와 AWS는 사용하지 않는다.
+
 ```bash
 SPRING_PROFILES_ACTIVE=local ./backend/gradlew -p backend :runtime:bootRun \
   --args='--bidflow.outbox.fixed-delay-ms=1000'
