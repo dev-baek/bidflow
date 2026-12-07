@@ -44,7 +44,7 @@ import org.springframework.web.servlet.config.annotation.InterceptorRegistry;
 import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
 
 @RestController
-@Profile({"local & catalog-creation & catalog-cutover & !verification & !msk", "catalog-aws"})
+@Profile({"local & catalog-creation & catalog-cutover & !verification & !msk", "catalog-aws", "catalog-aws-events"})
 class CatalogRegistrationRoute implements HandlerInterceptor, WebMvcConfigurer, AutoCloseable {
     private static final String UPLOAD = "/api/v1/uploads/presign";
     private static final String LISTINGS = "/api/v1/listings";
@@ -61,7 +61,7 @@ class CatalogRegistrationRoute implements HandlerInterceptor, WebMvcConfigurer, 
 
     @Autowired
     CatalogRegistrationRoute(JdbcTemplate database, ObjectMapper mapper, Environment env, ObjectProvider<JwtDecoder> decoders) {
-        this(database, mapper, env.matchesProfiles("catalog-aws") ? awsDestination(env, decoders.getIfAvailable() != null)
+        this(database, mapper, env.matchesProfiles("catalog-aws", "catalog-aws-events") ? awsDestination(env, decoders.getIfAvailable() != null)
                 : localDestination(env.getProperty("bidflow.catalog.registration-port", Integer.class, 8082),
                         env.getProperty("server.address", ""), env.getProperty("bidflow.catalog.cutover-secret", "")), httpClient());
     }
@@ -83,11 +83,13 @@ class CatalogRegistrationRoute implements HandlerInterceptor, WebMvcConfigurer, 
             throw new IllegalArgumentException("Catalog registration route requires explicit loopback binding and a valid port");
         }
         var proof = new CutoverProof(secret);
-        return new Destination(URI.create("http://127.0.0.1:" + port), proof, proof, null);
+        return new Destination(URI.create("http://127.0.0.1:" + port), proof, proof, null, true);
     }
 
     static Destination awsDestination(Environment env, boolean cognito) {
-        if (!env.matchesProfiles("verification") || env.matchesProfiles("local", "local-catalog", "e2e", "catalog-cutover") || !cognito) {
+        boolean awsEvents = env.matchesProfiles("catalog-aws-events");
+        if (!env.matchesProfiles("verification & catalog-aws") || env.matchesProfiles("local", "local-catalog", "e2e", "catalog-cutover")
+                || (awsEvents && !env.matchesProfiles("msk")) || !cognito) {
             throw new IllegalArgumentException("AWS Catalog registration requires verification and Cognito without local profiles");
         }
         URI origin = CutoverProof.httpsOrigin(env.getProperty("bidflow.catalog.aws-origin", ""));
@@ -98,10 +100,10 @@ class CatalogRegistrationRoute implements HandlerInterceptor, WebMvcConfigurer, 
         if (!bucket.matches("bidflow-verification-[0-9]{12}-images")) {
             throw new IllegalArgumentException("AWS Catalog requires a dedicated verification image bucket");
         }
-        return new Destination(origin, forward, reverse, bucket + ".s3.ap-northeast-1.amazonaws.com");
+        return new Destination(origin, forward, reverse, bucket + ".s3.ap-northeast-1.amazonaws.com", awsEvents);
     }
 
-    record Destination(URI origin, CutoverProof registrationProof, CutoverProof retirementProof, String imageHost) {
+    record Destination(URI origin, CutoverProof registrationProof, CutoverProof retirementProof, String imageHost, boolean writesEnabled) {
         boolean aws() { return imageHost != null; }
         boolean allowsAwsImageUrl(URI url) {
             return "https".equals(url.getScheme()) && imageHost.equals(url.getHost()) && standardHttpsPort(url)
@@ -129,7 +131,7 @@ class CatalogRegistrationRoute implements HandlerInterceptor, WebMvcConfigurer, 
     @GetMapping(CutoverProof.RETIREMENT_PATH)
     ResponseEntity<Void> retirement(HttpServletRequest request) {
         HttpStatus status = !destination.retirementProof().matches(request.getHeaders(CutoverProof.HEADER)) ? HttpStatus.UNAUTHORIZED
-                : retired() ? HttpStatus.NO_CONTENT : HttpStatus.SERVICE_UNAVAILABLE;
+                : destination.writesEnabled() && retired() ? HttpStatus.NO_CONTENT : HttpStatus.SERVICE_UNAVAILABLE;
         return ResponseEntity.status(status).header("Cache-Control", "no-store").build();
     }
 
@@ -158,7 +160,7 @@ class CatalogRegistrationRoute implements HandlerInterceptor, WebMvcConfigurer, 
             try { outgoing.header(KEY, keys.getFirst()); }
             catch (IllegalArgumentException invalid) { return error(response, 400, "INVALID_CATALOG_REQUEST"); }
         }
-        if (!retired()) return error(response, 503, UNAVAILABLE);
+        if ((post && !destination.writesEnabled()) || !retired()) return error(response, 503, UNAVAILABLE);
         if (post) {
             if (!isJson(request.getContentType())) return error(response, 415, "INVALID_CATALOG_REQUEST");
             if (request.getContentLengthLong() > REQUEST_LIMIT) return error(response, 413, "INVALID_CATALOG_REQUEST");

@@ -24,7 +24,7 @@ import org.springframework.kafka.listener.DefaultErrorHandler;
 import org.springframework.util.backoff.FixedBackOff;
 
 @Configuration(proxyBeanMethods = false)
-@Profile("local & catalog-creation & !verification & !msk")
+@Profile({"local & catalog-creation & !verification & !msk", "verification & catalog-aws & catalog-aws-events & msk"})
 class CatalogCreationKafkaListener {
     private final Clock clock;
     private final AuctionCreationMessageReader reader;

@@ -1,8 +1,13 @@
 spring:
-  autoconfigure:
-    exclude: org.springframework.boot.autoconfigure.kafka.KafkaAutoConfiguration
   flyway:
     enabled: false
   sql:
     init:
       mode: never
+---
+spring:
+  config:
+    activate:
+      on-profile: "!catalog-aws-events"
+  autoconfigure:
+    exclude: org.springframework.boot.autoconfigure.kafka.KafkaAutoConfiguration

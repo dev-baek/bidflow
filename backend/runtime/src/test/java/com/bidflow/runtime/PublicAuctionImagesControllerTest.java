@@ -153,7 +153,7 @@ class PublicAuctionImagesControllerTest {
         String object = "/products/seller/" + imageId;
         String signedUrl = "https://" + bucketHost + object + "?signed=fixture";
         var destination = new CatalogRegistrationRoute.Destination(URI.create(origin), new CutoverProof(proof),
-                new CutoverProof("cd".repeat(32)), bucketHost);
+                new CutoverProof("cd".repeat(32)), bucketHost, false);
         try (var route = new CatalogImagesRoute(ownership, new ObjectMapper(), destination, client)) {
             var mvc = MockMvcBuilders.standaloneSetup(
                     new PublicAuctionImagesController(new PublicAuctionImages(reader, storage), Optional.of(route))).build();

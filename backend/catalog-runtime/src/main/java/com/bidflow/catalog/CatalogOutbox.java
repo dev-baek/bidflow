@@ -20,7 +20,7 @@ import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
 @Component
-@Profile("!catalog-aws")
+@Profile("!catalog-aws | (catalog-aws-events & msk)")
 final class CatalogOutbox implements OutboxRepository {
     private static final Logger LOG = LoggerFactory.getLogger(CatalogOutbox.class);
     private final JdbcTemplate jdbc;
