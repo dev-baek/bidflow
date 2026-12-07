@@ -109,6 +109,8 @@ GET /api/v1/auctions/{auctionId}
 
 REST 응답은 `auctionId`, `auctionVersion`, `currentPrice`, `endsAt`, `status`, `serverTime`을 가진다. `serverTime`은 남은 시간 표시를 위한 기준이며 Browser 로컬 시간은 거래 판단에 쓰지 않는다. Browser Reducer는 Snapshot도 WebSocket과 동일하게 더 큰 버전일 때만 적용한다. 종료 상태처럼 같은 버전의 보완 필드는 `status`가 더 종료 쪽 상태일 때만 갱신한다.
 
+[#419 상세 카운트다운 사양](issue-419-auction-server-countdown.md)은 스냅샷의 거래 상태 채택과 표시용 시각 갱신을 구분한다. 채택된 같은 버전 응답은 새 서버 시각을 제공할 수 있으며, 시각 갱신만으로 거래 상태를 바꾸지 않는다.
+
 ## 4. B. Spring WebSocket·Redis Pub/Sub 경계
 
 ```text
