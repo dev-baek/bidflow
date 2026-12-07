@@ -87,7 +87,7 @@ class LocalCatalogRegistrationRouteTest {
             }
         });
         server.start();
-        try (var route = new LocalCatalogRegistrationRoute(database, new ObjectMapper(),
+        try (var route = new CatalogRegistrationRoute(database, new ObjectMapper(),
                 server.getAddress().getPort(), "127.0.0.1", PROOF)) {
             var mvc = MockMvcBuilders.standaloneSetup(new Fallback()).addInterceptors(route).build();
             when(database.queryForObject(anyString(), eq(String.class))).thenReturn("LEGACY", "PAUSED");
@@ -128,9 +128,9 @@ class LocalCatalogRegistrationRouteTest {
     }
 
     @Test void refusesNonLoopbackIngress() {
-        assertThatThrownBy(() -> new LocalCatalogRegistrationRoute(mock(JdbcTemplate.class), new ObjectMapper(),
+        assertThatThrownBy(() -> new CatalogRegistrationRoute(mock(JdbcTemplate.class), new ObjectMapper(),
                 8082, "0.0.0.0", PROOF)).isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> new LocalCatalogRegistrationRoute(mock(JdbcTemplate.class), new ObjectMapper(),
+        assertThatThrownBy(() -> new CatalogRegistrationRoute(mock(JdbcTemplate.class), new ObjectMapper(),
                 8082, "127.0.0.1", "")).isInstanceOf(IllegalArgumentException.class);
     }
 
@@ -145,7 +145,7 @@ class LocalCatalogRegistrationRouteTest {
                 context.getEnvironment().setActiveProfiles(profiles);
                 TestPropertySourceUtils.addInlinedPropertiesToEnvironment(context, "server.address=127.0.0.1",
                         "bidflow.catalog.cutover-secret=" + PROOF);
-                context.register(Mvc.class, LocalCatalogRegistrationRoute.class);
+                context.register(Mvc.class, CatalogRegistrationRoute.class);
                 context.refresh();
                 var mvc = MockMvcBuilders.webAppContextSetup(context).build();
                 var response = mvc

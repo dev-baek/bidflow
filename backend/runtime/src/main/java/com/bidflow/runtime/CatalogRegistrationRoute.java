@@ -25,13 +25,17 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.regex.Pattern;
-import org.springframework.beans.factory.annotation.Value;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Profile;
+import org.springframework.core.env.Environment;
 import org.springframework.dao.DataAccessException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.security.oauth2.jwt.JwtDecoder;
+import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
@@ -40,8 +44,8 @@ import org.springframework.web.servlet.config.annotation.InterceptorRegistry;
 import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
 
 @RestController
-@Profile("local & catalog-creation & catalog-cutover & !verification & !msk")
-class LocalCatalogRegistrationRoute implements HandlerInterceptor, WebMvcConfigurer, AutoCloseable {
+@Profile({"local & catalog-creation & catalog-cutover & !verification & !msk", "catalog-aws"})
+class CatalogRegistrationRoute implements HandlerInterceptor, WebMvcConfigurer, AutoCloseable {
     private static final String UPLOAD = "/api/v1/uploads/presign";
     private static final String LISTINGS = "/api/v1/listings";
     private static final String RECEIPT = "/api/v1/me/listing-registration";
@@ -52,22 +56,68 @@ class LocalCatalogRegistrationRoute implements HandlerInterceptor, WebMvcConfigu
     private static final Duration TIMEOUT = Duration.ofSeconds(3);
     private final JdbcTemplate database;
     private final ObjectReader json;
-    private final String target;
+    private final Destination destination;
     private final HttpClient client;
-    private final CutoverProof proof;
 
-    LocalCatalogRegistrationRoute(JdbcTemplate database, ObjectMapper mapper,
-            @Value("${bidflow.catalog.registration-port:8082}") int port, @Value("${server.address:}") String bindAddress,
-            @Value("${bidflow.catalog.cutover-secret:}") String secret) {
+    @Autowired
+    CatalogRegistrationRoute(JdbcTemplate database, ObjectMapper mapper, Environment env, ObjectProvider<JwtDecoder> decoders) {
+        this(database, mapper, env.matchesProfiles("catalog-aws") ? awsDestination(env, decoders.getIfAvailable() != null)
+                : localDestination(env.getProperty("bidflow.catalog.registration-port", Integer.class, 8082),
+                        env.getProperty("server.address", ""), env.getProperty("bidflow.catalog.cutover-secret", "")), httpClient());
+    }
+
+    CatalogRegistrationRoute(JdbcTemplate database, ObjectMapper mapper, int port, String bindAddress, String secret) {
+        this(database, mapper, localDestination(port, bindAddress, secret), httpClient());
+    }
+
+    CatalogRegistrationRoute(JdbcTemplate database, ObjectMapper mapper, Destination destination, HttpClient client) {
+        this.database = database;
+        this.destination = destination;
+        this.client = client;
+        json = mapper.readerFor(JsonNode.class).with(JsonParser.Feature.STRICT_DUPLICATE_DETECTION)
+                .with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
+    }
+
+    private static Destination localDestination(int port, String bindAddress, String secret) {
         if (!"127.0.0.1".equals(bindAddress) || port < 1 || port > 65_535) {
             throw new IllegalArgumentException("Catalog registration route requires explicit loopback binding and a valid port");
         }
-        this.database = database;
-        proof = new CutoverProof(secret);
-        json = mapper.readerFor(JsonNode.class).with(JsonParser.Feature.STRICT_DUPLICATE_DETECTION)
-                .with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
-        target = "http://127.0.0.1:" + port;
-        client = HttpClient.newBuilder().connectTimeout(TIMEOUT).proxy(HttpClient.Builder.NO_PROXY)
+        var proof = new CutoverProof(secret);
+        return new Destination(URI.create("http://127.0.0.1:" + port), proof, proof, null);
+    }
+
+    static Destination awsDestination(Environment env, boolean cognito) {
+        if (!env.matchesProfiles("verification") || env.matchesProfiles("local", "local-catalog", "e2e", "catalog-cutover") || !cognito) {
+            throw new IllegalArgumentException("AWS Catalog registration requires verification and Cognito without local profiles");
+        }
+        URI origin;
+        try {
+            origin = URI.create(env.getProperty("bidflow.catalog.aws-origin", ""));
+        } catch (IllegalArgumentException invalid) {
+            throw new IllegalArgumentException("Invalid AWS Catalog origin");
+        }
+        String host = origin.getHost();
+        if (!"https".equals(origin.getScheme()) || host == null || !host.contains(".") || host.matches("[0-9.]+")
+                || origin.getRawUserInfo() != null || origin.getRawQuery() != null || origin.getRawFragment() != null
+                || !"".equals(origin.getRawPath()) || !standardHttpsPort(origin)) {
+            throw new IllegalArgumentException("AWS Catalog requires a fixed HTTPS DNS origin");
+        }
+        var forward = new CutoverProof(env.getProperty("bidflow.catalog.aws-registration-proof", ""));
+        var reverse = new CutoverProof(env.getProperty("bidflow.catalog.aws-retirement-proof", ""));
+        if (forward.outbound().equals(reverse.outbound())) throw new IllegalArgumentException("AWS Catalog proofs must differ");
+        String bucket = env.getProperty("bidflow.catalog.aws-images-bucket", "");
+        if (!bucket.matches("bidflow-verification-[0-9]{12}-images")) {
+            throw new IllegalArgumentException("AWS Catalog requires a dedicated verification image bucket");
+        }
+        return new Destination(origin, forward, reverse, bucket + ".s3.ap-northeast-1.amazonaws.com");
+    }
+
+    record Destination(URI origin, CutoverProof registrationProof, CutoverProof retirementProof, String imageHost) {
+        boolean aws() { return imageHost != null; }
+    }
+
+    private static HttpClient httpClient() {
+        return HttpClient.newBuilder().connectTimeout(TIMEOUT).proxy(HttpClient.Builder.NO_PROXY)
                 .followRedirects(HttpClient.Redirect.NEVER).build();
     }
 
@@ -82,7 +132,7 @@ class LocalCatalogRegistrationRoute implements HandlerInterceptor, WebMvcConfigu
 
     @GetMapping(CutoverProof.RETIREMENT_PATH)
     ResponseEntity<Void> retirement(HttpServletRequest request) {
-        HttpStatus status = !proof.matches(request.getHeaders(CutoverProof.HEADER)) ? HttpStatus.UNAUTHORIZED
+        HttpStatus status = !destination.retirementProof().matches(request.getHeaders(CutoverProof.HEADER)) ? HttpStatus.UNAUTHORIZED
                 : retired() ? HttpStatus.NO_CONTENT : HttpStatus.SERVICE_UNAVAILABLE;
         return ResponseEntity.status(status).header("Cache-Control", "no-store").build();
     }
@@ -91,14 +141,19 @@ class LocalCatalogRegistrationRoute implements HandlerInterceptor, WebMvcConfigu
 
     @Override public boolean preHandle(HttpServletRequest request, HttpServletResponse response, Object handler) throws IOException {
         String path = request.getRequestURI().substring(request.getContextPath().length());
+        if (destination.aws() && ("GET".equals(request.getMethod()) || "POST".equals(request.getMethod()))
+                && !Set.of(UPLOAD, LISTINGS, RECEIPT).contains(path)) return error(response, 400, "INVALID_CATALOG_REQUEST");
         boolean post = "POST".equals(request.getMethod()) && (path.equals(UPLOAD) || path.equals(LISTINGS));
         if (!post && !("GET".equals(request.getMethod()) && path.equals(RECEIPT))) return true;
         var principal = request.getUserPrincipal();
-        if (principal == null || !ACTOR.matcher(principal.getName()).matches()) return error(response, 401, "UNAUTHORIZED");
+        String actor = destination.aws()
+                ? principal instanceof JwtAuthenticationToken jwt && jwt.isAuthenticated() ? jwt.getToken().getSubject() : null
+                : principal == null ? null : principal.getName();
+        if (actor == null || !ACTOR.matcher(actor).matches()) return error(response, 401, "UNAUTHORIZED");
         if (request.getQueryString() != null) return error(response, 400, "INVALID_CATALOG_REQUEST");
-        var outgoing = HttpRequest.newBuilder(URI.create(target + path)).timeout(TIMEOUT)
-                .header("Accept", "application/json").header("X-Actor-Id", principal.getName())
-                .header(CutoverProof.HEADER, proof.outbound());
+        var outgoing = HttpRequest.newBuilder(destination.origin().resolve(path)).timeout(TIMEOUT)
+                .header("Accept", "application/json").header("X-Actor-Id", actor)
+                .header(CutoverProof.HEADER, destination.registrationProof().outbound());
         if (!path.equals(UPLOAD)) {
             var keys = Collections.list(request.getHeaders(KEY));
             if (keys.size() != 1 || keys.getFirst().isBlank() || keys.getFirst().length() > 128) {
@@ -126,7 +181,7 @@ class LocalCatalogRegistrationRoute implements HandlerInterceptor, WebMvcConfigu
                 String code = knownCode(result.body(), 409);
                 return code == null ? error(response, 503, UNAVAILABLE) : error(response, 409, code);
             }
-            if (validReply(path, status, json.readValue(result.body()), principal.getName())) {
+            if (validReply(path, status, json.readValue(result.body()), actor)) {
                 return send(response, status, result.body());
             }
         } catch (InterruptedException interrupted) {
@@ -155,7 +210,7 @@ class LocalCatalogRegistrationRoute implements HandlerInterceptor, WebMvcConfigu
         return Set.of("UPLOAD_NOT_READY", "IDEMPOTENCY_KEY_PAYLOAD_MISMATCH").contains(code) ? code : null;
     }
 
-    private static boolean validReply(String path, int status, JsonNode node, String actor) {
+    private boolean validReply(String path, int status, JsonNode node, String actor) {
         if (node == null || !node.isObject()) return false;
         if (path.equals(UPLOAD)) return status == 201 && uploadReply(node, actor);
         if (path.equals(LISTINGS) && status == 201) {
@@ -173,22 +228,30 @@ class LocalCatalogRegistrationRoute implements HandlerInterceptor, WebMvcConfigu
         };
     }
 
-    private static boolean uploadReply(JsonNode node, String actor) {
+    private boolean uploadReply(JsonNode node, String actor) {
         var headers = node.path("requiredHeaders");
         if (node.size() != 5 || !uuid(node, "uploadId")
                 || !("products/" + actor + "/" + node.get("uploadId").asText()).equals(node.path("objectKey").asText())
-                || !headers.isObject() || headers.size() != 1
+                || !headers.isObject() || headers.size() != (destination.aws() ? 2 : 1)
                 || !ProductImagePolicy.allowsContentType(headers.path("Content-Type").asText())) return false;
         try {
             Instant.parse(node.path("expiresAt").asText());
             URI url = URI.create(node.path("uploadUrl").asText());
+            if (url.getRawUserInfo() != null || url.getRawFragment() != null) return false;
+            if (destination.aws()) {
+                return "*".equals(headers.path("If-None-Match").asText())
+                        && "https".equals(url.getScheme()) && destination.imageHost().equals(url.getHost())
+                        && standardHttpsPort(url) && ("/" + node.get("objectKey").asText()).equals(url.getPath())
+                        && url.getRawQuery() != null && !url.getRawQuery().isBlank();
+            }
             return "http".equals(url.getScheme()) && "127.0.0.1".equals(url.getHost())
-                    && url.getPort() > 0 && url.getPort() <= 65_535
-                    && url.getRawUserInfo() == null && url.getRawFragment() == null;
+                    && url.getPort() > 0 && url.getPort() <= 65_535;
         } catch (DateTimeParseException | IllegalArgumentException invalid) {
             return false;
         }
     }
+
+    private static boolean standardHttpsPort(URI uri) { return uri.getPort() == -1 || uri.getPort() == 443; }
 
     private static boolean uuid(JsonNode node, String field) {
         String value = node.path(field).asText();
