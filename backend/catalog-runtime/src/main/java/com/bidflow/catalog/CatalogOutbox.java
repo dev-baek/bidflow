@@ -14,11 +14,13 @@ import java.util.concurrent.TimeUnit;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.context.annotation.Profile;
 import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
 @Component
+@Profile("!catalog-aws")
 final class CatalogOutbox implements OutboxRepository {
     private static final Logger LOG = LoggerFactory.getLogger(CatalogOutbox.class);
     private final JdbcTemplate jdbc;
