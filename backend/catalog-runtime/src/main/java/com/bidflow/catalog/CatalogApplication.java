@@ -28,7 +28,7 @@ public class CatalogApplication {
         var app = new SpringApplication(CatalogApplication.class);
         app.addInitializers(context -> {
             Environment env = context.getEnvironment();
-            if (env.matchesProfiles("catalog-aws")) CatalogAwsStorageConfiguration.requireAws(env);
+            if (env.matchesProfiles("catalog-aws", "catalog-aws-events")) CatalogAwsStorageConfiguration.requireAws(env);
             else requireLocal(env);
         });
         return app;

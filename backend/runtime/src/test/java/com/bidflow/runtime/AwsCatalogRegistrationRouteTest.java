@@ -27,6 +27,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.mock.env.MockEnvironment;
+import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
@@ -118,12 +119,35 @@ class AwsCatalogRegistrationRouteTest {
         }
     }
 
+    @Test void readOnlyModeRefusesWriteRoutesAndReverseProofWithoutCallingEitherService() throws Exception {
+        var env = settings();
+        env.setActiveProfiles("verification", "catalog-aws");
+        var db = mock(JdbcTemplate.class);
+        var client = mock(HttpClient.class);
+        var jwt = new JwtAuthenticationToken(Jwt.withTokenValue("signed-test-token").header("alg", "RS256")
+                .subject("seller").build(), List.of());
+        try (var route = new CatalogRegistrationRoute(db, new ObjectMapper(),
+                CatalogRegistrationRoute.awsDestination(env, true), client)) {
+            var mvc = MockMvcBuilders.standaloneSetup(new LocalCatalogRegistrationRouteTest.Fallback())
+                    .addInterceptors(route).build();
+            mvc.perform(post("/api/v1/listings").principal(jwt).header("Idempotency-Key", "same-key")
+                            .contentType("application/json").content("{}"))
+                    .andExpect(status().isServiceUnavailable()).andExpect(header().string("Cache-Control", "no-store"));
+            var proof = new MockHttpServletRequest();
+            proof.addHeader(CutoverProof.HEADER, RETIREMENT);
+            assertThat(route.retirement(proof).getStatusCode().value()).isEqualTo(503);
+            verifyNoInteractions(client, db);
+        }
+        env.addActiveProfile("catalog-aws-events");
+        assertThatThrownBy(() -> CatalogRegistrationRoute.awsDestination(env, true)).isInstanceOf(IllegalArgumentException.class);
+    }
+
     private static MockEnvironment settings() {
         var env = new MockEnvironment().withProperty("bidflow.catalog.aws-origin", ORIGIN)
                 .withProperty("bidflow.catalog.aws-images-bucket", BUCKET)
                 .withProperty("bidflow.catalog.aws-registration-proof", REGISTRATION)
                 .withProperty("bidflow.catalog.aws-retirement-proof", RETIREMENT);
-        env.setActiveProfiles("verification", "catalog-aws");
+        env.setActiveProfiles("verification", "catalog-aws", "catalog-aws-events", "msk");
         return env;
     }
 

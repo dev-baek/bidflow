@@ -30,7 +30,7 @@ import org.springframework.test.web.servlet.MockMvc;
         "bidflow.catalog.aws-images-bucket=bidflow-verification-123456789012-images"
 })
 @Import(CognitoHttpSecurityConfiguration.class)
-@ActiveProfiles({"verification", "catalog-aws"})
+@ActiveProfiles({"verification", "catalog-aws", "catalog-aws-events", "msk"})
 class AwsCatalogRegistrationHttpTest {
     static final String REGISTRATION = "0101010101010101010101010101010101010101010101010101010101010101";
     static final String RETIREMENT = "0202020202020202020202020202020202020202020202020202020202020202";

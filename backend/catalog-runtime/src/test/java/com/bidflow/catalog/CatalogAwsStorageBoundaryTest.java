@@ -7,6 +7,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import com.bidflow.application.listing.CutoverProof;
 import com.bidflow.application.listing.ListingRegistrationUnavailableException;
 import org.junit.jupiter.api.Test;
+import org.springframework.boot.context.config.ConfigDataEnvironmentPostProcessor;
 import org.springframework.mock.env.MockEnvironment;
 import org.springframework.mock.web.MockHttpServletRequest;
 
@@ -60,6 +61,61 @@ class CatalogAwsStorageBoundaryTest {
         var mixed = settings();
         mixed.addActiveProfile("local-catalog");
         assertThatThrownBy(() -> CatalogAwsStorageConfiguration.requireAws(mixed)).isInstanceOf(IllegalStateException.class);
+    }
+
+    @Test void managedEventModeRequiresItsOwnProfileAndAllowsTheCatalogPoolToWrite() {
+        var env = eventSettings();
+        assertThatCode(() -> CatalogAwsStorageConfiguration.requireAws(env)).doesNotThrowAnyException();
+        try (var pool = new CatalogAwsStorageConfiguration().catalogAwsDataSource(env)) {
+            assertThat(pool.isReadOnly()).isFalse();
+            assertThat(pool.getHikariPoolMXBean()).isNull();
+        }
+        var connection = new CatalogMskConfiguration().catalogMskConnectionDetails(env);
+        assertThat(connection.getProducer().getBootstrapServers()).containsExactly(
+                "boot-fixture.kafka-serverless.ap-northeast-1.amazonaws.com:9098");
+        assertThat(connection.getConsumer().getBootstrapServers()).isEqualTo(connection.getProducer().getBootstrapServers());
+        assertThat(connection.getAdmin().getBootstrapServers()).isEqualTo(connection.getProducer().getBootstrapServers());
+    }
+
+    @Test void invalidManagedKafkaSettingsNeverOpenTheCatalogPool() {
+        java.util.Map.of(
+                "BIDFLOW_MSK_BOOTSTRAP_SERVERS", "127.0.0.1:9092",
+                "spring.kafka.producer.properties[security.protocol]", "PLAINTEXT",
+                "spring.kafka.consumer.properties[ssl.endpoint.identification.algorithm]", "",
+                "spring.kafka.admin.auto-create", "true",
+                "spring.kafka.listener.auto-startup", "false"
+        ).forEach((key, value) -> assertThatThrownBy(() -> CatalogAwsStorageConfiguration.requireAws(
+                eventSettings().withProperty(key, value))).isInstanceOf(IllegalStateException.class));
+        var withoutMsk = eventSettings();
+        withoutMsk.setActiveProfiles("verification", "catalog-aws", "catalog-aws-events");
+        assertThatThrownBy(() -> CatalogAwsStorageConfiguration.requireAws(withoutMsk)).isInstanceOf(IllegalStateException.class);
+    }
+
+    @Test void packagedProfilesLoadTheManagedKafkaContractAndIamPlugin() throws ClassNotFoundException {
+        var env = new MockEnvironment()
+                .withProperty("BIDFLOW_MSK_BOOTSTRAP_SERVERS", "boot-fixture.kafka-serverless.ap-northeast-1.amazonaws.com:9098");
+        env.setActiveProfiles("verification", "catalog-aws", "catalog-aws-events", "msk");
+        ConfigDataEnvironmentPostProcessor.applyTo(env);
+        assertThat(CatalogMskConfiguration.requireEvents(env)).hasSize(1);
+        assertThat(javax.security.auth.spi.LoginModule.class.isAssignableFrom(Class.forName(
+                "software.amazon.msk.auth.iam.IAMLoginModule", false, getClass().getClassLoader()))).isTrue();
+    }
+
+    private static MockEnvironment eventSettings() {
+        var env = settings().withProperty("spring.autoconfigure.exclude", "")
+                .withProperty("BIDFLOW_MSK_BOOTSTRAP_SERVERS", "boot-fixture.kafka-serverless.ap-northeast-1.amazonaws.com:9098")
+                .withProperty("spring.kafka.properties[security.protocol]", "SASL_SSL")
+                .withProperty("spring.kafka.properties[sasl.mechanism]", "AWS_MSK_IAM")
+                .withProperty("spring.kafka.properties[sasl.jaas.config]", "software.amazon.msk.auth.iam.IAMLoginModule required;")
+                .withProperty("spring.kafka.properties[sasl.client.callback.handler.class]", "software.amazon.msk.auth.iam.IAMClientCallbackHandler")
+                .withProperty("spring.kafka.consumer.properties[allow.auto.create.topics]", "false")
+                .withProperty("spring.kafka.consumer.enable-auto-commit", "false")
+                .withProperty("spring.kafka.producer.acks", "all")
+                .withProperty("spring.kafka.producer.properties[enable.idempotence]", "true")
+                .withProperty("spring.kafka.admin.auto-create", "false");
+        env.addActiveProfile("catalog-aws-events");
+        env.addActiveProfile("msk");
+        return env;
     }
 
     @Test void blocksWritesEvenWithTheCorrectServiceProofUntilTheAwsEventPathIsReady() {

@@ -49,4 +49,4 @@ Catalog나 내부 퇴역 확인에 실패하면 새 등록은 `503`과 `no-store
 
 - `verification,catalog-aws`에서 Catalog가 사용하는 DB는 도쿄 RDS의 `bidflow_catalog`이며, 계정은 `bidflow_catalog_runtime`만 허용한다. DB URL은 `jdbc:postgresql://<RDS 호스트>:<포트>/bidflow_catalog?sslmode=verify-full&sslrootcert=/etc/bidflow/rds-ca.pem` 형식으로 고정한다. [RDS TLS 확인](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/PostgreSQL.Concepts.General.SSL.html)용 CA는 #523에서 배포 파일로 준비한다.
 - 런타임은 Flyway/SQL 초기화를 실행하지 않는다. DB·스키마·역할은 배포 전 별도 운영자가 준비한다. 초기 연결 설정은 읽기 전용이며 DB 소유자·Auction 계정 또는 로컬 저장소 설정으로 대신 실행하지 않는다. S3는 공통 검증용 버킷 이름과 EC2 역할을 쓰는 기존 어댑터를 재사용한다.
-- 상품 접수와 새 업로드 서명은 현재 AWS 모드에서 **항상 503**이다. Kafka 자동 조립·Outbox 발행을 끄고 상태·사진 조회만 준비한다. #522의 관리형 이벤트 발행·결과 소비를 구현하고 검증한 다음에만 쓰기 전환 가드에 연결한다. 실제 AWS나 세 서비스의 AWS 모드 전체 여정은 이 단계의 완료 조건이 아니다.
+- 기본 AWS 모드에서 상품 접수와 새 업로드 서명은 **503**이다. Kafka 자동 조립·Outbox 발행을 끄고 상태·사진 조회만 준비한다. 쓰기 후보는 [#522의 명시적 관리형 이벤트 모드](issue-522-aws-split-messaging-search.md#i--catalog-쓰기-전환)뿐이며, Auction의 `RETIRED` 증명은 계속 필요하다. 실제 AWS나 세 서비스의 AWS 모드 전체 여정은 이 단계의 완료 조건이 아니다.

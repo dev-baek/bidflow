@@ -25,7 +25,7 @@ class MskKafkaConfigurationTest {
     private static final String CALLBACK = "software.amazon.msk.auth.iam.IAMClientCallbackHandler";
 
     @ParameterizedTest
-    @ValueSource(strings = {"msk", "verification,msk", "msk,verification"})
+    @ValueSource(strings = {"msk", "verification,msk", "msk,verification", "verification,catalog-aws,catalog-aws-events,msk"})
     void allKafkaClientsUseTheIamContract(String profiles) {
         kafkaContext(profiles)
                 .withPropertyValues("BIDFLOW_MSK_BOOTSTRAP_SERVERS=" + BROKER_A + ", " + BROKER_B,
@@ -50,6 +50,18 @@ class MskKafkaConfigurationTest {
                             .containsEntry("enable.auto.commit", false);
                     assertThat(context.getBean(KafkaProperties.class).getAdmin().isAutoCreate()).isFalse();
                 });
+    }
+
+    @Test
+    void splitEventsRejectAConsumerIamOverrideAndLocalBroker() {
+        var runner = kafkaContext("verification,catalog-aws,catalog-aws-events,msk");
+        runner.withPropertyValues("BIDFLOW_MSK_BOOTSTRAP_SERVERS=" + BROKER_A,
+                        "spring.kafka.consumer.properties[security.protocol]=PLAINTEXT")
+                .run(context -> assertThat(context.getStartupFailure()).hasRootCauseMessage(
+                        "Split events require the fixed Kafka IAM and TLS client configuration"));
+        runner.withPropertyValues("BIDFLOW_MSK_BOOTSTRAP_SERVERS=localhost:9092")
+                .run(context -> assertThat(context.getStartupFailure()).hasRootCauseMessage(
+                        "Split events require Tokyo MSK Serverless IAM bootstrap servers"));
     }
 
     @ParameterizedTest
