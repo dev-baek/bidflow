@@ -10,6 +10,17 @@
 
 검증 목표는 실제 Cognito 로그인 → 이미지 업로드 → 상품·경매 등록 → OpenSearch 검색 → MSK 입찰 처리 → Redis 실시간 갱신 → PostgreSQL 원장·최종 결과 대조다. 가짜 계정과 데이터만 사용한다. 대량 부하·장애 주입·상시 환경·신규 도메인 구입은 포함하지 않는다. CloudWatch 실제 알림은 [#359](https://github.com/dev-baek/bidflow/issues/359)의 범위와 승인이 맞을 때만 같은 실행 창에 넣는다.
 
+### 로컬 분리 검증 이후 첫 AWS 범위 선택
+
+[로컬 #407](issue-408-msa-transition-adr.md)과 [#507 실행 증적](../reports/issue-507-local-split-marketplace-journey.md)은 Auction·Catalog·Search를 각각 실행했다. 그러나 [루트 Dockerfile](../../Dockerfile)은 Auction의 `:runtime:bootJar`만 패키징하고, [검증 Terraform](../../infra/terraform/environments/verification/main.tf)은 한 종류의 `application_image`와 Auto Scaling Group으로 앱을 배포한다. 기존 AWS 검색 연결은 Auction 런타임이 관리형 OpenSearch에 붙는 구성이며, 독립 Search 런타임을 배포한다는 의미가 아니다. Catalog 등록·이벤트 연결과 Search 후보 라우팅은 로컬 전용이다. `local`·`e2e` 등으로 가드를 우회하거나, 로컬 인증·시계·퇴역 절차를 AWS에 그대로 옮기지 않는다.
+
+| 선택 | AWS에서 입증하는 것 | 착수 조건 |
+| --- | --- | --- |
+| A · 기존 배포 경로 스모크 | Auction 앱과 선택한 AWS 관리형 서비스의 연결, 실제 인증·사용자 여정·삭제. Catalog·Search 독립 배포 증적은 로컬에 한정한다. | 현재 #356의 배포 준비를 사용한다. 포함 서비스·최신 비용·정리 범위를 다시 확인하고 아래 승인 순서를 따른다. |
+| B · 세 서비스 독립 배포 검증 | AWS에서도 Auction·Catalog·Search를 따로 배포하고 서비스 간 라우팅·데이터 경계·복구를 입증한다. | 먼저 별도 사양에서 서비스별 이미지·런타임·권한, 사설 통신, DB 마이그레이션과 등록 경계, 각 런타임의 관리형 Kafka/Search 연동, 서비스별 health·롤백·삭제를 정한다. 코드와 모의 IaC 검증 후 새 예상 비용과 삭제 목록으로 승인받는다. |
+
+관리형 서비스 연결이 첫 목표라면 A가 현재 준비된 경로다. 마이크로서비스의 **AWS 독립 배포**가 첫 목표라면 B의 로컬 준비가 선행되어야 한다. A의 성공을 B의 성공으로 기록하지 않는다. 아래 2026-11-26 비용표는 기존 A 구성의 과거 추정치이며, 현재 견적이나 B의 예산 근거가 아니다.
+
 ## I. 승인과 실행의 구분
 
 | 단계 | 필요한 확인 | 허용 범위 |
