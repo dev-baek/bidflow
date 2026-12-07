@@ -43,4 +43,10 @@ Catalog나 내부 퇴역 확인에 실패하면 새 등록은 `503`과 `no-store
 
 - Catalog의 `bidflow.catalog.aws-auction-origin`은 경로 없는 사설 HTTPS 호스트다. 양쪽에 같은 등록/퇴역 비밀값 쌍을 각각 주입한다. Catalog는 등록/사진/상태 요청에서 등록용 값만 확인하고, 새 쓰기 전 퇴역 확인 요청에만 반대 방향 값을 보낸다. 사진·상태 읽기는 퇴역 확인을 호출하지 않는다.
 - Auction은 공개 상태인 Catalog 소유 경매만 내부 사진 API에 전달한다. 응답이 같은 이미지 버킷과 상품 사진 객체 경로를 가리킬 때만 리다이렉트한다. Catalog 실패나 응답 불일치를 레거시 사진 조회로 바꾸지 않는다.
-- 이 단계는 수신/사진 경계만 구현한다. Catalog 런타임은 아직 로컬 전용 시작 가드를 유지하고, 실제 AWS 실행용 DB·저장소 부팅과 #522의 이벤트 준비가 끝나기 전까지 분리 프로필을 배포하지 않는다.
+- 이 단계는 수신/사진 경계를 구현한다. DB·저장소 부팅과 #522의 이벤트 준비가 끝나기 전까지 분리 프로필을 실제 환경에 배포하지 않는다.
+
+### Catalog 데이터 부팅 (3단계: 읽기 전용)
+
+- `verification,catalog-aws`에서 Catalog가 사용하는 DB는 도쿄 RDS의 `bidflow_catalog`이며, 계정은 `bidflow_catalog_runtime`만 허용한다. DB URL은 `jdbc:postgresql://<RDS 호스트>:<포트>/bidflow_catalog?sslmode=verify-full&sslrootcert=/etc/bidflow/rds-ca.pem` 형식으로 고정한다. [RDS TLS 확인](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/PostgreSQL.Concepts.General.SSL.html)용 CA는 #523에서 배포 파일로 준비한다.
+- 런타임은 Flyway/SQL 초기화를 실행하지 않는다. DB·스키마·역할은 배포 전 별도 운영자가 준비한다. 초기 연결 설정은 읽기 전용이며 DB 소유자·Auction 계정 또는 로컬 저장소 설정으로 대신 실행하지 않는다. S3는 공통 검증용 버킷 이름과 EC2 역할을 쓰는 기존 어댑터를 재사용한다.
+- 상품 접수와 새 업로드 서명은 현재 AWS 모드에서 **항상 503**이다. Kafka 자동 조립·Outbox 발행을 끄고 상태·사진 조회만 준비한다. #522의 관리형 이벤트 발행·결과 소비를 구현하고 검증한 다음에만 쓰기 전환 가드에 연결한다. 실제 AWS나 세 서비스의 AWS 모드 전체 여정은 이 단계의 완료 조건이 아니다.

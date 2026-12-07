@@ -1,0 +1,10 @@
+spring:
+  kafka:
+    bootstrap-servers: ${BIDFLOW_CATALOG_KAFKA_BOOTSTRAP_SERVERS:127.0.0.1:9092}
+bidflow:
+  catalog:
+    storage:
+      endpoint: ${BIDFLOW_CATALOG_STORAGE_ENDPOINT:http://127.0.0.1:8333}
+      bucket: ${BIDFLOW_CATALOG_STORAGE_BUCKET:bidflow-catalog-images}
+      access-key: ${BIDFLOW_CATALOG_STORAGE_ACCESS_KEY:bidflow-local-access}
+      secret-key: ${BIDFLOW_CATALOG_STORAGE_SECRET_KEY:bidflow-local-secret}

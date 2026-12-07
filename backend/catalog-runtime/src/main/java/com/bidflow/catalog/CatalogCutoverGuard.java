@@ -58,6 +58,8 @@ final class CatalogCutoverGuard implements AutoCloseable {
             throw new ListingRegistrationUnavailableException(null);
         }
         if (!write) return;
+        // shortcut: keep AWS writes closed until #522 enables the managed event path.
+        if (aws) throw new ListingRegistrationUnavailableException(null);
         var pending = client.sendAsync(retirementRequest(), HttpResponse.BodyHandlers.discarding());
         try {
             if (pending.get(TIMEOUT.toMillis(), TimeUnit.MILLISECONDS).statusCode() != 204) {
