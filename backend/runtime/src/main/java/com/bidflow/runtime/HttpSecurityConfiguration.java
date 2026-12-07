@@ -81,11 +81,15 @@ class CognitoHttpSecurityConfiguration {
                     .anyRequest().denyAll()).build();
         }
         return http
-                .authorizeHttpRequests(authorize -> authorize
-                        .requestMatchers("/actuator/health/**").permitAll()
-                        .requestMatchers("/ws").permitAll()
-                        .requestMatchers(HttpMethod.GET, "/api/v1/listings/**", "/api/v1/auctions/**").permitAll()
-                        .anyRequest().authenticated())
+                .authorizeHttpRequests(authorize -> {
+                    if (environment.matchesProfiles("catalog-aws")) {
+                        // The controller verifies the dedicated Catalog-to-Auction proof, not a buyer token.
+                        authorize.requestMatchers(HttpMethod.GET, CutoverProof.RETIREMENT_PATH).permitAll();
+                    }
+                    authorize.requestMatchers("/actuator/health/**", "/ws").permitAll()
+                            .requestMatchers(HttpMethod.GET, "/api/v1/listings/**", "/api/v1/auctions/**").permitAll()
+                            .anyRequest().authenticated();
+                })
                 .oauth2ResourceServer(oauth2 -> oauth2.jwt(Customizer.withDefaults()))
                 .build();
     }
