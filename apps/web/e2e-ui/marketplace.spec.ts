@@ -289,11 +289,17 @@ test.describe("출품 화면", () => {
         return route.fulfill({ status: uploadId === "detail-1" ? 503 : 200 });
       });
       const submissions: Array<{ body: unknown; key: string | null; actor: string | null }> = [];
+      const registeredAuction = {
+        ...auction, auctionId: "3d777e5e-e42a-4663-93b6-3ea67309c847", productId: "0b081481-9229-4f3a-9d88-6e77f3c83607",
+      };
+      await page.route(`**/api/v1/auctions/${registeredAuction.auctionId}`, route => route.fulfill({ json: registeredAuction }));
       await page.route("**/api/v1/listings", async route => {
         const request = route.request();
         submissions.push({ body: request.postDataJSON(), key: await request.headerValue("Idempotency-Key"), actor: await request.headerValue("X-Actor-Id") });
         return submissions.length === 1 ? route.fulfill({ status: 503, json: {} })
-          : route.fulfill({ status: 201, json: { auctionId: auction.auctionId } });
+          : route.fulfill({ status: 201, json: {
+            auctionId: registeredAuction.auctionId, productId: registeredAuction.productId, status: "SCHEDULED",
+          } });
       });
 
       await page.goto("/login");
@@ -342,11 +348,11 @@ test.describe("출품 화면", () => {
       });
 
       await submit.click();
-      await expect(form.getByRole("alert")).toContainText("입력한 내용은 그대로 유지됩니다.");
+      await expect(form.getByText(/등록 결과를 아직 확인하지 못했어요/)).toBeVisible();
       await expect(start).toHaveValue("2026-12-02T03:17");
       await expect(end).toHaveValue("2026-12-02T09:41");
       await expect(cover.getByText("업로드 완료")).toBeVisible();
-      await submit.click();
+      await form.getByRole("button", { name: "같은 요청 다시 보내기" }).click();
       await form.getByRole("link", { name: "경매 상세 보기" }).click();
       await expect(page.getByRole("heading", { name: title })).toBeVisible();
       expect(submissions).toHaveLength(2);

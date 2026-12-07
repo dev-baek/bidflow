@@ -26,32 +26,21 @@ export type ListingDraft = Readonly<{
 
 export type ListingField = keyof Omit<ListingDraft, "images"> | "images";
 export type ListingErrors = Readonly<Partial<Record<ListingField, string>>>;
-export type ListingFormMode =
-  | "EDITING"
-  | "UPLOADING_IMAGES"
-  | "VALIDATION_ERROR"
-  | "SUBMITTING"
-  | "SUCCEEDED"
-  | "SUBMIT_ERROR";
-
 export type ListingFormState = Readonly<{
-  mode: ListingFormMode;
-  idempotencyKey: string;
+  mode: "EDITING" | "VALIDATION_ERROR";
   draft: ListingDraft;
   errors: ListingErrors;
-  auctionId?: string;
 }>;
 
 export type ListingFormAction =
+  | Readonly<{ type: "RESET_DRAFT" }>
   | Readonly<{ type: "FIELD_CHANGED"; field: Exclude<ListingField, "images">; value: string }>
   | Readonly<{ type: "IMAGES_SELECTED"; images: readonly ListingImage[] }>
   | Readonly<{ type: "IMAGE_UPLOAD_STARTED"; localId: string }>
   | Readonly<{ type: "IMAGE_UPLOAD_COMPLETED"; localId: string; uploadId: string; objectKey: string }>
   | Readonly<{ type: "IMAGE_UPLOAD_FAILED"; localId: string; errorCode: string }>
   | Readonly<{ type: "IMAGE_REMOVED"; localId: string }>
-  | Readonly<{ type: "SUBMIT_REQUESTED"; now: Date }>
-  | Readonly<{ type: "SUBMIT_SUCCEEDED"; auctionId: string }>
-  | Readonly<{ type: "SUBMIT_FAILED"; invalidAmount?: boolean }>;
+  | Readonly<{ type: "VALIDATION_FAILED"; errors: ListingErrors }>;
 
 const initialDraft: ListingDraft = {
   title: "",
@@ -73,12 +62,10 @@ const tenMinutesInMilliseconds = 10 * 60 * 1000;
 const fourteenDaysInMilliseconds = 14 * 24 * 60 * 60 * 1000;
 
 export function createListingFormState(
-  idempotencyKey: string,
   draft: ListingDraft = initialDraft,
 ): ListingFormState {
   return {
     mode: "EDITING",
-    idempotencyKey,
     draft,
     errors: {},
   };
@@ -89,6 +76,7 @@ export function listingFormReducer(
   action: ListingFormAction,
 ): ListingFormState {
   switch (action.type) {
+    case "RESET_DRAFT": return createListingFormState();
     case "FIELD_CHANGED":
       return withDraft(state, { ...state.draft, [action.field]: action.value });
     case "IMAGES_SELECTED":
@@ -107,16 +95,7 @@ export function listingFormReducer(
       return withImages(state, action.localId, (image) => ({ ...image, status: "FAILED", errorCode: action.errorCode }));
     case "IMAGE_REMOVED":
       return withDraft(state, { ...state.draft, images: state.draft.images.filter((image) => image.localId !== action.localId) });
-    case "SUBMIT_REQUESTED": {
-      const errors = validateListingDraft(state.draft, action.now);
-      return Object.keys(errors).length === 0
-        ? { ...state, mode: "SUBMITTING", errors: {} }
-        : { ...state, mode: "VALIDATION_ERROR", errors };
-    }
-    case "SUBMIT_SUCCEEDED": return { ...state, mode: "SUCCEEDED", auctionId: action.auctionId };
-    case "SUBMIT_FAILED": return action.invalidAmount
-      ? { ...state, mode: "VALIDATION_ERROR", errors: { startingPrice: WON_AMOUNT_MESSAGE } }
-      : { ...state, mode: "SUBMIT_ERROR" };
+    case "VALIDATION_FAILED": return { ...state, mode: "VALIDATION_ERROR", errors: action.errors };
   }
 }
 
