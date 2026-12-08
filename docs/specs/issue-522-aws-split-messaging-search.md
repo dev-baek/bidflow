@@ -34,3 +34,5 @@
 1. **MSK·생성 흐름:** 구성 대역에서 Auction/Catalog의 프로필·인증·생성 토픽/그룹·DLT 범위를 고정한다. 로컬 Kafka와 격리 DB에서 접수 → 생성 → 동일 결과 수렴, Broker/소비 중단 뒤 복구, 중복 생성 없음과 쓰기 기본 보류를 검증한다.
 2. **독립 Search:** 가짜 SigV4 요청·응답과 로컬 OpenSearch에서 alias 준비/미준비, 버전·비노출, 중복/역순, 재연결을 검증한다. 같은 공개 URL이 Search에 연결되고 중단 중 거래가 계속되는지도 확인한다.
 3. **완료 점검:** 두 단계의 증적을 #521/#522에 연결한다. 모의 IAM·로컬 Kafka 결과를 실제 MSK 정책·권한 검증으로 바꾸어 기록하지 않는다. 리소스는 만들지 않는다.
+
+실행 결과: [병합 후 분리 서비스 통합 검증](../reports/issue-522-aws-split-messaging-search-verification.md).

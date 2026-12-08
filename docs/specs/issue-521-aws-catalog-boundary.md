@@ -31,6 +31,8 @@ Catalog나 내부 퇴역 확인에 실패하면 새 등록은 `503`과 `no-store
 2. **Catalog 사진·저장소:** 앱 코드의 부팅 조건과 SDK 대역에서 AWS 저장소 권한, 사진 내부 경로 인증, 비공개·잘못된 리다이렉트 거부, Catalog 장애 시 공개 사진에서만 오류를 확인한다.
 3. **분리 회귀:** 격리 DB 역할과 모의 서비스/로컬 Kafka로 같은 판매자·키의 접수와 결과 수렴, 중복 생성 없음, 다른 판매자에 노출 없음, 기존 Auction 거래 유지 증적을 남긴다. 실제 Cognito·S3·ALB·MSK 또는 계정 검증은 #356 전까지 하지 않는다.
 
+공통 로컬 증적: [접수 복구·사진·입찰 및 분리 DB 대조](../reports/issue-522-aws-split-messaging-search-verification.md).
+
 ### Auction 측 설정 계약 (1단계)
 
 `verification,catalog-aws`를 함께 쓸 때만 별도 등록 전달을 연다. 이 프로필은 Catalog 수신·사진·이벤트·사설 라우팅 준비가 모두 완료되기 전에는 실제 배포에서 사용하지 않는다.

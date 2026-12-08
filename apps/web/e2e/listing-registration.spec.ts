@@ -18,6 +18,11 @@ const enabled = Boolean(process.env.BIDFLOW_E2E_BASE_URL);
 const webBaseUrl = process.env.BIDFLOW_E2E_BASE_URL ?? "http://127.0.0.1:5173";
 const apiBaseUrl = process.env.BIDFLOW_E2E_API_BASE_URL ?? "http://127.0.0.1:8080";
 const catalogJourney = process.env.BIDFLOW_E2E_CATALOG_JOURNEY === "1";
+const catalogSearchOutage = process.env.BIDFLOW_E2E_CATALOG_SEARCH_OUTAGE === "1";
+if (catalogSearchOutage && (!catalogJourney || !enabled || [webBaseUrl, apiBaseUrl].some(value => {
+  const url = new URL(value);
+  return url.protocol !== "http:" || url.hostname !== "127.0.0.1";
+}))) throw new Error("Catalog Search outage requires the isolated loopback journey");
 if (catalogJourney && (!enabled || ![webBaseUrl, apiBaseUrl].every(url => /^http:\/\/127\.0\.0\.1:[1-9]\d*$/.test(url)))) {
   throw new Error("Catalog 분리 검증은 명시적인 127.0.0.1 주소에서만 실행할 수 있습니다.");
 }
@@ -615,7 +620,7 @@ test.describe("상품 등록·입찰 Browser 흐름", () => {
     });
 
     test("사진 접수에서 Search·Auction 입찰과 공개 및 본인 낙찰까지 연결한다", async ({ page, browser, request }) => {
-      test.setTimeout(90_000);
+      test.setTimeout(catalogSearchOutage ? 180_000 : 90_000);
       const clock = await catalogClock(request);
       const title = `catalog507sale${randomUUID().replaceAll("-", "")}`;
       await fillListing(page, "e2e-catalog-sale-seller", title, "10000", clock.startsAt, clock.endsAt);
@@ -649,6 +654,14 @@ test.describe("상품 등록·입찰 Browser 흐름", () => {
         await Promise.all([waitForAuctionSubscriptions(buyer, auctionId), link.click()]);
         const photo = buyer.getByRole("img", { name: `${title} 사진 1` });
         await expect(photo).toHaveJSProperty("naturalWidth", auctionPhotoWidth, { timeout: 15_000 });
+        if (catalogSearchOutage) {
+          console.log("CATALOG_JOURNEY_STOP_SEARCH");
+          await expect.poll(async () => {
+            const response = await request.get(search);
+            return response.status() === 503 ? (await response.json()).code : null;
+          }, { timeout: 30_000 }).toBe("SEARCH_UNAVAILABLE");
+          expect((await request.get(`${apiBaseUrl}/api/v1${path}`)).status()).toBe(200);
+        }
         await setE2eClock(request, clock.bidding);
         await submitDirectBid(buyer, auctionId, "12000");
         const trade = buyer.getByRole("region", { name: "경매 정보" });
@@ -659,10 +672,14 @@ test.describe("상품 등록·입찰 Browser 흐름", () => {
         await expect(trade.getByRole("region", { name: "본인 입찰 결과" }).getByRole("status")).toHaveText("내가 낙찰받았습니다.");
         await expect(page.getByText("낙찰 · 12,000원", { exact: true })).toBeVisible({ timeout: 15_000 });
         await expect(page.getByText("내가 낙찰받았습니다.")).toHaveCount(0);
+        if (catalogSearchOutage) {
+          expect((await request.get(search)).status()).toBe(503);
+          console.log("CATALOG_JOURNEY_START_SEARCH");
+        }
         await expect.poll(async () => {
           const response = await request.get(search);
           return response.ok() ? (await response.json()).items : null;
-        }, { timeout: 20_000 }).toEqual([]);
+        }, { timeout: catalogSearchOutage ? 40_000 : 20_000 }).toEqual([]);
         console.log(`CATALOG_JOURNEY_SALE ${auctionId}`);
       } finally {
         await bidder.close();
