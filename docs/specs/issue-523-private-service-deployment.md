@@ -25,6 +25,8 @@ CloudFront·Cognito 및 Auction의 공개 API/WS 주소는 그대로 둔다. 공
 
 ## D/B · 데이터와 실행 권한 (#535)
 
+준비 입력과 실제 정책 범위는 [#535 분리 런타임 IAM](issue-535-split-runtime-iam.md)에 정리한다.
+
 | 서비스 | 필요한 서비스 계정 권한 | 명시적 제외 |
 | --- | --- | --- |
 | Auction | `bidflow` 런타임 DB 계정, 기존 Redis, 기존 거래 MSK 범위 + 생성 요청 소비·결과/검색 상태 발행 | Catalog DB·마이그레이션 계정, 분리 활성화 후 레거시 검색 색인 갱신 |

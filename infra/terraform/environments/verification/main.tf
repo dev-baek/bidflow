@@ -54,6 +54,16 @@ module "iam" {
     rds_secret_arn     = module.private_rds.master_user_secret_arn
     redis_secret_arn   = module.managed_redis.secret_arn
   } : null
+  split_runtime = var.split_runtime_secret_arns != null && local.split_runtime_dependencies_enabled ? {
+    ecr_repository_arns = merge(
+      { auction = module.application_edge.ecr_repository_arn },
+      { for service, repository in aws_ecr_repository.split_service : service => repository.arn },
+    )
+    secret_arns           = merge(var.split_runtime_secret_arns, { redis = module.managed_redis.secret_arn })
+    image_bucket_arn      = one(module.listing_images[*].bucket_arn)
+    msk_cluster_arn       = module.managed_kafka.cluster_arn
+    opensearch_domain_arn = module.managed_opensearch.domain_arn
+  } : null
 }
 
 module "web_delivery" {
