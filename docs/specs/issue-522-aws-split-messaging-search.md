@@ -26,6 +26,7 @@
 - 기존 공개 검색 URL과 응답을 유지한다. AWS 분리 모드에서만 Auction이 고정 사설 HTTPS 경로의 Search에 요청한다. 클라이언트의 인증 헤더·대상 주소는 Search에 복사하지 않는다. Search 장애는 검색 `503`; 상세·입찰·마감은 영향받지 않고 레거시 색인으로 자동 폴백하지 않는다. 분리 모드에서는 구 색인 소비와 원본 재색인 경로를 격리해 두 색인이 같은 공개 경로를 쓰지 않게 한다.
 - Auction에서는 검증 프로필과 함께 `search-aws`를 명시하고 `BIDFLOW_SEARCH_AWS_ORIGIN`에 경로 없는 HTTPS DNS 원점만 지정한다. 검색 API 경로는 코드에서 고정한다. 이 모드에서는 레거시 검색 클라이언트·소비자·재색인 API가 조립되지 않는다. 실제 사설 DNS·네트워크 격리와 활성화는 #523/#524의 별도 배포 검증 범위다.
 - Search는 Auction/Catalog JDBC·Redis·S3나 거래 개인 토픽을 사용하지 않는다. 기존 AWS 클라이언트의 [OpenSearch SigV4 서명](https://docs.aws.amazon.com/opensearch-service/latest/developerguide/managedomains-signing-service-requests.html) 방식을 재사용하되, Search가 JDBC 어댑터 모듈에 의존하지 않게 한다. Auction에만 맞춘 기존 응답 필터링은 그대로 복제하지 않는다.
+- 독립 Search 런타임은 `verification,search-aws,msk`, `BIDFLOW_MSK_BOOTSTRAP_SERVERS`, `BIDFLOW_SEARCH_AWS_ENDPOINT`, `BIDFLOW_SEARCH_AWS_REGION`을 사용한다. 올바른 Kafka 구성과 운영자가 준비한 두 alias를 확인하지 못하면 시작하지 않는다. 이 모드는 Kafka에서 고정 그룹으로 공개 검색 상태를 읽기만 하며, OpenSearch의 검색과 버전 지정 쓰기를 수행한다.
 - 운영 역할이 인덱스·읽기/쓰기 alias와 매핑을 먼저 준비한다. AWS Search 앱은 시작 시 생성/변경하지 않는다. 승인된 alias 조회, 검색, 쓰기 alias 문서 갱신만 허용한다. 서명 테스트는 조회 응답 본문, `require_alias`·`version_type=external`·`version` 쿼리, 정상적인 버전 충돌과 다른 오류의 구분을 확인한다. 성공 또는 확인된 과거 버전만 소비 완료로 세고, 오류 본문은 외부나 로그에 그대로 노출하지 않는다.
 
 ## T · 구현 순서와 완료 증적

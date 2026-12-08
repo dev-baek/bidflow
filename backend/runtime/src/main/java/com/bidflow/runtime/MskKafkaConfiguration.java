@@ -1,6 +1,6 @@
 package com.bidflow.runtime;
 
-import com.bidflow.adapters.messaging.MskEventConnections;
+import com.bidflow.event.MskEventConnections;
 import java.util.Arrays;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.kafka.KafkaConnectionDetails;

@@ -1,13 +1,13 @@
 package com.bidflow.runtime;
 
 import com.bidflow.adapters.persistence.JdbcProductSearchDocumentSource;
-import com.bidflow.adapters.search.AwsOpenSearchTransport;
 import com.bidflow.adapters.search.OpenSearchProductDocumentWriter;
 import com.bidflow.application.search.ProductSearchDocumentSource;
 import com.bidflow.application.search.ProductSearchDocumentWriter;
 import com.bidflow.application.search.SearchIndexingService;
 import com.bidflow.searchquery.ProductSearchReader;
 import com.bidflow.searchquery.SearchListingsService;
+import com.bidflow.searchquery.opensearch.AwsOpenSearchTransport;
 import com.bidflow.searchquery.opensearch.OpenSearchProductSearchReader;
 import com.bidflow.searchquery.opensearch.OpenSearchTransport;
 import com.bidflow.searchquery.web.SearchController;
