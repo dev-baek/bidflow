@@ -18,7 +18,7 @@
 
 - S3 객체는 전용 버킷의 `products/*`로 제한한다. Auction과 Catalog의 `ListBucket`은 그 버킷에서 없는 객체를 `HeadObject`로 검사할 때 404를 구분하기 위해 필요하며, 삭제 권한은 없다. [S3 HeadObject 권한](https://docs.aws.amazon.com/AmazonS3/latest/API/API_HeadObject.html)
 - Kafka의 토픽과 그룹 권한에는 와일드카드를 쓰지 않는다. AWS의 [지정 토픽 멱등 쓰기 지침](https://docs.aws.amazon.com/msk/latest/developerguide/create-iam-access-control-policies.html)에 따라 쓰는 두 역할에만 같은 클러스터의 idempotent-write 권한과 transactional-id 리소스 예외를 둔다. Search에는 이 권한이 없다. 토픽·그룹 생성/삭제, 인덱스 준비, DB 마이그레이션은 실행 역할의 권한이 아니다. 실제 MSK Serverless의 멱등 쓰기 호환성은 AWS에서 검증하기 전까지 미확인으로 둔다.
-- 분리 Auction은 레거시 검색 소비자와 `listing-event` 발행 권한을 갖지 않는다. 전환 전 레거시 Outbox가 남아 있지 않은지 운영자가 확인한다. DB TLS·IMDSv2·키 허용 목록과 역할의 인스턴스 적용은 #535의 다음 변경, 네트워크·사설 라우트는 #536에서 검증한다.
+- 분리 Auction은 레거시 검색 소비자와 `listing-event` 발행 권한을 갖지 않는다. 전환 전 레거시 Outbox가 남아 있지 않은지 운영자가 확인한다. DB TLS·IMDSv2·키 허용 목록은 [분리 부팅 사양](issue-535-split-runtime-bootstrap.md), 네트워크·사설 라우트는 #536에서 검증한다.
 
 ## T · 검증 범위
 

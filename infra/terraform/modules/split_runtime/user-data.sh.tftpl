@@ -1,0 +1,122 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+
+fail() { printf '%s\n' "$1" >&2; exit 1; }
+config=$(printf '%s' '${config_base64}' | base64 -d)
+region=ap-northeast-1
+unset AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN AWS_SECURITY_TOKEN AWS_PROFILE AWS_DEFAULT_PROFILE
+unset AWS_ROLE_ARN AWS_WEB_IDENTITY_TOKEN_FILE AWS_CONTAINER_CREDENTIALS_FULL_URI AWS_CONTAINER_CREDENTIALS_RELATIVE_URI
+unset AWS_EC2_METADATA_DISABLED AWS_EC2_METADATA_SERVICE_ENDPOINT AWS_EC2_METADATA_SERVICE_ENDPOINT_MODE
+export AWS_PAGER='' AWS_CONFIG_FILE=/dev/null AWS_SHARED_CREDENTIALS_FILE=/dev/null AWS_IGNORE_CONFIGURED_ENDPOINT_URLS=true
+
+config_string() {
+  jq -er --arg key "$1" '.[$key] | strings | select(length > 0 and (test("[[:cntrl:]]") | not))' <<< "$config" 2>/dev/null
+}
+
+service=$(config_string service) || fail 'Invalid split service configuration.'
+image=$(config_string image) || fail 'Invalid split service image.'
+case "$service" in
+  auction)
+    repository=application port=8080 database=bidflow prefix=BIDFLOW
+    profiles=verification,catalog-aws,catalog-aws-events,msk,search-aws
+    required='["BIDFLOW_CATALOG_AWS_IMAGES_BUCKET","BIDFLOW_CATALOG_AWS_ORIGIN","BIDFLOW_COGNITO_CLIENT_ID","BIDFLOW_COGNITO_ISSUER_URI","BIDFLOW_MSK_BOOTSTRAP_SERVERS","BIDFLOW_SEARCH_AWS_ORIGIN","BIDFLOW_VERIFICATION_WEB_ORIGIN"]'
+    ;;
+  catalog)
+    repository=catalog port=8082 database=bidflow_catalog prefix=BIDFLOW_CATALOG
+    profiles=verification,catalog-aws,catalog-aws-events,msk
+    required='["BIDFLOW_CATALOG_AWS_AUCTION_ORIGIN","BIDFLOW_CATALOG_AWS_IMAGES_BUCKET","BIDFLOW_MSK_BOOTSTRAP_SERVERS"]'
+    ;;
+  search)
+    repository=search port=8080
+    profiles=verification,search-aws,msk
+    required='["BIDFLOW_MSK_BOOTSTRAP_SERVERS","BIDFLOW_SEARCH_AWS_ENDPOINT"]'
+    ;;
+  *) fail 'Invalid split service configuration.' ;;
+esac
+[[ $image =~ ^[0-9]{12}\.dkr\.ecr\.ap-northeast-1\.amazonaws\.com/bidflow-verification-$repository@sha256:[0-9a-f]{64}$ ]] ||
+  fail 'Invalid split service image.'
+registry=$${image%%/*}
+
+managed_env=$(jq -er --argjson required "$required" '
+  .runtime_env | select(type == "object" and keys == ($required | sort)) |
+  select(all(.[]; type == "string" and length > 0 and (test("[[:cntrl:]]") | not))) |
+  to_entries[] | "\(.key)=\(.value)"
+' <<< "$config" 2>/dev/null) || fail 'Invalid managed split runtime environment.'
+
+get_secret() {
+  aws secretsmanager get-secret-value --region "$region" --secret-id "$1" \
+    --version-stage AWSCURRENT --query SecretString --output text 2>/dev/null
+}
+
+run_dir=/etc/bidflow/split-runtime
+install -d -m 0700 "$run_dir"
+pending_env=$(mktemp "$run_dir/env.XXXXXX")
+docker_config=''
+cleanup() {
+  rm -f -- "$pending_env"
+  if [[ -n $docker_config ]]; then rm -r -- "$docker_config"; fi
+}
+trap cleanup EXIT
+printf 'SPRING_PROFILES_ACTIVE=%s\nSERVER_ADDRESS=0.0.0.0\nSERVER_PORT=%s\n%s\n' \
+  "$profiles" "$port" "$managed_env" > "$pending_env"
+
+docker_args=(--detach --name "bidflow-$service" --restart unless-stopped --env-file "$run_dir/runtime.env" --publish "$port:$port")
+if [[ $service != search ]]; then
+  ca=/etc/bidflow/rds-ca.pem
+  [[ -s $ca && ! -L $ca ]] && openssl x509 -in "$ca" -noout -checkend 0 >/dev/null 2>&1 ||
+    fail 'Missing or invalid RDS CA bundle.'
+  ca_mode=$(stat -c '%a' "$ca" 2>/dev/null || stat -f '%Lp' "$ca" 2>/dev/null) ||
+    fail 'Unable to verify RDS CA bundle permissions.'
+  [[ $ca_mode == 444 || $ca_mode == 644 ]] || fail 'Invalid RDS CA bundle permissions.'
+  host=$(config_string database_host) || fail 'Invalid split database endpoint.'
+  db_port=$(jq -er '.database_port | select(type == "number" and . == floor and . >= 1 and . <= 65535)' <<< "$config" 2>/dev/null) ||
+    fail 'Invalid split database port.'
+  [[ $host =~ ^[a-z0-9-]+\.[a-z0-9-]+\.ap-northeast-1\.rds\.amazonaws\.com$ ]] || fail 'Invalid split database endpoint.'
+  runtime_arn=$(config_string runtime_secret_arn) || fail 'Missing split runtime Secret reference.'
+  database_arn=$(config_string database_secret_arn) || fail 'Missing split database Secret reference.'
+  proofs=$(get_secret "$runtime_arn" | LC_ALL=C awk -F= '
+    /^$/ { next }
+    NF != 2 || $1 !~ /^BIDFLOW_CATALOG_AWS_(REGISTRATION|RETIREMENT)_PROOF$/ ||
+    $2 !~ /^[0-9a-f]+$/ || length($2) != 64 || seen[$1]++ { exit 1 }
+    { print; values[$2] = 1; ++count }
+    END { if (count != 2 || length(values) != 2) exit 1 }
+  ') || fail 'Invalid split runtime Secret.'
+  username=$(printf 'bidflow_%s_runtime' "$service")
+  password=$(get_secret "$database_arn" | jq -ers --arg user "$username" '
+    select(length == 1) | .[0] |
+    select(type == "object" and keys == ["password","username"] and .username == $user) |
+    .password | strings | select(length > 0 and (test("[[:cntrl:]]") | not))
+  ' 2>/dev/null) || fail 'Invalid split database Secret.'
+  printf '%s\nSPRING_FLYWAY_ENABLED=false\nSPRING_SQL_INIT_MODE=never\n%s_DATABASE_URL=jdbc:postgresql://%s:%s/%s?sslmode=verify-full&sslrootcert=%s\n%s_DATABASE_USER=%s\n%s_DATABASE_PASSWORD=%s\n' \
+    "$proofs" "$prefix" "$host" "$db_port" "$database" "$ca" "$prefix" "$username" "$prefix" "$password" >> "$pending_env"
+  unset password proofs
+  docker_args+=(--mount "type=bind,src=$ca,dst=$ca,readonly")
+fi
+
+if [[ $service == auction ]]; then
+  redis_arn=$(config_string redis_secret_arn) || fail 'Missing Redis Secret reference.'
+  redis_host=$(config_string redis_host) || fail 'Invalid Redis endpoint.'
+  [[ $redis_host =~ ^[a-z0-9.-]+\.cache\.amazonaws\.com$ ]] || fail 'Invalid Redis endpoint.'
+  redis_token=$(get_secret "$redis_arn" | jq -ers '
+    select(length == 1) | .[0] | select(keys == ["redis_auth_token"]) |
+    .redis_auth_token | strings | select(test("^[A-Za-z0-9]{32}$"))
+  ' 2>/dev/null) || fail 'Invalid Redis Secret.'
+  bucket=$(jq -er '.runtime_env.BIDFLOW_CATALOG_AWS_IMAGES_BUCKET' <<< "$config")
+  printf 'SPRING_DATA_REDIS_HOST=%s\nSPRING_DATA_REDIS_PORT=6379\nSPRING_DATA_REDIS_SSL_ENABLED=true\nSPRING_DATA_REDIS_PASSWORD=%s\nBIDFLOW_STORAGE_VERIFICATION_BUCKET=%s\nBIDFLOW_STORAGE_VERIFICATION_REGION=%s\n' \
+    "$redis_host" "$redis_token" "$bucket" "$region" >> "$pending_env"
+  unset redis_token
+elif [[ $service == search ]]; then
+  printf 'BIDFLOW_SEARCH_AWS_REGION=%s\n' "$region" >> "$pending_env"
+fi
+
+docker_config=$(mktemp -d "$run_dir/docker.XXXXXX")
+export DOCKER_CONFIG=$docker_config
+if ! aws ecr get-login-password --region "$region" 2>/dev/null |
+  docker login --username AWS --password-stdin "$registry" >/dev/null 2>&1; then
+  fail 'Registry login failed.'
+fi
+docker pull "$image" >/dev/null 2>&1 || fail 'Unable to pull split service image.'
+mv -f -- "$pending_env" "$run_dir/runtime.env"
+docker run "$${docker_args[@]}" "$image" >/dev/null 2>&1 ||
+  fail 'Unable to start split service container.'
