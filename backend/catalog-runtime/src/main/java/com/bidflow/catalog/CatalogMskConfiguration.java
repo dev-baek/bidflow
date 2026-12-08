@@ -1,6 +1,6 @@
 package com.bidflow.catalog;
 
-import com.bidflow.adapters.messaging.MskEventConnections;
+import com.bidflow.event.MskEventConnections;
 import java.util.List;
 import org.springframework.boot.autoconfigure.kafka.KafkaConnectionDetails;
 import org.springframework.boot.autoconfigure.kafka.KafkaProperties;

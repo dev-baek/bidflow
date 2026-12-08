@@ -32,11 +32,17 @@ import java.util.concurrent.TimeUnit;
 @Import(SearchController.class)
 public class SearchApplication {
     public static void main(String[] args) {
-        SpringApplication.run(SearchApplication.class, args);
+        var application = new SpringApplication(SearchApplication.class);
+        application.addInitializers(context -> {
+            if (context.getEnvironment().matchesProfiles("verification", "search-aws", "msk")) {
+                AwsSearchConfiguration.requireMsk(context.getEnvironment());
+            }
+        });
+        application.run(args);
     }
 
     @Bean
-    @Profile("!local-candidate")
+    @Profile("!local-candidate & !search-aws")
     SearchIndex searchIndex(ObjectMapper mapper, @Value("${bidflow.search.endpoint}") URI endpoint) {
         return new SearchIndex(mapper, endpoint);
     }
