@@ -27,3 +27,10 @@ variable "certificate_arn" {
     error_message = "certificate_arn must be an ap-northeast-1 ACM certificate ARN."
   }
 }
+
+variable "deny_internal_paths" {
+  description = "Block the app internal namespaces before enabling the split deployment."
+  type        = bool
+  default     = false
+  nullable    = false
+}
