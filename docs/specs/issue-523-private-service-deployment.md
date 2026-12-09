@@ -20,6 +20,8 @@ CloudFront·Cognito 및 Auction의 공개 API/WS 주소는 그대로 둔다. 공
 
 verification의 `enable_split_network`는 기본값이 `false`이며, 켜면 기존 레거시 규칙을 건드리지 않고 사설 ALB와 서비스 세 개의 SG만 준비한다. SG 간 데이터 규칙은 Auction→RDS·Redis·MSK, Catalog→RDS·MSK, Search→MSK·OpenSearch로 제한한다. 두 DB가 같은 RDS를 쓰므로 DB 계정 간 권한 분리는 SG가 아니라 DB에서 처리한다. 각 서비스는 ECR·Secrets Manager·S3 등 부팅/실행에 필요한 HTTPS를 위해 기존 사설 서브넷 라우팅을 사용한다. HTTPS 송신은 목적지를 제한하지 않으므로 관리형 OpenSearch의 수신 SG가 서비스 경계를 강제한다. 이 옵션만으로 NAT·ALB·인스턴스·DNS는 생성되지 않는다.
 
+사설 리스너 모듈의 선택 입력 `registration`은 VPC에 이미 연결된 사설 영역을 이름·VPC ID로 조회하고, 그 결과를 승인된 영역 ID와 대조한다. 리스너 규칙과 영역 확인이 완료된 뒤에만 서비스별 보류 ASG와 해당 대상 그룹을 연결하고, 세 호스트의 A 별칭을 등록한다. 기존 레코드를 덮어쓰지 않으며, 보류 ASG의 대상이 0개여도 DNS 응답은 대상 상태에 의존하지 않는다. 이 연결은 ASG의 용량·상태 검사 설정을 변경하지 않는다. verification 루트에 서비스 템플릿·인증서·영역 입력을 조립하고 공개 경로 차단을 연결하는 작업은 별도로 남긴다. 실계정 검증 창에서는 인증서 SAN/신뢰 체인과 VPC 내부 DNS를 확인한다.
+
 ## I · 이미지와 부팅 (#534, #535)
 
 - 기존 Auction 이미지 경로와 기본 배포 계약을 유지한다. Catalog·Search는 각각 별도의 immutable ECR 저장소, ARM64 이미지와 digest를 사용한다. 로컬 검증은 해당 Boot JAR, OCI 플랫폼 및 앱/소스 커밋 식별을 확인한다. 저장소 경로가 맞지 않거나 태그만 있는 참조는 거부한다. 같은 저장소에 존재하는지는 실제 AWS 승인 이후 확인할 항목이다.

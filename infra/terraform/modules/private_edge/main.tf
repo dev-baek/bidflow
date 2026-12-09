@@ -67,6 +67,8 @@ resource "aws_lb" "internal" {
   security_groups            = [var.alb_sg_id]
   subnets                    = var.subnet_ids
   drop_invalid_header_fields = true
+
+  depends_on = [data.aws_route53_zone.approved]
 }
 
 resource "aws_lb_listener" "internal" {
@@ -114,7 +116,7 @@ output "origins" {
 }
 
 output "dns_target" {
-  description = "Internal ALB alias target for later private DNS integration."
+  description = "Internal ALB alias target."
   value = var.routing == null ? null : {
     name    = aws_lb.internal[0].dns_name
     zone_id = aws_lb.internal[0].zone_id
