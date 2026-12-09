@@ -69,3 +69,20 @@ resource "aws_lb_listener" "https" {
     target_group_arn = aws_lb_target_group.application.arn
   }
 }
+
+resource "aws_lb_listener_rule" "deny_internal" {
+  for_each     = var.deny_internal_paths ? { "/internal" = 10, "/api/internal" = 11 } : {}
+  listener_arn = aws_lb_listener.https.arn
+  priority     = each.value
+
+  action {
+    type = "fixed-response"
+    fixed_response {
+      content_type = "text/plain"
+      status_code  = "404"
+    }
+  }
+  condition {
+    path_pattern { values = [each.key, "${each.key}/*"] }
+  }
+}

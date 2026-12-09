@@ -16,6 +16,8 @@ CloudFront·Cognito 및 Auction의 공개 API/WS 주소는 그대로 둔다. 공
 
 내부 ALB의 443 인바운드는 지정된 Auction·Catalog 인스턴스 SG만 허용하고, 각 사설 대상은 내부 ALB SG에서의 애플리케이션 포트만 받는다. 공인 IP나 전체 VPC CIDR의 애플리케이션 인바운드를 사용하지 않는다. TLS는 ALB에서 종료한다. 공유 ALB의 SG가 Host별 호출자를 인증해 주는 것은 아니므로 역할·Host 라우팅·앱의 양방향 인증을 구분하고, 사설 인증을 제거하지 않는다. Search는 공개 검색 데이터만 응답한다.
 
+리스너 모듈은 고정 DNS 접미사에서 `auction`, `catalog`, `search`의 HTTPS 원점을 만들고, 같은 계정·도쿄 리전의 정확한 사설 대상 그룹 ARN과 인증서 ARN을 요구한다. ARN의 형식과 계정이 맞는 것은 인증서의 SAN과 사설 DNS가 검증됐다는 뜻이 아니다. verification 루트에서는 새 리스너와 공개 내부 경로 차단을 아직 켜지 않는다. 사설 DNS·SG·대상 등록을 연결할 때 함께 적용한다.
+
 ## I · 이미지와 부팅 (#534, #535)
 
 - 기존 Auction 이미지 경로와 기본 배포 계약을 유지한다. Catalog·Search는 각각 별도의 immutable ECR 저장소, ARM64 이미지와 digest를 사용한다. 로컬 검증은 해당 Boot JAR, OCI 플랫폼 및 앱/소스 커밋 식별을 확인한다. 저장소 경로가 맞지 않거나 태그만 있는 참조는 거부한다. 같은 저장소에 존재하는지는 실제 AWS 승인 이후 확인할 항목이다.
