@@ -64,6 +64,22 @@ run "first_plan_needs_no_runtime_inputs" {
     condition     = module.managed_redis.endpoint == null && module.managed_redis.secret_arn == null
     error_message = "Disabled Redis must not expose an endpoint or a Secret ARN."
   }
+  assert {
+    condition     = length(output.split_security_group_ids) == 0
+    error_message = "The default root configuration must not prepare split security groups."
+  }
+}
+
+run "prepares_split_network_without_runtime" {
+  command = plan
+  variables {
+    enable_application_runtime = false
+    enable_split_network       = true
+  }
+  assert {
+    condition     = toset(keys(output.split_security_group_ids)) == toset(["alb", "auction", "catalog", "search"]) && output.application_autoscaling_group_name == null
+    error_message = "Opting into the split security groups must not activate an application runtime."
+  }
 }
 
 run "prepare_repository_without_instances" {
