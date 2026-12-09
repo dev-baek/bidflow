@@ -110,6 +110,6 @@ output "launch_templates" {
     id             = template.id
     version        = template.latest_version
     port           = local.service_ports[service]
-    readiness_path = "/actuator/health/readiness"
+    readiness_path = local.readiness_path
   } }
 }

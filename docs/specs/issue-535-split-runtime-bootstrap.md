@@ -1,12 +1,18 @@
 # #535 분리 EC2 Launch Template과 부팅
 
-선행: [서비스별 IAM](issue-535-split-runtime-iam.md), [ARM64 이미지와 digest](issue-534-split-service-images.md). 이 변경은 독립 Launch Template 모듈을 정의한다. 기존 verification 환경에서 모듈을 활성화하지 않는다. ASG·대상 그룹·사설 네트워크 연결 및 활성화 입력은 #535의 남은 작업과 #536/#537에서 처리한다.
+선행: [서비스별 IAM](issue-535-split-runtime-iam.md), [ARM64 이미지와 digest](issue-534-split-service-images.md). 이 모듈은 독립 Launch Template과 보류 상태의 ASG·대상 그룹을 정의한다. 기존 verification 환경은 이 모듈을 호출하지 않는다. 실제 워크스페이스 연결, 사설 네트워크와 활성화 입력은 #536/#537에서 처리한다.
 
 ## I · 실행 경계
 
 - 각 Launch Template은 승인 계정 ECR의 서비스별 digest, 같은 서비스의 instance profile, AMI ID와 SG를 받는다. ARM64 `t4g.small`, 공인 IP 없음, 암호화된 gp3, IMDSv2 토큰 필수로 고정한다. 컨테이너 브리지의 metadata 응답을 위해 hop limit은 2로 둔다. [EC2 IMDS 옵션](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/configuring-instance-metadata-options.html)
 - 이 템플릿의 프로필은 **분리 활성화용**이다. 준비 모드에서 인스턴스를 시작하거나 레거시 Auction의 검색·등록 경로를 전환하는 데 사용하지 않는다. 사용자 데이터에는 관리 설정과 Secret ARN만 넣는다. AWS CLI의 환경 credentials·공유 파일·사용자 endpoint를 쓰지 않는다.
-- 이미지별 포트와 readiness 경로는 Catalog `8082`, Auction/Search `8080`, 모두 `/actuator/health/readiness`다. 모듈은 연결할 포트·경로·템플릿 버전을 반환한다. 실제 대상 그룹 등록 및 readiness 확인은 이 변경에 포함되지 않는다.
+- 이미지별 포트는 Catalog `8082`, Auction/Search `8080`이다. 대상 그룹은 각 포트의 `/actuator/health/readiness`에서 HTTP 200만 허용한다.
+
+### ASG 준비 단계
+
+- `placement`가 없으면 ASG와 대상 그룹은 정의하지 않는다. 지정할 때는 verification VPC와 **서로 다른 사설 애플리케이션 서브넷 2개**의 ID를 전달한다. 모듈은 ID 형식을 확인한다. 실제 사설 여부와 VPC/AZ는 호출자가 verification 네트워크 출력으로 보장한다.
+- 각 ASG는 자기 Launch Template ID와 숫자 버전을 사용한다. 최소·최대·희망 용량을 모두 0으로 두므로 이 코드만으로 인스턴스를 시작할 수 없다. 기존 Auction ASG와 공개 라우팅은 변경하지 않는다.
+- `prepared_services`는 서비스 이름별 ASG 이름·대상 그룹 ARN을 반환한다. 내부 리스너의 대상 그룹 연결 전에 ASG에 등록하지 않는다. ALB가 리스너 규칙에서 사용하지 않는 대상 그룹에는 readiness 검사를 시작할 수 없다. [ALB 헬스 체크 시작 조건](https://docs.aws.amazon.com/elasticloadbalancing/latest/application/target-group-health-checks.html) 및 [ASG 등록 선행 조건](https://docs.aws.amazon.com/autoscaling/ec2/userguide/getting-started-load-balancing.html)을 참고한다. #536 사설 리스너 이후에만 대상 그룹을 등록하고, #537에서 명시적으로 인스턴스 시작을 허용한다.
 
 ## B/D · 부팅 입력과 실패 처리
 

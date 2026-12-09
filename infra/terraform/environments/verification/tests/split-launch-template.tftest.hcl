@@ -10,7 +10,7 @@ run "default_creates_no_launch_template" {
     source = "../../modules/split_runtime"
   }
   assert {
-    condition     = length(aws_launch_template.service) == 0
+    condition     = length(aws_launch_template.service) == 0 && length(output.prepared_services) == 0
     error_message = "An empty split configuration must be inert."
   }
 }
@@ -71,6 +71,109 @@ run "creates_independent_templates_with_imdsv2_and_no_public_ip" {
     )[0])).image == var.services["search"].image
     error_message = "The template must render the tested bootstrap with the approved image reference."
   }
+  assert {
+    condition     = length(output.prepared_services) == 0
+    error_message = "Launch templates alone must not add an ASG or target group."
+  }
+}
+
+run "prepares_held_groups_and_uses_each_runtime_readiness_port" {
+  command = apply
+  module {
+    source = "../../modules/split_runtime"
+  }
+  override_resource {
+    target = aws_launch_template.service["auction"]
+    values = { id = "lt-0011223344556677", latest_version = 2 }
+  }
+  override_resource {
+    target = aws_launch_template.service["catalog"]
+    values = { id = "lt-1011223344556677", latest_version = 3 }
+  }
+  override_resource {
+    target = aws_launch_template.service["search"]
+    values = { id = "lt-2011223344556677", latest_version = 5 }
+  }
+  variables {
+    placement = {
+      vpc_id     = "vpc-abc123"
+      subnet_ids = ["subnet-abc123", "subnet-def456"]
+    }
+    services = {
+      auction = {
+        ami_id              = "ami-1abcd"
+        image               = "123456789012.dkr.ecr.ap-northeast-1.amazonaws.com/bidflow-verification-application@sha256:${sha256("auction-fixture")}"
+        profile_name        = "bidflow-verification-auction-split"
+        security_group_id   = "sg-ccc"
+        runtime_secret_arn  = "arn:aws:secretsmanager:ap-northeast-1:123456789012:secret:bidflow-verification/auction-runtime-Ab0123"
+        database_secret_arn = "arn:aws:secretsmanager:ap-northeast-1:123456789012:secret:bidflow-verification/auction-database-Ab0123"
+        database_host       = "fixture.demo.ap-northeast-1.rds.amazonaws.com"
+        database_port       = 5432
+        redis_secret_arn    = "arn:aws:secretsmanager:ap-northeast-1:123456789012:secret:bidflow-verification/redis-Ab0123"
+        redis_host          = "fixture.cache.amazonaws.com"
+        runtime_env         = {}
+      }
+      search = {
+        ami_id            = "ami-1abcd"
+        image             = "123456789012.dkr.ecr.ap-northeast-1.amazonaws.com/bidflow-verification-search@sha256:${sha256("search-fixture")}"
+        profile_name      = "bidflow-verification-search-split"
+        security_group_id = "sg-bbb"
+        runtime_env = {
+          BIDFLOW_MSK_BOOTSTRAP_SERVERS = "boot-a.kafka-serverless.ap-northeast-1.amazonaws.com:9098"
+          BIDFLOW_SEARCH_AWS_ENDPOINT   = "https://vpc-bidflow-verification-search-demo.ap-northeast-1.es.amazonaws.com"
+        }
+      }
+      catalog = {
+        ami_id              = "ami-1abcd"
+        image               = "123456789012.dkr.ecr.ap-northeast-1.amazonaws.com/bidflow-verification-catalog@sha256:${sha256("catalog-fixture")}"
+        profile_name        = "bidflow-verification-catalog-split"
+        security_group_id   = "sg-aaa"
+        runtime_secret_arn  = "arn:aws:secretsmanager:ap-northeast-1:123456789012:secret:bidflow-verification/catalog-runtime-Ab0123"
+        database_secret_arn = "arn:aws:secretsmanager:ap-northeast-1:123456789012:secret:bidflow-verification/catalog-database-Ab0123"
+        database_host       = "fixture.demo.ap-northeast-1.rds.amazonaws.com"
+        database_port       = 5432
+        runtime_env         = {}
+      }
+    }
+  }
+  assert {
+    condition = toset(keys(output.prepared_services)) == toset(["auction", "catalog", "search"]) && alltrue([
+      for name, group in aws_autoscaling_group.service :
+      group.min_size == 0 && group.max_size == 0 && group.desired_capacity == 0 &&
+      group.health_check_type == "EC2" && length(group.target_group_arns) == 0 &&
+      toset(group.vpc_zone_identifier) == var.placement.subnet_ids &&
+      group.launch_template[0].id == output.launch_templates[name].id &&
+      group.launch_template[0].version == tostring(output.launch_templates[name].version)
+    ])
+    error_message = "Held ASGs must stay at zero and use their own pinned launch template without attaching to an unassociated target group."
+  }
+  assert {
+    condition = alltrue([
+      for name, target in aws_lb_target_group.service :
+      target.target_type == "instance" && target.protocol == "HTTP" &&
+      target.vpc_id == var.placement.vpc_id && target.port == output.launch_templates[name].port &&
+      target.health_check[0].port == "traffic-port" &&
+      target.health_check[0].path == output.launch_templates[name].readiness_path &&
+      target.health_check[0].matcher == "200" &&
+      output.prepared_services[name].target_group_arn == target.arn &&
+      output.prepared_services[name].asg_name == aws_autoscaling_group.service[name].name
+    ])
+    error_message = "Each future listener must get the matching ASG/target pair and its exact readiness port and path."
+  }
+}
+
+run "rejects_duplicate_placement_subnets" {
+  command = plan
+  module {
+    source = "../../modules/split_runtime"
+  }
+  variables {
+    placement = {
+      vpc_id     = "vpc-abc123"
+      subnet_ids = ["subnet-abc123", "subnet-abc123"]
+    }
+  }
+  expect_failures = [var.placement]
 }
 
 run "rejects_the_legacy_profile" {
