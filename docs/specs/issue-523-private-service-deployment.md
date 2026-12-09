@@ -18,6 +18,8 @@ CloudFront·Cognito 및 Auction의 공개 API/WS 주소는 그대로 둔다. 공
 
 리스너 모듈은 고정 DNS 접미사에서 `auction`, `catalog`, `search`의 HTTPS 원점을 만들고, 같은 계정·도쿄 리전의 정확한 사설 대상 그룹 ARN과 인증서 ARN을 요구한다. ARN의 형식과 계정이 맞는 것은 인증서의 SAN과 사설 DNS가 검증됐다는 뜻이 아니다. verification 루트에서는 새 리스너와 공개 내부 경로 차단을 아직 켜지 않는다. 사설 DNS·SG·대상 등록을 연결할 때 함께 적용한다.
 
+verification의 `enable_split_network`는 기본값이 `false`이며, 켜면 기존 레거시 규칙을 건드리지 않고 사설 ALB와 서비스 세 개의 SG만 준비한다. SG 간 데이터 규칙은 Auction→RDS·Redis·MSK, Catalog→RDS·MSK, Search→MSK·OpenSearch로 제한한다. 두 DB가 같은 RDS를 쓰므로 DB 계정 간 권한 분리는 SG가 아니라 DB에서 처리한다. 각 서비스는 ECR·Secrets Manager·S3 등 부팅/실행에 필요한 HTTPS를 위해 기존 사설 서브넷 라우팅을 사용한다. HTTPS 송신은 목적지를 제한하지 않으므로 관리형 OpenSearch의 수신 SG가 서비스 경계를 강제한다. 이 옵션만으로 NAT·ALB·인스턴스·DNS는 생성되지 않는다.
+
 ## I · 이미지와 부팅 (#534, #535)
 
 - 기존 Auction 이미지 경로와 기본 배포 계약을 유지한다. Catalog·Search는 각각 별도의 immutable ECR 저장소, ARM64 이미지와 digest를 사용한다. 로컬 검증은 해당 Boot JAR, OCI 플랫폼 및 앱/소스 커밋 식별을 확인한다. 저장소 경로가 맞지 않거나 태그만 있는 참조는 거부한다. 같은 저장소에 존재하는지는 실제 AWS 승인 이후 확인할 항목이다.

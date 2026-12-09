@@ -30,9 +30,10 @@ data "aws_availability_zones" "available" {
 module "network" {
   source = "../../modules/network"
 
-  availability_zones = data.aws_availability_zones.available.names
-  enable_nat_gateway = var.enable_nat_gateway
-  vpc_cidr           = var.vpc_cidr
+  availability_zones   = data.aws_availability_zones.available.names
+  enable_nat_gateway   = var.enable_nat_gateway
+  enable_split_network = var.enable_split_network
+  vpc_cidr             = var.vpc_cidr
 }
 
 module "iam" {
