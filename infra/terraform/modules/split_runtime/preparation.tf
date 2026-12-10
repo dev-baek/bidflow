@@ -17,17 +17,22 @@ variable "placement" {
   }
 }
 
-variable "start_search" {
-  description = "Allow one Search instance; Auction and Catalog always stay held."
-  type        = bool
-  default     = false
+variable "started_services" {
+  description = "Explicitly selected services, each limited to one private instance."
+  type        = set(string)
+  default     = []
   nullable    = false
+
+  validation {
+    condition     = alltrue([for service in var.started_services : contains(keys(var.services), service)]) && (length(var.started_services) == 0 || var.placement != null)
+    error_message = "Only prepared private services can start."
+  }
 }
 
 locals {
   prepared_services = var.placement == null ? toset([]) : toset(keys(var.services))
   readiness_path    = "/actuator/health/readiness"
-  desired_capacity  = { for service in local.prepared_services : service => service == "search" && var.start_search ? 1 : 0 }
+  desired_capacity  = { for service in local.prepared_services : service => contains(var.started_services, service) ? 1 : 0 }
 }
 
 resource "aws_autoscaling_group" "service" {

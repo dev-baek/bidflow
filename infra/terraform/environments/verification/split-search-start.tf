@@ -13,26 +13,34 @@ variable "start_split_search" {
 locals {
   split_search_start_prerequisites = local.split_private_enabled && var.split_activation_review != null && var.enable_nat_gateway
   split_search_start_requested     = var.start_split_search && local.split_search_start_prerequisites
+  split_started_services = toset(
+    local.split_transaction_start_requested ? ["auction", "catalog", "search"] :
+    local.split_search_start_requested ? ["search"] : []
+  )
 }
 
-data "aws_autoscaling_group" "search_before_start" {
-  count = local.split_search_start_requested ? 1 : 0
-  name  = "bidflow-verification-search-split"
+data "aws_autoscaling_group" "before_split_start" {
+  for_each = local.split_started_services
+  name     = "bidflow-verification-${each.key}-split"
 
   lifecycle {
     postcondition {
       condition = length(self.target_group_arns) == 1 && alltrue([
         for arn in self.target_group_arns : can(regex(
-          "^arn:aws:elasticloadbalancing:${var.region}:${var.expected_account_id}:targetgroup/bidflow-verification-search-int/[0-9a-f]{16}$", arn
+          "^arn:aws:elasticloadbalancing:${var.region}:${var.expected_account_id}:targetgroup/bidflow-verification-${each.key}-int/[0-9a-f]{16}$", arn
         ))
       ])
-      error_message = "Prepare Search first: its existing ASG must already be attached only to its approved private target group."
+      error_message = "Each existing split ASG must already be attached only to its approved private target group."
     }
     postcondition {
       condition = [
         for tag in self.tag : tag.value if tag.key == "bidflow-image-digest"
-      ] == [split("@", local.split_private_images.search)[1]]
-      error_message = "Stop and prepare the reviewed Search digest before starting; the existing ASG digest marker must match."
+      ] == [split("@", local.split_private_images[each.key])[1]]
+      error_message = "Prepare each reviewed digest first; the existing ASG digest marker must match."
+    }
+    postcondition {
+      condition     = each.key != "search" || !local.split_transaction_start_requested || self.desired_capacity == 1
+      error_message = "Start private Search separately before requesting Auction and Catalog."
     }
   }
 }

@@ -1,20 +1,14 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { checkSplitCutover } from '../../scripts/check-split-cutover.mjs';
 
-const report = () => ({
-  database: { database: 'bidflow', phase: 'PAUSED', pendingOutbox: 0, pendingLegacyListing: 0 },
-  legacyRuntime: { asgName: 'bidflow-verification-application', desiredCapacity: 0, maxSize: 0, instances: 0 },
-  groups: Object.fromEntries(
-    ['bid-settlement', 'realtime-projection', 'auction-finalization', 'search-projection']
-      .map(group => [group, { members: 0, lag: 0 }]),
-  ),
-});
+const fixture = new URL('../fixtures/split-cutover-drained.json', import.meta.url);
+const report = () => JSON.parse(readFileSync(fixture, 'utf8'));
 
 test('permits review of a drained and still reversible PAUSED snapshot', () => {
   const evidence = report();
