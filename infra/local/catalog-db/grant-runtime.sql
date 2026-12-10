@@ -1,16 +1,12 @@
 \set ON_ERROR_STOP on
 
--- Run after the respective owner has applied Flyway; repeat after adding tables.
+-- Local rehearsal convenience only; verification uses each owner connection.
 \connect bidflow
-begin;
-grant select, insert, update, delete on all tables in schema public to bidflow_auction_runtime;
-revoke all on table public.flyway_schema_history from bidflow_auction_runtime;
-revoke insert, update, delete on table public.legacy_listing_write_gate from bidflow_auction_runtime;
-revoke insert, update, delete on table public.legacy_catalog_media from bidflow_auction_runtime;
-commit;
+set role bidflow_auction_owner;
+\ir grant-auction-runtime.sql
+reset role;
 
 \connect bidflow_catalog
-begin;
-grant select, insert, update, delete on all tables in schema public to bidflow_catalog_runtime;
-revoke all on table public.flyway_schema_history from bidflow_catalog_runtime;
-commit;
+set role bidflow_catalog_owner;
+\ir grant-catalog-runtime.sql
+reset role;

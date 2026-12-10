@@ -33,7 +33,15 @@ class CatalogDatabaseIsolationIntegrationTest {
                     .locations("classpath:" + service.migrations()).load().migrate();
             rejected(service.database(), service.runtime(), service.password("runtime"), "select * from " + service.table());
         }
-        apply("grant-runtime.sql");
+        for (Service service : new Service[] {auction, catalog}) {
+            var wrongGrant = runAsOwner(service, service == auction ? catalog.grantFile() : auction.grantFile());
+            assertThat(wrongGrant.getExitCode()).isNotZero();
+            assertThat(wrongGrant.getStderr()).contains("require the matching database owner");
+            for (int attempt = 0; attempt < 2; attempt++) {
+                var grant = runAsOwner(service, service.grantFile());
+                assertThat(grant.getExitCode()).as("%s: %s", service.grantFile(), grant.getStderr()).isZero();
+            }
+        }
         apply("grant-runtime.sql");
 
         for (Service service : new Service[] {auction, catalog}) {
@@ -53,10 +61,18 @@ class CatalogDatabaseIsolationIntegrationTest {
             rejected(own, user, pass, "create table should_not_exist(id int)");
             rejected(own, user, pass, "create temporary table should_not_exist(id int)");
             rejected(own, user, pass, "alter table " + service.table() + " add column should_not_exist int");
+            rejected(own, user, pass, "truncate table " + service.table());
+            rejected(own, user, pass, "create role should_not_exist");
             rejected(own, user, pass, "select * from flyway_schema_history");
             rejected(own, user, pass, "set role " + service.owner());
         }
         String phase = "update legacy_listing_write_gate set phase=";
+        try (var conn = DriverManager.getConnection(url(auction.database()), auction.runtime(), auction.password("runtime"));
+             var stmt = conn.createStatement();
+             var gate = stmt.executeQuery("select phase from public.legacy_listing_write_gate where singleton")) {
+            assertThat(gate.next()).isTrue();
+            assertThat(gate.getString(1)).isEqualTo("LEGACY");
+        }
         rejected(auction.database(), auction.runtime(), auction.password("runtime"), phase + "'PAUSED'");
         rejected(auction.database(), auction.runtime(), auction.password("runtime"), "delete from legacy_catalog_media");
         String write = """
@@ -92,6 +108,12 @@ class CatalogDatabaseIsolationIntegrationTest {
         return DB.execInContainer("psql", "-X", "-U", DB.getUsername(), "-d", "postgres", "-f", "/tmp/" + file);
     }
 
+    private static org.testcontainers.containers.Container.ExecResult runAsOwner(Service service, String file) throws Exception {
+        DB.copyFileToContainer(MountableFile.forClasspathResource(file), "/tmp/" + file);
+        return DB.execInContainer("env", "PGPASSWORD=" + service.password("owner"), "psql", "-X",
+                "-h", "127.0.0.1", "-U", service.owner(), "-d", service.database(), "-f", "/tmp/" + file);
+    }
+
     private static void rejected(String database, String user, String password, String sql) {
         rejected(database, user, password, sql, "42501");
     }
@@ -111,6 +133,7 @@ class CatalogDatabaseIsolationIntegrationTest {
     private record Service(String database, String name, String table, String migrations) {
         String owner() { return "bidflow_" + name + "_owner"; }
         String runtime() { return "bidflow_" + name + "_runtime"; }
+        String grantFile() { return "grant-" + name + "-runtime.sql"; }
         String password(String kind) { return "fixture-" + name + "-" + kind; }
     }
 }
