@@ -3,6 +3,7 @@ package com.bidflow.catalog;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import java.sql.DriverManager;
 import java.sql.SQLException;
 import org.flywaydb.core.Flyway;
@@ -86,10 +87,20 @@ class CatalogDatabaseIsolationIntegrationTest {
              var stmt = conn.createStatement()) {
             assertThat(stmt.executeUpdate(phase + "'PAUSED'")).isEqualTo(1);
             rejected(auction.database(), auction.runtime(), auction.password("runtime"), write, "BF001");
+            stmt.executeUpdate("""
+                    insert into public.outbox_event
+                       (event_id, aggregate_type, aggregate_id, topic, partition_key, event_type, schema_version, payload, occurred_at)
+                    values (gen_random_uuid(), 'fixture', gen_random_uuid(), 'listing-event', 'fixture', 'fixture', 1, '{}', now()),
+                           (gen_random_uuid(), 'fixture', gen_random_uuid(), 'bid-event', 'fixture', 'fixture', 1, '{}', now())
+                    """);
+            assertCutoverSnapshot(auction, "PAUSED", 2, 1);
+            stmt.executeUpdate("update public.outbox_event set published_at = now()");
+            assertCutoverSnapshot(auction, "PAUSED", 0, 0);
             assertThat(stmt.executeUpdate(phase + "'LEGACY'")).isEqualTo(1);
             assertThat(stmt.executeUpdate(phase + "'PAUSED'")).isEqualTo(1);
             assertThat(stmt.executeUpdate(phase + "'RETIRED'")).isEqualTo(1);
         }
+        assertCutoverSnapshot(auction, "RETIRED", 0, 0);
         rejected(auction.database(), auction.owner(), auction.password("owner"), phase + "'LEGACY'", "23514");
         rejected(auction.database(), auction.owner(), auction.password("owner"), phase + "'PAUSED'", "23514");
         rejected(auction.database(), auction.runtime(), auction.password("runtime"), write, "BF001");
@@ -112,6 +123,17 @@ class CatalogDatabaseIsolationIntegrationTest {
         DB.copyFileToContainer(MountableFile.forClasspathResource(file), "/tmp/" + file);
         return DB.execInContainer("env", "PGPASSWORD=" + service.password("owner"), "psql", "-X",
                 "-h", "127.0.0.1", "-U", service.owner(), "-d", service.database(), "-f", "/tmp/" + file);
+    }
+
+    private static void assertCutoverSnapshot(Service service, String phase, int pending, int pendingListings) throws Exception {
+        String file = "inspect-auction-cutover.sql";
+        DB.copyFileToContainer(MountableFile.forClasspathResource(file), "/tmp/" + file);
+        var result = DB.execInContainer("env", "PGPASSWORD=" + service.password("runtime"), "psql", "-XAtq",
+                "-h", "127.0.0.1", "-U", service.runtime(), "-d", service.database(), "-f", "/tmp/" + file);
+        assertThat(result.getExitCode()).as("%s: %s", file, result.getStderr()).isZero();
+        var expected = new ObjectMapper().createObjectNode().put("database", service.database()).put("phase", phase)
+                .put("pendingOutbox", pending).put("pendingLegacyListing", pendingListings);
+        assertThat(new ObjectMapper().readTree(result.getStdout())).isEqualTo(expected);
     }
 
     private static void rejected(String database, String user, String password, String sql) {
