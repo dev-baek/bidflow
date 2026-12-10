@@ -55,7 +55,7 @@ module "split_runtime" {
     subnet_ids = module.network.application_subnet_ids
   }
   services = {
-    for service, image in local.split_private_images : service => {
+    for service, image in local.split_effective_images : service => {
       ami_id              = var.split_private_deployment.ami_id
       image               = image
       profile_name        = module.iam.split_runtime_instance_profile_names[service]

@@ -256,6 +256,234 @@ run "requests_private_auction_catalog_after_legacy_drain" {
   }
 }
 
+run "prepares_prior_digest_for_auction" {
+  command = plan
+  variables {
+    start_split_search = true
+    split_activation_review = {
+      release_fingerprint = run.composes_held_split_edge_before_resource_ids_exist.split_release_fingerprint
+      approval_ref        = "https://github.com/dev-baek/bidflow/issues/356#issuecomment-123"
+      evidence            = { for key in ["database", "messaging", "tls_dns", "runtime", "cutover"] : key => sha256(key) }
+    }
+    split_transaction_start_snapshot = jsonencode(merge(
+      jsondecode(file("../../../../tests/fixtures/split-cutover-drained.json")),
+      { releaseFingerprint = run.composes_held_split_edge_before_resource_ids_exist.split_release_fingerprint },
+    ))
+    split_service_recovery = {
+      service              = "auction"
+      image                = "123456789012.dkr.ecr.ap-northeast-1.amazonaws.com/bidflow-verification-application@sha256:${sha256("prior-auction")}"
+      held                 = true
+      release_fingerprint  = run.composes_held_split_edge_before_resource_ids_exist.split_release_fingerprint
+      compatibility_sha256 = sha256("reviewed-auction-schema-and-event-compatibility")
+      phase                = "RETIRED"
+      catalog_writes_held  = true
+    }
+  }
+  override_data {
+    target          = data.aws_autoscaling_group.before_split_start["auction"]
+    override_during = plan
+    values = {
+      target_group_arns = ["arn:aws:elasticloadbalancing:ap-northeast-1:123456789012:targetgroup/bidflow-verification-auction-int/0011223344556677"]
+      tag               = [{ key = "bidflow-image-digest", value = "sha256:95482ba25b7bf178dde12db3ff20f00e90fad0092f1811d39ca318f7071ac9d7", propagate_at_launch = false }]
+      desired_capacity  = 0
+      max_size          = 0
+    }
+  }
+  assert {
+    condition = (
+      module.split_runtime[0].prepared_services["auction"].desired_capacity == 0 &&
+      module.split_runtime[0].prepared_services["auction"].image_digest == "sha256:${sha256("prior-auction")}" &&
+      module.split_runtime[0].prepared_services["catalog"].desired_capacity == 1 &&
+      module.split_runtime[0].prepared_services["catalog"].image_digest == "sha256:${sha256("catalog")}" &&
+      module.split_runtime[0].prepared_services["search"].desired_capacity == 1 &&
+      module.split_runtime[0].prepared_services["search"].image_digest == "sha256:${sha256("search")}" &&
+      output.split_release_fingerprint == run.composes_held_split_edge_before_resource_ids_exist.split_release_fingerprint &&
+      length(module.private_runtime) == 0
+    )
+    error_message = "Recovery changes only the selected service and leaves the original approved split deployment intact."
+  }
+}
+
+run "prepares_prior_digest_for_catalog" {
+  command = plan
+  variables {
+    start_split_search = true
+    split_activation_review = {
+      release_fingerprint = run.composes_held_split_edge_before_resource_ids_exist.split_release_fingerprint
+      approval_ref        = "https://github.com/dev-baek/bidflow/issues/356#issuecomment-123"
+      evidence            = { for key in ["database", "messaging", "tls_dns", "runtime", "cutover"] : key => sha256(key) }
+    }
+    split_transaction_start_snapshot = jsonencode(merge(
+      jsondecode(file("../../../../tests/fixtures/split-cutover-drained.json")),
+      { releaseFingerprint = run.composes_held_split_edge_before_resource_ids_exist.split_release_fingerprint },
+    ))
+    split_service_recovery = {
+      service              = "catalog"
+      image                = "123456789012.dkr.ecr.ap-northeast-1.amazonaws.com/bidflow-verification-catalog@sha256:${sha256("prior-catalog")}"
+      held                 = true
+      release_fingerprint  = run.composes_held_split_edge_before_resource_ids_exist.split_release_fingerprint
+      compatibility_sha256 = sha256("reviewed-catalog-schema-and-event-compatibility")
+      phase                = "RETIRED"
+      catalog_writes_held  = true
+    }
+  }
+  override_data {
+    target          = data.aws_autoscaling_group.before_split_start["catalog"]
+    override_during = plan
+    values = {
+      target_group_arns = ["arn:aws:elasticloadbalancing:ap-northeast-1:123456789012:targetgroup/bidflow-verification-catalog-int/0011223344556677"]
+      tag               = [{ key = "bidflow-image-digest", value = "sha256:652f55016243bf1b9f1bbea46d5749ef892dbe394e46de9d66ab1aacf0b4af57", propagate_at_launch = false }]
+      desired_capacity  = 0
+      max_size          = 0
+    }
+  }
+  assert {
+    condition = (
+      module.split_runtime[0].prepared_services["catalog"].desired_capacity == 0 &&
+      module.split_runtime[0].prepared_services["catalog"].image_digest == "sha256:${sha256("prior-catalog")}" &&
+      module.split_runtime[0].prepared_services["auction"].desired_capacity == 1 &&
+      module.split_runtime[0].prepared_services["auction"].image_digest == "sha256:${sha256("auction")}" &&
+      module.split_runtime[0].prepared_services["search"].desired_capacity == 1 &&
+      module.split_runtime[0].prepared_services["search"].image_digest == "sha256:${sha256("search")}" &&
+      output.split_release_fingerprint == run.composes_held_split_edge_before_resource_ids_exist.split_release_fingerprint &&
+      length(module.private_runtime) == 0
+    )
+    error_message = "Recovery changes only the selected service and leaves the original approved split deployment intact."
+  }
+}
+
+run "resumes_recovered_auction" {
+  command = plan
+  variables {
+    start_split_search = true
+    split_activation_review = {
+      release_fingerprint = run.composes_held_split_edge_before_resource_ids_exist.split_release_fingerprint
+      approval_ref        = "https://github.com/dev-baek/bidflow/issues/356#issuecomment-123"
+      evidence            = { for key in ["database", "messaging", "tls_dns", "runtime", "cutover"] : key => sha256(key) }
+    }
+    split_transaction_start_snapshot = jsonencode(merge(
+      jsondecode(file("../../../../tests/fixtures/split-cutover-drained.json")),
+      { releaseFingerprint = run.composes_held_split_edge_before_resource_ids_exist.split_release_fingerprint },
+    ))
+    split_service_recovery = {
+      service              = "auction"
+      image                = "123456789012.dkr.ecr.ap-northeast-1.amazonaws.com/bidflow-verification-application@sha256:${sha256("prior-auction")}"
+      held                 = false
+      release_fingerprint  = run.composes_held_split_edge_before_resource_ids_exist.split_release_fingerprint
+      compatibility_sha256 = sha256("reviewed-auction-schema-and-event-compatibility")
+      phase                = "RETIRED"
+      catalog_writes_held  = true
+    }
+  }
+  override_data {
+    target          = data.aws_autoscaling_group.before_split_start["auction"]
+    override_during = plan
+    values = {
+      target_group_arns = ["arn:aws:elasticloadbalancing:ap-northeast-1:123456789012:targetgroup/bidflow-verification-auction-int/0011223344556677"]
+      tag               = [{ key = "bidflow-image-digest", value = "sha256:d354216edf6666a641371e0db77630a2d5e6469a56fa96746514d95bdf42cf7e", propagate_at_launch = false }]
+      desired_capacity  = 0
+      max_size          = 0
+    }
+  }
+  assert {
+    condition = (
+      module.split_runtime[0].prepared_services["auction"].desired_capacity == 1 &&
+      module.split_runtime[0].prepared_services["auction"].image_digest == "sha256:${sha256("prior-auction")}" &&
+      module.split_runtime[0].prepared_services["catalog"].desired_capacity == 1 &&
+      module.split_runtime[0].prepared_services["catalog"].image_digest == "sha256:${sha256("catalog")}" &&
+      module.split_runtime[0].prepared_services["search"].desired_capacity == 1 &&
+      module.split_runtime[0].prepared_services["search"].image_digest == "sha256:${sha256("search")}" &&
+      output.split_release_fingerprint == run.composes_held_split_edge_before_resource_ids_exist.split_release_fingerprint &&
+      length(module.private_runtime) == 0
+    )
+    error_message = "Recovery changes only the selected service and leaves the original approved split deployment intact."
+  }
+}
+
+run "resumes_recovered_catalog" {
+  command = plan
+  variables {
+    start_split_search = true
+    split_activation_review = {
+      release_fingerprint = run.composes_held_split_edge_before_resource_ids_exist.split_release_fingerprint
+      approval_ref        = "https://github.com/dev-baek/bidflow/issues/356#issuecomment-123"
+      evidence            = { for key in ["database", "messaging", "tls_dns", "runtime", "cutover"] : key => sha256(key) }
+    }
+    split_transaction_start_snapshot = jsonencode(merge(
+      jsondecode(file("../../../../tests/fixtures/split-cutover-drained.json")),
+      { releaseFingerprint = run.composes_held_split_edge_before_resource_ids_exist.split_release_fingerprint },
+    ))
+    split_service_recovery = {
+      service              = "catalog"
+      image                = "123456789012.dkr.ecr.ap-northeast-1.amazonaws.com/bidflow-verification-catalog@sha256:${sha256("prior-catalog")}"
+      held                 = false
+      release_fingerprint  = run.composes_held_split_edge_before_resource_ids_exist.split_release_fingerprint
+      compatibility_sha256 = sha256("reviewed-catalog-schema-and-event-compatibility")
+      phase                = "RETIRED"
+      catalog_writes_held  = true
+    }
+  }
+  override_data {
+    target          = data.aws_autoscaling_group.before_split_start["catalog"]
+    override_during = plan
+    values = {
+      target_group_arns = ["arn:aws:elasticloadbalancing:ap-northeast-1:123456789012:targetgroup/bidflow-verification-catalog-int/0011223344556677"]
+      tag               = [{ key = "bidflow-image-digest", value = "sha256:d2850619f05d12708c274c04aedcef3425d8d79ca8a41d66bf597f71694b21f3", propagate_at_launch = false }]
+      desired_capacity  = 0
+      max_size          = 0
+    }
+  }
+  assert {
+    condition = (
+      module.split_runtime[0].prepared_services["catalog"].desired_capacity == 1 &&
+      module.split_runtime[0].prepared_services["catalog"].image_digest == "sha256:${sha256("prior-catalog")}" &&
+      module.split_runtime[0].prepared_services["auction"].desired_capacity == 1 &&
+      module.split_runtime[0].prepared_services["auction"].image_digest == "sha256:${sha256("auction")}" &&
+      module.split_runtime[0].prepared_services["search"].desired_capacity == 1 &&
+      module.split_runtime[0].prepared_services["search"].image_digest == "sha256:${sha256("search")}" &&
+      output.split_release_fingerprint == run.composes_held_split_edge_before_resource_ids_exist.split_release_fingerprint &&
+      length(module.private_runtime) == 0
+    )
+    error_message = "Recovery changes only the selected service and leaves the original approved split deployment intact."
+  }
+}
+
+run "rejects_live_image_change_auction" {
+  command = plan
+  variables {
+    start_split_search = true
+    split_activation_review = {
+      release_fingerprint = run.composes_held_split_edge_before_resource_ids_exist.split_release_fingerprint
+      approval_ref        = "https://github.com/dev-baek/bidflow/issues/356#issuecomment-123"
+      evidence            = { for key in ["database", "messaging", "tls_dns", "runtime", "cutover"] : key => sha256(key) }
+    }
+    split_transaction_start_snapshot = jsonencode(merge(
+      jsondecode(file("../../../../tests/fixtures/split-cutover-drained.json")),
+      { releaseFingerprint = run.composes_held_split_edge_before_resource_ids_exist.split_release_fingerprint },
+    ))
+    split_service_recovery = {
+      service              = "auction"
+      image                = "123456789012.dkr.ecr.ap-northeast-1.amazonaws.com/bidflow-verification-application@sha256:${sha256("prior-auction")}"
+      held                 = true
+      release_fingerprint  = run.composes_held_split_edge_before_resource_ids_exist.split_release_fingerprint
+      compatibility_sha256 = sha256("reviewed-auction-schema-and-event-compatibility")
+      phase                = "RETIRED"
+      catalog_writes_held  = true
+    }
+  }
+  override_data {
+    target          = data.aws_autoscaling_group.before_split_start["auction"]
+    override_during = plan
+    values = {
+      target_group_arns = ["arn:aws:elasticloadbalancing:ap-northeast-1:123456789012:targetgroup/bidflow-verification-auction-int/0011223344556677"]
+      tag               = [{ key = "bidflow-image-digest", value = "sha256:95482ba25b7bf178dde12db3ff20f00e90fad0092f1811d39ca318f7071ac9d7", propagate_at_launch = false }]
+      desired_capacity  = 1
+      max_size          = 1
+    }
+  }
+  expect_failures = [data.aws_autoscaling_group.before_split_start]
+}
+
 run "registers_only_the_existing_split_auction_with_zero_public_traffic" {
   command = plan
   variables {
