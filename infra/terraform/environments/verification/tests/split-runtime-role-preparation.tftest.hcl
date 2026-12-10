@@ -34,12 +34,78 @@ variables {
   enable_listing_images           = true
   cognito_domain_prefix           = "bidflow-split-fixture"
   verification_api_fqdn           = "api.example.test"
+  enable_split_network            = true
+  split_service_images = {
+    for service in ["catalog", "search"] :
+    service => "123456789012.dkr.ecr.ap-northeast-1.amazonaws.com/bidflow-verification-${service}@sha256:${sha256(service)}"
+  }
   split_runtime_secret_arns = {
     auction-runtime  = "arn:aws:secretsmanager:ap-northeast-1:123456789012:secret:bidflow-verification/auction-runtime-Ab0123"
     auction-database = "arn:aws:secretsmanager:ap-northeast-1:123456789012:secret:bidflow-verification/auction-database-Ab0123"
     catalog-runtime  = "arn:aws:secretsmanager:ap-northeast-1:123456789012:secret:bidflow-verification/catalog-runtime-Ab0123"
     catalog-database = "arn:aws:secretsmanager:ap-northeast-1:123456789012:secret:bidflow-verification/catalog-database-Ab0123"
   }
+}
+
+run "composes_held_split_edge_before_resource_ids_exist" {
+  command = plan
+  variables {
+    split_private_deployment = {
+      ami_id          = "ami-123abc"
+      auction_image   = "123456789012.dkr.ecr.ap-northeast-1.amazonaws.com/bidflow-verification-application@sha256:${sha256("auction")}"
+      dns_suffix      = "private.example.test"
+      hosted_zone_id  = "Z0123456789PRIVATE"
+      certificate_arn = "arn:aws:acm:ap-northeast-1:123456789012:certificate/22222222-3333-4444-8555-666666666666"
+    }
+  }
+  assert {
+    condition = output.split_private_origins == tomap({
+      auction = "https://auction.private.example.test"
+      catalog = "https://catalog.private.example.test"
+      search  = "https://search.private.example.test"
+    })
+    error_message = "The root must publish the exact internal origins configured for the split services."
+  }
+  assert {
+    condition = (
+      local.split_runtime_env.auction.BIDFLOW_CATALOG_AWS_ORIGIN == output.split_private_origins.catalog &&
+      local.split_runtime_env.auction.BIDFLOW_SEARCH_AWS_ORIGIN == output.split_private_origins.search &&
+      local.split_runtime_env.catalog.BIDFLOW_CATALOG_AWS_AUCTION_ORIGIN == output.split_private_origins.auction &&
+      toset(keys(local.split_runtime_env.search)) == toset(["BIDFLOW_MSK_BOOTSTRAP_SERVERS", "BIDFLOW_SEARCH_AWS_ENDPOINT"])
+    )
+    error_message = "Boot settings must use the same private origins as DNS and not add DB or Redis configuration to Search."
+  }
+  assert {
+    condition = (
+      length(module.private_runtime) == 0 &&
+      toset(keys(module.split_runtime[0].prepared_services)) == toset(["auction", "catalog", "search"]) &&
+      toset(module.application_edge.blocked_internal_paths) == toset(["/internal", "/api/internal"])
+    )
+    error_message = "Held preparation must pair all three private targets and deny only the public internal namespaces."
+  }
+  assert {
+    condition = alltrue([
+      for service, port in { auction = 8080, catalog = 8082, search = 8080 } :
+      module.split_runtime[0].launch_templates[service].port == port &&
+      module.split_runtime[0].launch_templates[service].readiness_path == "/actuator/health/readiness"
+    ])
+    error_message = "Held targets must keep their service-specific ports and the readiness path."
+  }
+}
+
+run "rejects_preparation_without_all_three_images" {
+  command = plan
+  variables {
+    split_service_images = {}
+    split_private_deployment = {
+      ami_id          = "ami-123abc"
+      auction_image   = "123456789012.dkr.ecr.ap-northeast-1.amazonaws.com/bidflow-verification-application@sha256:${sha256("auction")}"
+      dns_suffix      = "private.example.test"
+      hosted_zone_id  = "Z0123456789PRIVATE"
+      certificate_arn = "arn:aws:acm:ap-northeast-1:123456789012:certificate/22222222-3333-4444-8555-666666666666"
+    }
+  }
+  expect_failures = [var.split_private_deployment]
 }
 
 run "prepare_known_roles_before_computed_resource_arns_exist" {
