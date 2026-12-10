@@ -25,12 +25,19 @@ data "aws_autoscaling_group" "before_split_start" {
 
   lifecycle {
     postcondition {
-      condition = length(self.target_group_arns) == 1 && alltrue([
-        for arn in self.target_group_arns : can(regex(
+      condition = (
+        length([for arn in self.target_group_arns : arn if can(regex(
           "^arn:aws:elasticloadbalancing:${var.region}:${var.expected_account_id}:targetgroup/bidflow-verification-${each.key}-int/[0-9a-f]{16}$", arn
-        ))
-      ])
-      error_message = "Each existing split ASG must already be attached only to its approved private target group."
+        ))]) == 1 &&
+        (
+          length(self.target_group_arns) == 1 ||
+          (each.key == "auction" && local.prepare_split_public_auction && length(self.target_group_arns) == 2 &&
+            length([for arn in self.target_group_arns : arn if can(regex(
+              "^arn:aws:elasticloadbalancing:${var.region}:${var.expected_account_id}:targetgroup/bidflow-verification-auction-pub/[0-9a-f]{16}$", arn
+          ))]) == 1)
+        )
+      )
+      error_message = "Split ASGs must keep their own private target; only Auction may additionally use its prepared public target."
     }
     postcondition {
       condition = [
@@ -41,6 +48,10 @@ data "aws_autoscaling_group" "before_split_start" {
     postcondition {
       condition     = each.key != "search" || !local.split_transaction_start_requested || self.desired_capacity == 1
       error_message = "Start private Search separately before requesting Auction and Catalog."
+    }
+    postcondition {
+      condition     = each.key != "auction" || !local.register_split_public_auction || self.desired_capacity == 1
+      error_message = "Start split Auction in a separate private step before registering its public readiness target."
     }
   }
 }

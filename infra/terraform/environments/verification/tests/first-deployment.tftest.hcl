@@ -91,6 +91,15 @@ run "rejects_public_target_preparation_without_held_split" {
   expect_failures = [var.prepare_split_public_auction]
 }
 
+run "rejects_registration_before_split_auction_starts" {
+  command = plan
+  variables {
+    enable_application_runtime    = false
+    register_split_public_auction = true
+  }
+  expect_failures = [var.register_split_public_auction]
+}
+
 run "prepares_split_network_without_runtime" {
   command = plan
   variables {
