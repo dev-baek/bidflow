@@ -45,18 +45,20 @@ variables {
     catalog-runtime  = "arn:aws:secretsmanager:ap-northeast-1:123456789012:secret:bidflow-verification/catalog-runtime-Ab0123"
     catalog-database = "arn:aws:secretsmanager:ap-northeast-1:123456789012:secret:bidflow-verification/catalog-database-Ab0123"
   }
+  split_private_deployment = {
+    ami_id          = "ami-123abc"
+    auction_image   = "123456789012.dkr.ecr.ap-northeast-1.amazonaws.com/bidflow-verification-application@sha256:${sha256("auction")}"
+    dns_suffix      = "private.example.test"
+    hosted_zone_id  = "Z0123456789PRIVATE"
+    certificate_arn = "arn:aws:acm:ap-northeast-1:123456789012:certificate/22222222-3333-4444-8555-666666666666"
+  }
 }
 
 run "composes_held_split_edge_before_resource_ids_exist" {
   command = plan
-  variables {
-    split_private_deployment = {
-      ami_id          = "ami-123abc"
-      auction_image   = "123456789012.dkr.ecr.ap-northeast-1.amazonaws.com/bidflow-verification-application@sha256:${sha256("auction")}"
-      dns_suffix      = "private.example.test"
-      hosted_zone_id  = "Z0123456789PRIVATE"
-      certificate_arn = "arn:aws:acm:ap-northeast-1:123456789012:certificate/22222222-3333-4444-8555-666666666666"
-    }
+  assert {
+    condition     = output.split_deployment_stage == "held" && can(regex("^[0-9a-f]{64}$", output.split_release_fingerprint))
+    error_message = "Preparation must yield a release fingerprint without authorizing activation."
   }
   assert {
     condition = output.split_private_origins == tomap({
@@ -93,23 +95,104 @@ run "composes_held_split_edge_before_resource_ids_exist" {
   }
 }
 
+run "accepts_reviewed_evidence_for_held_release" {
+  command = plan
+  variables {
+    split_activation_review = {
+      release_fingerprint = run.composes_held_split_edge_before_resource_ids_exist.split_release_fingerprint
+      approval_ref        = "https://github.com/dev-baek/bidflow/issues/356#issuecomment-123"
+      evidence = {
+        database  = sha256("database report")
+        messaging = sha256("messaging report")
+        tls_dns   = sha256("tls dns report")
+        runtime   = sha256("image and runtime report")
+        cutover   = sha256("cutover and rollback plan")
+      }
+    }
+  }
+  assert {
+    condition = output.split_deployment_stage == "activation-candidate" && alltrue([
+      for service in module.split_runtime[0].prepared_services : service.desired_capacity == 0
+    ])
+    error_message = "Evidence reviews must never start instances or switch the public target."
+  }
+  assert {
+    condition     = toset(module.application_edge.blocked_internal_paths) == toset(["/internal", "/api/internal"])
+    error_message = "The public listener must keep rejecting private routes."
+  }
+}
+
+run "rejects_review_missing_database_evidence" {
+  command = plan
+  variables {
+    split_activation_review = {
+      release_fingerprint = run.composes_held_split_edge_before_resource_ids_exist.split_release_fingerprint
+      approval_ref        = "https://github.com/dev-baek/bidflow/issues/356#issuecomment-123"
+      evidence = {
+        messaging = sha256("messaging report")
+        tls_dns   = sha256("tls dns report")
+        runtime   = sha256("image and runtime report")
+        cutover   = sha256("cutover and rollback plan")
+      }
+    }
+  }
+  expect_failures = [var.split_activation_review]
+}
+
+run "rejects_review_after_service_digest_changed" {
+  command = plan
+  variables {
+    split_service_images = {
+      for service in ["catalog", "search"] :
+      service => "123456789012.dkr.ecr.ap-northeast-1.amazonaws.com/bidflow-verification-${service}@sha256:${sha256(service == "search" ? "new search" : service)}"
+    }
+    split_activation_review = {
+      release_fingerprint = run.composes_held_split_edge_before_resource_ids_exist.split_release_fingerprint
+      approval_ref        = "https://github.com/dev-baek/bidflow/issues/356#issuecomment-123"
+      evidence            = { for key in ["database", "messaging", "tls_dns", "runtime", "cutover"] : key => sha256(key) }
+    }
+  }
+  expect_failures = [var.split_activation_review]
+}
+
+run "rejects_review_without_held_infrastructure" {
+  command = plan
+  variables {
+    split_private_deployment = null
+    split_activation_review = {
+      release_fingerprint = run.composes_held_split_edge_before_resource_ids_exist.split_release_fingerprint
+      approval_ref        = "https://github.com/dev-baek/bidflow/issues/356#issuecomment-123"
+      evidence            = { for key in ["database", "messaging", "tls_dns", "runtime", "cutover"] : key => sha256(key) }
+    }
+  }
+  expect_failures = [var.split_activation_review]
+}
+
+run "rejects_review_using_a_different_issue" {
+  command = plan
+  variables {
+    split_activation_review = {
+      release_fingerprint = run.composes_held_split_edge_before_resource_ids_exist.split_release_fingerprint
+      approval_ref        = "https://github.com/dev-baek/bidflow/issues/537#issuecomment-123"
+      evidence            = { for key in ["database", "messaging", "tls_dns", "runtime", "cutover"] : key => sha256(key) }
+    }
+  }
+  expect_failures = [var.split_activation_review]
+}
+
 run "rejects_preparation_without_all_three_images" {
   command = plan
   variables {
     split_service_images = {}
-    split_private_deployment = {
-      ami_id          = "ami-123abc"
-      auction_image   = "123456789012.dkr.ecr.ap-northeast-1.amazonaws.com/bidflow-verification-application@sha256:${sha256("auction")}"
-      dns_suffix      = "private.example.test"
-      hosted_zone_id  = "Z0123456789PRIVATE"
-      certificate_arn = "arn:aws:acm:ap-northeast-1:123456789012:certificate/22222222-3333-4444-8555-666666666666"
-    }
   }
   expect_failures = [var.split_private_deployment]
 }
 
 run "prepare_known_roles_before_computed_resource_arns_exist" {
   command = plan
+  variables {
+    split_private_deployment = null
+  }
   assert {
     condition = output.split_runtime_instance_profile_names == {
       auction = "bidflow-verification-auction-split"
@@ -123,7 +206,8 @@ run "prepare_known_roles_before_computed_resource_arns_exist" {
 run "rejects_missing_split_dependencies" {
   command = plan
   variables {
-    enable_managed_kafka = false
+    enable_managed_kafka     = false
+    split_private_deployment = null
   }
   expect_failures = [var.split_runtime_secret_arns]
 }
@@ -131,6 +215,7 @@ run "rejects_missing_split_dependencies" {
 run "rejects_the_master_secret_or_another_services_secret" {
   command = plan
   variables {
+    split_private_deployment = null
     split_runtime_secret_arns = {
       auction-runtime  = "arn:aws:secretsmanager:ap-northeast-1:123456789012:secret:bidflow-verification/catalog-runtime-Ab0123"
       auction-database = "arn:aws:secretsmanager:ap-northeast-1:123456789012:secret:rds!db-master-Ab0123"
