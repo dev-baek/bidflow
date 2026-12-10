@@ -105,6 +105,16 @@ run "split_roles_are_granted_only_their_service_resources" {
     error_message = "Every Kafka topic write, including the DLTs, must name its exact topic."
   }
   assert {
+    condition = toset(flatten([
+      for policy in aws_iam_role_policy.split_runtime : [
+        for entry in jsondecode(policy.policy).Statement : [
+          for resource in entry.Resource : reverse(split("/", resource))[0] if strcontains(resource, ":topic/")
+        ]
+      ]
+    ])) == toset(jsondecode(file("../../../kafka/split-topics.json")).topics)
+    error_message = "The operator inventory must match the union of all exact split runtime topic ARNs."
+  }
+  assert {
     condition = alltrue([
       for service, repository in var.split_runtime.ecr_repository_arns :
       one(flatten([for entry in jsondecode(aws_iam_role_policy.split_runtime[service].policy).Statement :

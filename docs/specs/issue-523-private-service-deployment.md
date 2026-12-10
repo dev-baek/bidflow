@@ -43,7 +43,7 @@ verification 루트의 `split_private_deployment`는 기본값이 `null`이다. 
 
 한 사설 RDS를 사용하더라도 두 DB·소유자·런타임 Secret을 분리한다. 기존 단일 런타임이 읽던 RDS 마스터 Secret은 분리 구성의 앱 역할에서 사용하지 않는다. 운영자가 스키마·권한을 준비하고 앱은 검증된 CA로 TLS를 확인하며 Flyway를 실행하지 않는다. Terraform은 비밀값을 담거나 실제 SQL을 실행하지 않는다. MSK 토픽·DLT와 OpenSearch 인덱스·alias 준비 권한도 별도 운영 역할로 둔다.
 
-DB별 운영자 준비 순서와 검증 증적은 [#543 분리 DB 사양](issue-543-split-database-preparation.md)을 따른다.
+운영자 준비 순서와 검증 증적은 [#543 분리 DB 사양](issue-543-split-database-preparation.md)과 [#544 MSK·OpenSearch 준비 사양](issue-544-split-messaging-preparation.md)을 따른다.
 
 ## T · 준비 → 활성화와 독립 되돌리기 (#537)
 
