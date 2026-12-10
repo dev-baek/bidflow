@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -10,22 +10,16 @@ import { checkPublicAuctionReadiness } from '../../scripts/check-public-auction-
 const now = Date.parse('2030-01-01T00:01:00.000Z');
 const id = 'i-0123456789abcdef0';
 const prefix = 'arn:aws:elasticloadbalancing:ap-northeast-1:123456789012:targetgroup/bidflow-verification-auction-';
+const snapshot = JSON.parse(readFileSync(new URL('../fixtures/public-auction-readiness.json', import.meta.url), 'utf8'));
 const expected = {
   releaseFingerprint: 'a'.repeat(64),
   publicTargetGroupArn: prefix + 'pub/1011223344556677',
   privateTargetGroupArn: prefix + 'int/0011223344556677',
 };
 const capture = () => ({
+  ...structuredClone(snapshot),
   ...expected,
   observedAt: '2030-01-01T00:00:00.000Z',
-  asg: {
-    AutoScalingGroupName: 'bidflow-verification-auction-split',
-    DesiredCapacity: 1, MaxSize: 1,
-    TargetGroupARNs: [expected.privateTargetGroupArn, expected.publicTargetGroupArn],
-    Instances: [{ InstanceId: id, LifecycleState: 'InService', HealthStatus: 'Healthy' }],
-  },
-  publicTargets: [{ Target: { Id: id, Port: 8080 }, TargetHealth: { State: 'healthy' } }],
-  privateTargets: [{ Target: { Id: id, Port: 8080 }, TargetHealth: { State: 'healthy' } }],
 });
 
 test('accepts the same healthy ASG member on both exact groups', () => {

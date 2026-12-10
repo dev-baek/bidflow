@@ -104,9 +104,12 @@ module "application_edge" {
   certificate_arn             = var.alb_certificate_arn
   deny_internal_paths         = local.split_private_enabled
   prepare_split_public_target = local.prepare_split_public_auction
+  split_public_cutover_ready  = local.public_auction_cutover_ready == true
   name                        = local.verification_name
   public_subnet_ids           = module.network.public_subnet_ids
   vpc_id                      = module.network.vpc_id
+
+  depends_on = [terraform_data.public_auction_cutover_guard]
 }
 
 moved {

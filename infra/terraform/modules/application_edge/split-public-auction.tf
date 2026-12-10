@@ -10,6 +10,13 @@ variable "prepare_split_public_target" {
   }
 }
 
+variable "split_public_cutover_ready" {
+  description = "Switch public traffic only after the caller has verified readiness."
+  type        = bool
+  default     = false
+  nullable    = false
+}
+
 resource "aws_lb_target_group" "split_public_auction" {
   count       = var.prepare_split_public_target ? 1 : 0
   name        = "${var.name}-auction-pub"

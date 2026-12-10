@@ -73,13 +73,20 @@ resource "aws_lb_listener" "https" {
       content {
         target_group {
           arn    = aws_lb_target_group.application.arn
-          weight = 100
+          weight = var.split_public_cutover_ready == true ? 0 : 100
         }
         target_group {
           arn    = aws_lb_target_group.split_public_auction[0].arn
-          weight = 0
+          weight = var.split_public_cutover_ready == true ? 100 : 0
         }
       }
+    }
+  }
+
+  lifecycle {
+    precondition {
+      condition     = !var.split_public_cutover_ready || (var.prepare_split_public_target && var.deny_internal_paths)
+      error_message = "Public cutover requires the already registered split Auction with fresh, matching healthy-target evidence and internal path protection."
     }
   }
 }

@@ -184,3 +184,43 @@ run "public_guard_does_not_change_default_auction_forwarding" {
     error_message = "Both internal namespaces must fail at the public edge without changing default forwarding."
   }
 }
+
+run "changes_only_default_weights_for_reviewed_public_cutover" {
+  command = plan
+  module {
+    source = "../../modules/application_edge"
+  }
+  variables {
+    name                        = "bidflow-verification"
+    vpc_id                      = "vpc-aaa"
+    public_subnet_ids           = ["subnet-aaa", "subnet-bbb"]
+    alb_security_group_id       = "sg-aaa"
+    certificate_arn             = "arn:aws:acm:ap-northeast-1:123456789012:certificate/11111111-2222-4333-8444-555555555555"
+    deny_internal_paths         = true
+    prepare_split_public_target = true
+    split_public_cutover_ready  = true
+  }
+  override_resource {
+    target          = aws_lb_target_group.application
+    override_during = plan
+    values          = { arn = "arn:aws:elasticloadbalancing:ap-northeast-1:123456789012:targetgroup/bidflow-verification-app/0011223344556677" }
+  }
+  override_resource {
+    target          = aws_lb_target_group.split_public_auction[0]
+    override_during = plan
+    values          = { arn = "arn:aws:elasticloadbalancing:ap-northeast-1:123456789012:targetgroup/bidflow-verification-auction-pub/1011223344556677" }
+  }
+  assert {
+    condition = {
+      for target in aws_lb_listener.https.default_action[0].forward[0].target_group : target.arn => target.weight
+      } == {
+      (output.target_group_arn)                      = 0
+      (output.split_public_auction_target_group_arn) = 100
+    }
+    error_message = "The reviewed listener sends traffic to split Auction only, without a mixed-serving mode."
+  }
+  assert {
+    condition     = toset(output.blocked_internal_paths) == toset(["/internal", "/api/internal"])
+    error_message = "Public routing must retain both internal path guards."
+  }
+}
