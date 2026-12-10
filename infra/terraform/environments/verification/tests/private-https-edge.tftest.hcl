@@ -112,8 +112,52 @@ run "public_internal_guard_defaults_off" {
     certificate_arn       = "arn:aws:acm:ap-northeast-1:123456789012:certificate/11111111-2222-4333-8444-555555555555"
   }
   assert {
-    condition     = length(aws_lb_listener_rule.deny_internal) == 0
+    condition     = length(aws_lb_listener_rule.deny_internal) == 0 && length(aws_lb_target_group.split_public_auction) == 0 && length(aws_lb_listener.https.default_action[0].forward) == 0
     error_message = "This option must not alter the legacy public edge by default."
+  }
+}
+
+run "prepares_separate_public_auction_target_with_zero_traffic" {
+  command = plan
+  module {
+    source = "../../modules/application_edge"
+  }
+  variables {
+    name                        = "bidflow-verification"
+    vpc_id                      = "vpc-aaa"
+    public_subnet_ids           = ["subnet-aaa", "subnet-bbb"]
+    alb_security_group_id       = "sg-aaa"
+    certificate_arn             = "arn:aws:acm:ap-northeast-1:123456789012:certificate/11111111-2222-4333-8444-555555555555"
+    deny_internal_paths         = true
+    prepare_split_public_target = true
+  }
+  override_resource {
+    target          = aws_lb_target_group.application
+    override_during = plan
+    values          = { arn = "arn:aws:elasticloadbalancing:ap-northeast-1:123456789012:targetgroup/bidflow-verification-app/0011223344556677" }
+  }
+  override_resource {
+    target          = aws_lb_target_group.split_public_auction[0]
+    override_during = plan
+    values          = { arn = "arn:aws:elasticloadbalancing:ap-northeast-1:123456789012:targetgroup/bidflow-verification-auction-pub/1011223344556677" }
+  }
+  assert {
+    condition = {
+      for target in aws_lb_listener.https.default_action[0].forward[0].target_group : target.arn => target.weight
+      } == {
+      (output.target_group_arn)                      = 100
+      (output.split_public_auction_target_group_arn) = 0
+    }
+    error_message = "Legacy receives all public traffic; the distinct split Auction group must stay at weight zero."
+  }
+  assert {
+    condition = (
+      toset(output.blocked_internal_paths) == toset(["/internal", "/api/internal"]) &&
+      aws_lb_target_group.split_public_auction[0].port == 8080 &&
+      aws_lb_target_group.split_public_auction[0].target_type == "instance" &&
+      aws_lb_target_group.split_public_auction[0].health_check[0].path == "/actuator/health/readiness"
+    )
+    error_message = "Preparation needs the Auction readiness target and must keep both public path guards."
   }
 }
 
