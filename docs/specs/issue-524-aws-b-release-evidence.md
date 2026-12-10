@@ -22,6 +22,11 @@
 | 모의 IaC | `terraform init -backend=false` 후 검증 루트 모의 테스트로 기존 기본값, 용량 0 준비, 활성화·거부, 서비스별 롤백을 통과한다. [#537 독립 롤백](issue-537-independent-rollback.md)의 모의 계획·로컬 DB/오프셋 결과를 실제 배포 성공과 구분한다. |
 | 로컬 사용자 여정 | [#507 재현 절차](../reports/issue-507-local-split-marketplace-journey.md#재현-절차)와 [#522 장애 검증](../reports/issue-522-aws-split-messaging-search-verification.md)을 기준으로 다시 실행한다. 이전 증적 이후 V16 쓰기 보류와 등록 라우팅이 바뀌었으므로 이전 Chromium 결과를 새 커밋 결과로 대신하지 않는다. |
 
+### 확보한 기준선
+
+- 2026-12-10 JST 기준 배포 후보는 `4bceb4a8297a8fb9e0683fd476805a679103d387`(#561 병합)이다. [해당 커밋의 main CI](https://github.com/dev-baek/bidflow/actions/runs/48522811665)에서 `make verify`와 Chromium UI 스모크가 통과했다. 별도로 Node 24.15.0에서 로컬 Vitest 148건이 통과했다.
+- CI의 UI 스모크는 세 서비스와 실제 로컬 DB·Kafka를 붙인 브라우저 여정을 대신하지 않는다. ARM64 이미지 3개 검사, 최종 모의 IaC 로그 및 새 로컬 여정은 이 사양의 각 기준에 맞춰 결과를 따로 기록한다.
+
 ## I · 승인 인계
 
 1. 공개 도쿄 단가로 B 구성의 예상 비용을 갱신한다. 월 10만 원 가정과 최초 검증 창의 예상 비용을 분리한다. 기존 [#355의 A 구성 비용](issue-355-aws-verification-approval.md)은 B 승인 근거로 재사용하지 않는다.
