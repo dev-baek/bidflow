@@ -21,7 +21,7 @@ Catalog나 내부 퇴역 확인에 실패하면 새 등록은 `503`과 `no-store
 
 ## D · 원장·저장소
 
-- Catalog는 자신의 DB와 이미지 저장소만 사용한다. Auction의 쓰기 게이트는 Auction DB의 단독 권한이며, 보호된 사설 API가 `RETIRED`만 성공으로 답한다. Catalog는 서명·신규 접수 전에 매번 확인하며 실패를 허용으로 바꾸지 않는다. 인증된 기존 상태 조회·사진은 새 쓰기와 구분한다. `RETIRED` 이후 레거시 신규 쓰기는 다시 열지 않는다.
+- Catalog는 자신의 DB와 이미지 저장소만 사용한다. Auction의 쓰기 게이트는 Auction DB의 단독 권한이며, 보호된 사설 API는 `RETIRED`와 [별도 쓰기 개방](issue-537-catalog-write-hold.md)이 모두 확인된 경우에만 성공으로 답한다. Catalog는 서명·신규 접수 전에 매번 확인하며 실패를 허용으로 바꾸지 않는다. 인증된 기존 상태 조회·사진은 새 쓰기와 구분한다. `RETIRED` 이후 레거시 신규 쓰기는 다시 열지 않는다.
 - Catalog 사진은 Catalog의 버킷·객체 권한으로만 서명하며, AWS 모드에서 [EC2 역할의 단기 자격증명](https://docs.aws.amazon.com/sdk-for-java/latest/developer-guide/ec2-iam-roles.html)을 쓰는 기존 S3 어댑터를 재사용한다. 로컬 키나 임의 저장소 endpoint를 허용하지 않는다. Auction은 전달하는 서명 URL이 구성한 HTTPS의 Catalog 버킷·S3 호스트 범위인지 검증한다. 이미지 유형·길이·업로드 소유자 검사 및 승인된 웹 오리진의 PUT CORS 계약은 유지한다.
 - 로컬 분리 계약에 정의한 등록 키와 접수/생성 결정의 유일성을 유지한다. Kafka 연결·토픽/그룹은 #522, 비밀 주입과 버킷·역할·사설 라우팅은 #523에서 검증한다. 이 단계는 운영 데이터나 사진을 이관하지 않는다.
 

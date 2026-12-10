@@ -79,8 +79,8 @@ class AwsCatalogRegistrationRouteTest {
                     .addInterceptors(route).build();
             mvc.perform(post(upload).principal(() -> "not-a-jwt").contentType("application/json").content("{}"))
                     .andExpect(status().isUnauthorized());
-            when(db.queryForObject(anyString(), eq(String.class))).thenReturn("LEGACY", "PAUSED")
-                    .thenThrow(new DataAccessResourceFailureException("fixture")).thenReturn("RETIRED");
+            when(db.queryForObject(anyString(), eq(Boolean.class))).thenReturn(false, false)
+                    .thenThrow(new DataAccessResourceFailureException("fixture")).thenReturn(true);
             for (int i = 0; i < 3; i++) mvc.perform(post(upload).principal(jwt).contentType("application/json").content("{}"))
                     .andExpect(status().isServiceUnavailable()).andExpect(header().string("Cache-Control", "no-store"));
             verifyNoInteractions(client);
@@ -112,6 +112,14 @@ class AwsCatalogRegistrationRouteTest {
                     .contentType("application/json").content("{}")).andExpect(status().isAccepted())
                     .andExpect(jsonPath("$.state").value("PENDING"));
             assertThat(latest.get().headers().allValues("Idempotency-Key")).containsExactly("same-key");
+            // An incident hold stops new writes without hiding receipts already recorded.
+            when(db.queryForObject(anyString(), eq(Boolean.class))).thenReturn(false);
+            var lastWrite = latest.get();
+            mvc.perform(post("/api/v1/listings").principal(jwt).header("Idempotency-Key", "held-key")
+                            .contentType("application/json").content("{}"))
+                    .andExpect(status().isServiceUnavailable()).andExpect(header().string("Cache-Control", "no-store"));
+            assertThat(latest.get()).isSameAs(lastWrite);
+            when(db.queryForObject(anyString(), eq(String.class))).thenReturn("RETIRED");
             when(reply.statusCode()).thenReturn(404);
             mvc.perform(get("/api/v1/me/listing-registration").principal(jwt).header("Idempotency-Key", "same-key"))
                     .andExpect(status().isNotFound()).andExpect(header().string("Cache-Control", "no-store"));

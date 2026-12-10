@@ -68,6 +68,7 @@ class CatalogDatabaseIsolationIntegrationTest {
             rejected(own, user, pass, "set role " + service.owner());
         }
         String phase = "update legacy_listing_write_gate set phase=";
+        String writes = "update public.legacy_listing_write_gate set catalog_writes_enabled=";
         try (var conn = DriverManager.getConnection(url(auction.database()), auction.runtime(), auction.password("runtime"));
              var stmt = conn.createStatement();
              var gate = stmt.executeQuery("select phase from public.legacy_listing_write_gate where singleton")) {
@@ -86,6 +87,7 @@ class CatalogDatabaseIsolationIntegrationTest {
         try (var conn = DriverManager.getConnection(url(auction.database()), auction.owner(), auction.password("owner"));
              var stmt = conn.createStatement()) {
             assertThat(stmt.executeUpdate(phase + "'PAUSED'")).isEqualTo(1);
+            rejected(auction.database(), auction.owner(), auction.password("owner"), writes + "true", "23514");
             rejected(auction.database(), auction.runtime(), auction.password("runtime"), write, "BF001");
             stmt.executeUpdate("""
                     insert into public.outbox_event
@@ -99,6 +101,13 @@ class CatalogDatabaseIsolationIntegrationTest {
             assertThat(stmt.executeUpdate(phase + "'LEGACY'")).isEqualTo(1);
             assertThat(stmt.executeUpdate(phase + "'PAUSED'")).isEqualTo(1);
             assertThat(stmt.executeUpdate(phase + "'RETIRED'")).isEqualTo(1);
+            try (var gate = stmt.executeQuery("select catalog_writes_enabled from public.legacy_listing_write_gate where singleton")) {
+                assertThat(gate.next()).isTrue();
+                assertThat(gate.getBoolean(1)).isFalse();
+            }
+            rejected(auction.database(), auction.runtime(), auction.password("runtime"), writes + "true");
+            assertThat(stmt.executeUpdate(writes + "true")).isEqualTo(1);
+            assertThat(stmt.executeUpdate(writes + "false")).isEqualTo(1);
         }
         assertCutoverSnapshot(auction, "RETIRED", 0, 0);
         rejected(auction.database(), auction.owner(), auction.password("owner"), phase + "'LEGACY'", "23514");

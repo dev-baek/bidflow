@@ -113,11 +113,15 @@ class ListingAuctionSchemaMigrationTest {
     }
 
     @Test
-    void preflightDoesNotRewriteOutOfRangeAuctionsAndAllowsClosedHistory() {
+    void preflightDoesNotRewriteOutOfRangeAuctionsAndAllowsClosedHistory() throws SQLException {
+        // Later migrations explicitly use public, so keep the upgrade fixture in its own database.
+        try (var connection = connection(); var statement = connection.createStatement()) {
+            statement.execute("create database legacy_won");
+        }
         var dataSource = new org.springframework.jdbc.datasource.DriverManagerDataSource(
-                POSTGRES.getJdbcUrl(), POSTGRES.getUsername(), POSTGRES.getPassword());
-        dataSource.setSchema("legacy_won");
-        Flyway.configure().dataSource(dataSource).schemas("legacy_won").target("10").load().migrate();
+                POSTGRES.getJdbcUrl().replace("/" + POSTGRES.getDatabaseName(), "/legacy_won"),
+                POSTGRES.getUsername(), POSTGRES.getPassword());
+        Flyway.configure().dataSource(dataSource).target("10").load().migrate();
         var jdbc = new org.springframework.jdbc.core.JdbcTemplate(dataSource);
         UUID productId = UUID.randomUUID();
         UUID auctionId = UUID.randomUUID();
@@ -129,13 +133,15 @@ class ListingAuctionSchemaMigrationTest {
                 insert into auction (auction_id,product_id,seller_id,status,starting_price,current_price,starts_at,ends_at,created_at,updated_at)
                 values (?,?,'seller','ACTIVE',1000000001,1000000001,now(),now()+interval '1 hour',now(),now())
                 """, auctionId, productId);
-        var upgrade = Flyway.configure().dataSource(dataSource).schemas("legacy_won").load();
+        var upgrade = Flyway.configure().dataSource(dataSource).load();
 
         assertThatThrownBy(upgrade::migrate).hasMessageContaining("WON_AMOUNT_RANGE_PREFLIGHT_FAILED");
         assertThat(jdbc.queryForObject("select current_price from auction where auction_id = ?", Long.class, auctionId)).isEqualTo(1_000_000_001L);
         jdbc.update("update auction set status = 'ENDED' where auction_id = ?", auctionId);
         upgrade.migrate();
         assertThat(jdbc.queryForObject("select current_price from auction where auction_id = ?", Long.class, auctionId)).isEqualTo(1_000_000_001L);
+        assertThat(jdbc.queryForObject("select catalog_writes_enabled from public.legacy_listing_write_gate where singleton",
+                Boolean.class)).isFalse();
     }
 
     @Test
