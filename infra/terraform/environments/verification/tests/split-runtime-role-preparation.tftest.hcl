@@ -19,11 +19,37 @@ mock_provider "aws" {
     defaults = {
       target_group_arns = ["arn:aws:elasticloadbalancing:ap-northeast-1:123456789012:targetgroup/bidflow-verification-search-int/0011223344556677"]
       tag               = [{ key = "bidflow-image-digest", value = "sha256:2419329067823cab5b4e5ac5dd18a6abf1f57f45e753f5fc934292f3085a3717", propagate_at_launch = false }]
+      desired_capacity  = 1
     }
+  }
+  mock_data "aws_autoscaling_groups" {
+    override_during = plan
+    defaults        = { arns = [] }
+  }
+  mock_data "aws_instances" {
+    override_during = plan
+    defaults        = { ids = [] }
   }
 }
 
 mock_provider "random" {}
+
+override_data {
+  target          = data.aws_autoscaling_group.before_split_start["auction"]
+  override_during = plan
+  values = {
+    target_group_arns = ["arn:aws:elasticloadbalancing:ap-northeast-1:123456789012:targetgroup/bidflow-verification-auction-int/0011223344556677"]
+    tag               = [{ key = "bidflow-image-digest", value = "sha256:95482ba25b7bf178dde12db3ff20f00e90fad0092f1811d39ca318f7071ac9d7", propagate_at_launch = false }]
+  }
+}
+override_data {
+  target          = data.aws_autoscaling_group.before_split_start["catalog"]
+  override_during = plan
+  values = {
+    target_group_arns = ["arn:aws:elasticloadbalancing:ap-northeast-1:123456789012:targetgroup/bidflow-verification-catalog-int/0011223344556677"]
+    tag               = [{ key = "bidflow-image-digest", value = "sha256:652f55016243bf1b9f1bbea46d5749ef892dbe394e46de9d66ab1aacf0b4af57", propagate_at_launch = false }]
+  }
+}
 
 variables {
   expected_account_id             = "123456789012"
@@ -137,7 +163,7 @@ run "rejects_start_until_the_new_digest_has_been_prepared" {
       evidence            = { for key in ["database", "messaging", "tls_dns", "runtime", "cutover"] : key => sha256(key) }
     }
   }
-  expect_failures = [data.aws_autoscaling_group.search_before_start]
+  expect_failures = [data.aws_autoscaling_group.before_split_start]
 }
 
 run "restores_only_search_boot_configuration_for_previous_digest" {
@@ -202,6 +228,72 @@ run "accepts_reviewed_evidence_for_held_release" {
   }
 }
 
+run "requests_private_auction_catalog_after_legacy_drain" {
+  command = plan
+  variables {
+    start_split_search = true
+    split_activation_review = {
+      release_fingerprint = run.composes_held_split_edge_before_resource_ids_exist.split_release_fingerprint
+      approval_ref        = "https://github.com/dev-baek/bidflow/issues/356#issuecomment-123"
+      evidence            = { for key in ["database", "messaging", "tls_dns", "runtime", "cutover"] : key => sha256(key) }
+    }
+    split_transaction_start_snapshot = jsonencode(merge(
+      jsondecode(file("../../../../tests/fixtures/split-cutover-drained.json")),
+      { releaseFingerprint = run.composes_held_split_edge_before_resource_ids_exist.split_release_fingerprint },
+    ))
+  }
+  assert {
+    condition = (output.split_deployment_stage == "private-auction-catalog" && length(module.private_runtime) == 0 &&
+      toset(module.application_edge.blocked_internal_paths) == toset(["/internal", "/api/internal"]) && alltrue([
+        for service in module.split_runtime[0].prepared_services : service.desired_capacity == 1
+    ]))
+    error_message = "Only isolated private runtimes may start; the legacy module and public internal paths stay disabled."
+  }
+}
+
+run "rejects_auction_catalog_with_wrong_release_or_incomplete_snapshot" {
+  command = plan
+  variables {
+    start_split_search = true
+    split_activation_review = {
+      release_fingerprint = run.composes_held_split_edge_before_resource_ids_exist.split_release_fingerprint
+      approval_ref        = "https://github.com/dev-baek/bidflow/issues/356#issuecomment-123"
+      evidence            = { for key in ["database", "messaging", "tls_dns", "runtime", "cutover"] : key => sha256(key) }
+    }
+    split_transaction_start_snapshot = jsonencode({
+      releaseFingerprint = sha256("other release")
+    })
+  }
+  expect_failures = [terraform_data.verification_guard]
+}
+
+run "rejects_snapshot_when_legacy_aws_resources_still_exist" {
+  command = plan
+  variables {
+    start_split_search = true
+    split_activation_review = {
+      release_fingerprint = run.composes_held_split_edge_before_resource_ids_exist.split_release_fingerprint
+      approval_ref        = "https://github.com/dev-baek/bidflow/issues/356#issuecomment-123"
+      evidence            = { for key in ["database", "messaging", "tls_dns", "runtime", "cutover"] : key => sha256(key) }
+    }
+    split_transaction_start_snapshot = jsonencode(merge(
+      jsondecode(file("../../../../tests/fixtures/split-cutover-drained.json")),
+      { releaseFingerprint = run.composes_held_split_edge_before_resource_ids_exist.split_release_fingerprint },
+    ))
+  }
+  override_data {
+    target          = data.aws_autoscaling_groups.legacy_before_split_start[0]
+    override_during = plan
+    values          = { arns = ["arn:aws:autoscaling:ap-northeast-1:123456789012:autoScalingGroup:00000000-0000-0000-0000-000000000001:autoScalingGroupName/bidflow-verification-application"] }
+  }
+  override_data {
+    target          = data.aws_instances.legacy_before_split_start[0]
+    override_during = plan
+    values          = { ids = ["i-0123456789abcdef0"] }
+  }
+  expect_failures = [data.aws_autoscaling_groups.legacy_before_split_start, data.aws_instances.legacy_before_split_start]
+}
+
 run "rejects_search_start_without_review" {
   command = plan
   variables {
@@ -221,11 +313,11 @@ run "rejects_search_start_before_the_private_target_is_attached" {
     }
   }
   override_data {
-    target          = data.aws_autoscaling_group.search_before_start[0]
+    target          = data.aws_autoscaling_group.before_split_start["search"]
     override_during = plan
     values          = { target_group_arns = [] }
   }
-  expect_failures = [data.aws_autoscaling_group.search_before_start]
+  expect_failures = [data.aws_autoscaling_group.before_split_start]
 }
 
 run "fingerprints_held_release_without_nat" {

@@ -45,6 +45,7 @@ output "split_deployment_stage" {
   description = "Requested stage, not proof of live capacity or readiness."
   value = (
     !local.split_private_enabled ? "legacy" :
+    local.split_transaction_start_requested ? "private-auction-catalog" :
     local.split_search_start_requested ? "private-search" :
     var.split_activation_review == null ? "held" : "activation-candidate"
   )

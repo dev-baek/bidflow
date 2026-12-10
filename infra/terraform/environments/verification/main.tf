@@ -195,6 +195,10 @@ resource "terraform_data" "verification_guard" {
 
   lifecycle {
     precondition {
+      condition     = var.split_transaction_start_snapshot == null || local.split_transaction_start_requested
+      error_message = "Private Auction and Catalog require reviewed Search, legacy mode disabled, and a complete PAUSED drain snapshot for this release."
+    }
+    precondition {
       condition     = data.aws_caller_identity.current.account_id == var.expected_account_id
       error_message = "The active AWS account is not the approved verification account."
     }

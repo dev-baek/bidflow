@@ -10,6 +10,7 @@
 | `held` | 분리 배포 입력만 사용 | 사설 준비 구성. 분리 ASG 용량은 0이고 기존 공개 REST/WS 기본 대상은 그대로다. |
 | `activation-candidate` | 같은 준비 구성에 유효한 `split_activation_review` 입력 | 사전 판정만 통과. 분리 ASG는 여전히 0이고 공개 대상이나 쓰기 상태는 바꾸지 않는다. |
 | `private-search` | 후보 + `start_split_search = true` + NAT + 확인된 기존 사설 대상 연결 | Search 희망/최대 용량만 1. Auction·Catalog는 0이고 공개 대상은 그대로다. 상태 출력은 요청을 나타내며 기동 성공을 증명하지 않는다. |
+| `private-auction-catalog` | 사설 Search 시작 이후, 동일 릴리스의 `PAUSED` 상태에서 잔여 작업 정리 증적과 기존 런타임 종료 확인 | Auction·Catalog도 각각 1대 요청. 공개 대상이나 DB 쓰기 게이트는 변경하지 않는다. |
 
 `split_release_fingerprint`는 Terraform이 계정·리전, 세 이미지 digest가 포함된 URI, AMI, 사설 접미사/인증서/영역, 서비스별 Secret **참조**, 공개 도메인과 네트워크 입력을 SHA-256으로 묶은 값이다. 증적을 준비한 뒤 이 입력이 바뀌면 종전 지문은 거부된다. 지문은 승인 대상 입력을 식별할 뿐 적용된 리소스나 Secret의 현재 버전을 증명하지 않는다.
 

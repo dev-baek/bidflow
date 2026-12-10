@@ -7,7 +7,7 @@ variable "account_id" {
 }
 
 variable "services" {
-  description = "Explicit split launch-template inputs. The separate Search start input defaults to false."
+  description = "Explicit split launch-template inputs. No services start by default."
   type = map(object({
     ami_id              = string
     image               = string

@@ -1,0 +1,20 @@
+{
+  "database": {
+    "database": "bidflow",
+    "phase": "PAUSED",
+    "pendingOutbox": 0,
+    "pendingLegacyListing": 0
+  },
+  "legacyRuntime": {
+    "asgName": "bidflow-verification-application",
+    "desiredCapacity": 0,
+    "maxSize": 0,
+    "instances": 0
+  },
+  "groups": {
+    "bid-settlement": { "members": 0, "lag": 0 },
+    "realtime-projection": { "members": 0, "lag": 0 },
+    "auction-finalization": { "members": 0, "lag": 0 },
+    "search-projection": { "members": 0, "lag": 0 }
+  }
+}
