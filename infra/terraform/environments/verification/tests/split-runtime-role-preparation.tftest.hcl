@@ -332,6 +332,153 @@ run "accepts_the_two_approved_auction_targets_after_registration" {
   }
 }
 
+run "permits_public_cutover_only_after_live_membership_and_fresh_health_match" {
+  command = plan
+  variables {
+    start_split_search            = true
+    prepare_split_public_auction  = true
+    register_split_public_auction = true
+    split_activation_review = {
+      release_fingerprint = run.composes_held_split_edge_before_resource_ids_exist.split_release_fingerprint
+      approval_ref        = "https://github.com/dev-baek/bidflow/issues/356#issuecomment-123"
+      evidence            = { for key in ["database", "messaging", "tls_dns", "runtime", "cutover"] : key => sha256(key) }
+    }
+    split_transaction_start_snapshot = jsonencode(merge(
+      jsondecode(file("../../../../tests/fixtures/split-cutover-drained.json")),
+      { releaseFingerprint = run.composes_held_split_edge_before_resource_ids_exist.split_release_fingerprint },
+    ))
+    split_public_cutover_snapshot = jsonencode(merge(
+      jsondecode(file("../../../../tests/fixtures/public-auction-readiness.json")),
+      {
+        releaseFingerprint = run.composes_held_split_edge_before_resource_ids_exist.split_release_fingerprint
+        observedAt         = replace(timeadd(timestamp(), "-10s"), "Z", ".000Z")
+      },
+    ))
+  }
+  override_resource {
+    target          = module.application_edge.aws_lb_target_group.split_public_auction[0]
+    override_during = plan
+    values          = { arn = "arn:aws:elasticloadbalancing:ap-northeast-1:123456789012:targetgroup/bidflow-verification-auction-pub/1011223344556677" }
+  }
+  override_data {
+    target          = data.aws_autoscaling_group.before_split_start["auction"]
+    override_during = plan
+    values = {
+      target_group_arns = [
+        "arn:aws:elasticloadbalancing:ap-northeast-1:123456789012:targetgroup/bidflow-verification-auction-int/0011223344556677",
+        "arn:aws:elasticloadbalancing:ap-northeast-1:123456789012:targetgroup/bidflow-verification-auction-pub/1011223344556677",
+      ]
+      tag              = [{ key = "bidflow-image-digest", value = "sha256:95482ba25b7bf178dde12db3ff20f00e90fad0092f1811d39ca318f7071ac9d7", propagate_at_launch = false }]
+      desired_capacity = 1
+    }
+  }
+  override_data {
+    target          = data.aws_instances.split_auction_before_public_cutover[0]
+    override_during = plan
+    values          = { ids = ["i-0123456789abcdef0"] }
+  }
+  assert {
+    condition     = local.public_auction_cutover_ready == true && toset(module.application_edge.blocked_internal_paths) == toset(["/internal", "/api/internal"])
+    error_message = "Only fresh health evidence bound to active Auction membership may open the public route."
+  }
+}
+
+run "rejects_public_cutover_with_stale_health" {
+  command = plan
+  variables {
+    start_split_search            = true
+    prepare_split_public_auction  = true
+    register_split_public_auction = true
+    split_activation_review = {
+      release_fingerprint = run.composes_held_split_edge_before_resource_ids_exist.split_release_fingerprint
+      approval_ref        = "https://github.com/dev-baek/bidflow/issues/356#issuecomment-123"
+      evidence            = { for key in ["database", "messaging", "tls_dns", "runtime", "cutover"] : key => sha256(key) }
+    }
+    split_transaction_start_snapshot = jsonencode(merge(
+      jsondecode(file("../../../../tests/fixtures/split-cutover-drained.json")),
+      { releaseFingerprint = run.composes_held_split_edge_before_resource_ids_exist.split_release_fingerprint },
+    ))
+    split_public_cutover_snapshot = jsonencode(merge(
+      jsondecode(file("../../../../tests/fixtures/public-auction-readiness.json")),
+      {
+        releaseFingerprint = run.composes_held_split_edge_before_resource_ids_exist.split_release_fingerprint
+        observedAt         = replace(timeadd(timestamp(), "-10m"), "Z", ".000Z")
+      },
+    ))
+  }
+  override_resource {
+    target          = module.application_edge.aws_lb_target_group.split_public_auction[0]
+    override_during = plan
+    values          = { arn = "arn:aws:elasticloadbalancing:ap-northeast-1:123456789012:targetgroup/bidflow-verification-auction-pub/1011223344556677" }
+  }
+  override_data {
+    target          = data.aws_autoscaling_group.before_split_start["auction"]
+    override_during = plan
+    values = {
+      target_group_arns = [
+        "arn:aws:elasticloadbalancing:ap-northeast-1:123456789012:targetgroup/bidflow-verification-auction-int/0011223344556677",
+        "arn:aws:elasticloadbalancing:ap-northeast-1:123456789012:targetgroup/bidflow-verification-auction-pub/1011223344556677",
+      ]
+      tag              = [{ key = "bidflow-image-digest", value = "sha256:95482ba25b7bf178dde12db3ff20f00e90fad0092f1811d39ca318f7071ac9d7", propagate_at_launch = false }]
+      desired_capacity = 1
+    }
+  }
+  override_data {
+    target          = data.aws_instances.split_auction_before_public_cutover[0]
+    override_during = plan
+    values          = { ids = ["i-0123456789abcdef0"] }
+  }
+  expect_failures = [terraform_data.public_auction_cutover_guard]
+}
+
+run "rejects_public_cutover_after_the_approved_instance_was_replaced" {
+  command = plan
+  variables {
+    start_split_search            = true
+    prepare_split_public_auction  = true
+    register_split_public_auction = true
+    split_activation_review = {
+      release_fingerprint = run.composes_held_split_edge_before_resource_ids_exist.split_release_fingerprint
+      approval_ref        = "https://github.com/dev-baek/bidflow/issues/356#issuecomment-123"
+      evidence            = { for key in ["database", "messaging", "tls_dns", "runtime", "cutover"] : key => sha256(key) }
+    }
+    split_transaction_start_snapshot = jsonencode(merge(
+      jsondecode(file("../../../../tests/fixtures/split-cutover-drained.json")),
+      { releaseFingerprint = run.composes_held_split_edge_before_resource_ids_exist.split_release_fingerprint },
+    ))
+    split_public_cutover_snapshot = jsonencode(merge(
+      jsondecode(file("../../../../tests/fixtures/public-auction-readiness.json")),
+      {
+        releaseFingerprint = run.composes_held_split_edge_before_resource_ids_exist.split_release_fingerprint
+        observedAt         = replace(timeadd(timestamp(), "-10s"), "Z", ".000Z")
+      },
+    ))
+  }
+  override_resource {
+    target          = module.application_edge.aws_lb_target_group.split_public_auction[0]
+    override_during = plan
+    values          = { arn = "arn:aws:elasticloadbalancing:ap-northeast-1:123456789012:targetgroup/bidflow-verification-auction-pub/1011223344556677" }
+  }
+  override_data {
+    target          = data.aws_autoscaling_group.before_split_start["auction"]
+    override_during = plan
+    values = {
+      target_group_arns = [
+        "arn:aws:elasticloadbalancing:ap-northeast-1:123456789012:targetgroup/bidflow-verification-auction-int/0011223344556677",
+        "arn:aws:elasticloadbalancing:ap-northeast-1:123456789012:targetgroup/bidflow-verification-auction-pub/1011223344556677",
+      ]
+      tag              = [{ key = "bidflow-image-digest", value = "sha256:95482ba25b7bf178dde12db3ff20f00e90fad0092f1811d39ca318f7071ac9d7", propagate_at_launch = false }]
+      desired_capacity = 1
+    }
+  }
+  override_data {
+    target          = data.aws_instances.split_auction_before_public_cutover[0]
+    override_during = plan
+    values          = { ids = ["i-0123456789abcdef1"] }
+  }
+  expect_failures = [terraform_data.public_auction_cutover_guard]
+}
+
 run "rejects_registration_until_auction_has_started" {
   command = plan
   variables {

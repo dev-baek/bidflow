@@ -1,0 +1,16 @@
+{
+  "publicTargetGroupArn": "arn:aws:elasticloadbalancing:ap-northeast-1:123456789012:targetgroup/bidflow-verification-auction-pub/1011223344556677",
+  "privateTargetGroupArn": "arn:aws:elasticloadbalancing:ap-northeast-1:123456789012:targetgroup/bidflow-verification-auction-int/0011223344556677",
+  "asg": {
+    "AutoScalingGroupName": "bidflow-verification-auction-split",
+    "DesiredCapacity": 1,
+    "MaxSize": 1,
+    "TargetGroupARNs": [
+      "arn:aws:elasticloadbalancing:ap-northeast-1:123456789012:targetgroup/bidflow-verification-auction-int/0011223344556677",
+      "arn:aws:elasticloadbalancing:ap-northeast-1:123456789012:targetgroup/bidflow-verification-auction-pub/1011223344556677"
+    ],
+    "Instances": [{ "InstanceId": "i-0123456789abcdef0", "LifecycleState": "InService", "HealthStatus": "Healthy" }]
+  },
+  "publicTargets": [{ "Target": { "Id": "i-0123456789abcdef0", "Port": 8080 }, "TargetHealth": { "State": "healthy" } }],
+  "privateTargets": [{ "Target": { "Id": "i-0123456789abcdef0", "Port": 8080 }, "TargetHealth": { "State": "healthy" } }]
+}
