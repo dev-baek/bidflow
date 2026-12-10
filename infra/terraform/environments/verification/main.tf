@@ -30,10 +30,11 @@ data "aws_availability_zones" "available" {
 module "network" {
   source = "../../modules/network"
 
-  availability_zones   = data.aws_availability_zones.available.names
-  enable_nat_gateway   = var.enable_nat_gateway
-  enable_split_network = var.enable_split_network
-  vpc_cidr             = var.vpc_cidr
+  availability_zones          = data.aws_availability_zones.available.names
+  enable_nat_gateway          = var.enable_nat_gateway
+  enable_split_network        = var.enable_split_network
+  enable_split_public_auction = local.prepare_split_public_auction
+  vpc_cidr                    = var.vpc_cidr
 }
 
 module "iam" {
@@ -99,12 +100,13 @@ module "cognito" {
 module "application_edge" {
   source = "../../modules/application_edge"
 
-  alb_security_group_id = module.network.security_group_ids.alb
-  certificate_arn       = var.alb_certificate_arn
-  deny_internal_paths   = local.split_private_enabled
-  name                  = local.verification_name
-  public_subnet_ids     = module.network.public_subnet_ids
-  vpc_id                = module.network.vpc_id
+  alb_security_group_id       = module.network.security_group_ids.alb
+  certificate_arn             = var.alb_certificate_arn
+  deny_internal_paths         = local.split_private_enabled
+  prepare_split_public_target = local.prepare_split_public_auction
+  name                        = local.verification_name
+  public_subnet_ids           = module.network.public_subnet_ids
+  vpc_id                      = module.network.vpc_id
 }
 
 moved {

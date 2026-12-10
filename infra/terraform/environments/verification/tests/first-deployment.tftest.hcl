@@ -76,6 +76,19 @@ run "first_plan_needs_no_runtime_inputs" {
     condition     = output.split_deployment_stage == "legacy" && output.split_release_fingerprint == null
     error_message = "Legacy mode has no split release or activation candidate."
   }
+  assert {
+    condition     = output.split_public_auction_target_group_arn == null
+    error_message = "Legacy mode must not have a split public target group."
+  }
+}
+
+run "rejects_public_target_preparation_without_held_split" {
+  command = plan
+  variables {
+    enable_application_runtime   = false
+    prepare_split_public_auction = true
+  }
+  expect_failures = [var.prepare_split_public_auction]
 }
 
 run "prepares_split_network_without_runtime" {

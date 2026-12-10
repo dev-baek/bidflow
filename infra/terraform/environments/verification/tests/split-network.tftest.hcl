@@ -16,6 +16,29 @@ run "default_keeps_split_network_off" {
   }
 }
 
+run "public_preparation_connects_only_the_auction_port" {
+  command = apply
+  module {
+    source = "../../modules/network"
+  }
+  variables {
+    enable_split_network        = true
+    enable_split_public_auction = true
+  }
+  assert {
+    condition = (
+      aws_vpc_security_group_ingress_rule.auction_from_public_alb[0].referenced_security_group_id == output.security_group_ids.alb &&
+      aws_vpc_security_group_ingress_rule.auction_from_public_alb[0].security_group_id == output.split_security_group_ids.auction &&
+      aws_vpc_security_group_ingress_rule.auction_from_public_alb[0].cidr_ipv4 == null &&
+      aws_vpc_security_group_ingress_rule.auction_from_public_alb[0].from_port == 8080 &&
+      aws_vpc_security_group_egress_rule.public_alb_to_auction[0].security_group_id == output.security_group_ids.alb &&
+      aws_vpc_security_group_egress_rule.public_alb_to_auction[0].referenced_security_group_id == output.split_security_group_ids.auction &&
+      aws_vpc_security_group_egress_rule.public_alb_to_auction[0].to_port == 8080
+    )
+    error_message = "Public ALB can only reach the split Auction SG on 8080, not Catalog or Search."
+  }
+}
+
 run "held_network_isolates_each_split_service" {
   command = apply
   module {
@@ -23,6 +46,10 @@ run "held_network_isolates_each_split_service" {
   }
   variables {
     enable_split_network = true
+  }
+  assert {
+    condition     = length(aws_vpc_security_group_ingress_rule.auction_from_public_alb) == 0 && length(aws_vpc_security_group_egress_rule.public_alb_to_auction) == 0
+    error_message = "Held split deployment does not open a public ALB path by itself."
   }
   assert {
     condition = toset(keys(output.split_security_group_ids)) == toset(["alb", "auction", "catalog", "search"]) && (
