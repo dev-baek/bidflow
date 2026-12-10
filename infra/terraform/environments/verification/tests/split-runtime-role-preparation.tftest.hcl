@@ -40,6 +40,7 @@ override_data {
   values = {
     target_group_arns = ["arn:aws:elasticloadbalancing:ap-northeast-1:123456789012:targetgroup/bidflow-verification-auction-int/0011223344556677"]
     tag               = [{ key = "bidflow-image-digest", value = "sha256:95482ba25b7bf178dde12db3ff20f00e90fad0092f1811d39ca318f7071ac9d7", propagate_at_launch = false }]
+    desired_capacity  = 1
   }
 }
 override_data {
@@ -243,12 +244,125 @@ run "requests_private_auction_catalog_after_legacy_drain" {
     ))
   }
   assert {
+    condition     = length(aws_autoscaling_attachment.split_public_auction) == 0
+    error_message = "Private start must never register the public target by default."
+  }
+  assert {
     condition = (output.split_deployment_stage == "private-auction-catalog" && length(module.private_runtime) == 0 &&
       toset(module.application_edge.blocked_internal_paths) == toset(["/internal", "/api/internal"]) && alltrue([
         for service in module.split_runtime[0].prepared_services : service.desired_capacity == 1
     ]))
     error_message = "Only isolated private runtimes may start; the legacy module and public internal paths stay disabled."
   }
+}
+
+run "registers_only_the_existing_split_auction_with_zero_public_traffic" {
+  command = plan
+  variables {
+    start_split_search            = true
+    prepare_split_public_auction  = true
+    register_split_public_auction = true
+    split_activation_review = {
+      release_fingerprint = run.composes_held_split_edge_before_resource_ids_exist.split_release_fingerprint
+      approval_ref        = "https://github.com/dev-baek/bidflow/issues/356#issuecomment-123"
+      evidence            = { for key in ["database", "messaging", "tls_dns", "runtime", "cutover"] : key => sha256(key) }
+    }
+    split_transaction_start_snapshot = jsonencode(merge(
+      jsondecode(file("../../../../tests/fixtures/split-cutover-drained.json")),
+      { releaseFingerprint = run.composes_held_split_edge_before_resource_ids_exist.split_release_fingerprint },
+    ))
+  }
+  override_resource {
+    target          = module.application_edge.aws_lb_target_group.split_public_auction[0]
+    override_during = plan
+    values          = { arn = "arn:aws:elasticloadbalancing:ap-northeast-1:123456789012:targetgroup/bidflow-verification-auction-pub/1011223344556677" }
+  }
+  assert {
+    condition = (
+      length(aws_autoscaling_attachment.split_public_auction) == 1 &&
+      aws_autoscaling_attachment.split_public_auction[0].autoscaling_group_name == "bidflow-verification-auction-split" &&
+      aws_autoscaling_attachment.split_public_auction[0].lb_target_group_arn == output.split_public_auction_target_group_arn &&
+      toset(module.application_edge.blocked_internal_paths) == toset(["/internal", "/api/internal"])
+    )
+    error_message = "The public readiness target must attach only the split Auction ASG while both path guards remain."
+  }
+}
+
+run "accepts_the_two_approved_auction_targets_after_registration" {
+  command = plan
+  variables {
+    start_split_search            = true
+    prepare_split_public_auction  = true
+    register_split_public_auction = true
+    split_activation_review = {
+      release_fingerprint = run.composes_held_split_edge_before_resource_ids_exist.split_release_fingerprint
+      approval_ref        = "https://github.com/dev-baek/bidflow/issues/356#issuecomment-123"
+      evidence            = { for key in ["database", "messaging", "tls_dns", "runtime", "cutover"] : key => sha256(key) }
+    }
+    split_transaction_start_snapshot = jsonencode(merge(
+      jsondecode(file("../../../../tests/fixtures/split-cutover-drained.json")),
+      { releaseFingerprint = run.composes_held_split_edge_before_resource_ids_exist.split_release_fingerprint },
+    ))
+  }
+  override_resource {
+    target          = module.application_edge.aws_lb_target_group.split_public_auction[0]
+    override_during = plan
+    values          = { arn = "arn:aws:elasticloadbalancing:ap-northeast-1:123456789012:targetgroup/bidflow-verification-auction-pub/1011223344556677" }
+  }
+  override_data {
+    target          = data.aws_autoscaling_group.before_split_start["auction"]
+    override_during = plan
+    values = {
+      target_group_arns = [
+        "arn:aws:elasticloadbalancing:ap-northeast-1:123456789012:targetgroup/bidflow-verification-auction-int/0011223344556677",
+        "arn:aws:elasticloadbalancing:ap-northeast-1:123456789012:targetgroup/bidflow-verification-auction-pub/1011223344556677",
+      ]
+      tag              = [{ key = "bidflow-image-digest", value = "sha256:95482ba25b7bf178dde12db3ff20f00e90fad0092f1811d39ca318f7071ac9d7", propagate_at_launch = false }]
+      desired_capacity = 1
+    }
+  }
+  assert {
+    condition = (
+      length(aws_autoscaling_attachment.split_public_auction) == 1 &&
+      aws_autoscaling_attachment.split_public_auction[0].autoscaling_group_name == "bidflow-verification-auction-split" &&
+      aws_autoscaling_attachment.split_public_auction[0].lb_target_group_arn == output.split_public_auction_target_group_arn &&
+      toset(module.application_edge.blocked_internal_paths) == toset(["/internal", "/api/internal"])
+    )
+    error_message = "The public readiness target must attach only the split Auction ASG while both path guards remain."
+  }
+}
+
+run "rejects_registration_until_auction_has_started" {
+  command = plan
+  variables {
+    start_split_search            = true
+    prepare_split_public_auction  = true
+    register_split_public_auction = true
+    split_activation_review = {
+      release_fingerprint = run.composes_held_split_edge_before_resource_ids_exist.split_release_fingerprint
+      approval_ref        = "https://github.com/dev-baek/bidflow/issues/356#issuecomment-123"
+      evidence            = { for key in ["database", "messaging", "tls_dns", "runtime", "cutover"] : key => sha256(key) }
+    }
+    split_transaction_start_snapshot = jsonencode(merge(
+      jsondecode(file("../../../../tests/fixtures/split-cutover-drained.json")),
+      { releaseFingerprint = run.composes_held_split_edge_before_resource_ids_exist.split_release_fingerprint },
+    ))
+  }
+  override_resource {
+    target          = module.application_edge.aws_lb_target_group.split_public_auction[0]
+    override_during = plan
+    values          = { arn = "arn:aws:elasticloadbalancing:ap-northeast-1:123456789012:targetgroup/bidflow-verification-auction-pub/1011223344556677" }
+  }
+  override_data {
+    target          = data.aws_autoscaling_group.before_split_start["auction"]
+    override_during = plan
+    values = {
+      target_group_arns = ["arn:aws:elasticloadbalancing:ap-northeast-1:123456789012:targetgroup/bidflow-verification-auction-int/0011223344556677"]
+      tag               = [{ key = "bidflow-image-digest", value = "sha256:95482ba25b7bf178dde12db3ff20f00e90fad0092f1811d39ca318f7071ac9d7", propagate_at_launch = false }]
+      desired_capacity  = 0
+    }
+  }
+  expect_failures = [data.aws_autoscaling_group.before_split_start]
 }
 
 run "rejects_auction_catalog_with_wrong_release_or_incomplete_snapshot" {
