@@ -18,6 +18,7 @@ mock_provider "aws" {
     override_during = plan
     defaults = {
       target_group_arns = ["arn:aws:elasticloadbalancing:ap-northeast-1:123456789012:targetgroup/bidflow-verification-search-int/0011223344556677"]
+      tag               = [{ key = "bidflow-image-digest", value = "sha256:2419329067823cab5b4e5ac5dd18a6abf1f57f45e753f5fc934292f3085a3717", propagate_at_launch = false }]
     }
   }
 }
@@ -99,6 +100,56 @@ run "composes_held_split_edge_before_resource_ids_exist" {
       module.split_runtime[0].launch_templates[service].readiness_path == "/actuator/health/readiness"
     ])
     error_message = "Held targets must keep their service-specific ports and the readiness path."
+  }
+}
+
+run "plans_only_search_boot_configuration_change_for_new_digest" {
+  command = plan
+  variables {
+    split_service_images = {
+      for service in ["catalog", "search"] :
+      service => "123456789012.dkr.ecr.ap-northeast-1.amazonaws.com/bidflow-verification-${service}@sha256:${sha256(service == "search" ? "new search" : service)}"
+    }
+  }
+  assert {
+    condition = (
+      output.split_release_fingerprint != run.composes_held_split_edge_before_resource_ids_exist.split_release_fingerprint &&
+      output.split_deployment_stage == "held" &&
+      module.split_runtime[0].prepared_services["search"].image_digest == "sha256:${sha256("new search")}" &&
+      module.split_runtime[0].prepared_services["auction"].image_digest == "sha256:${sha256("auction")}" &&
+      module.split_runtime[0].prepared_services["catalog"].image_digest == "sha256:${sha256("catalog")}"
+    )
+    error_message = "A Search digest change must affect only its bootstrap, while remaining held."
+  }
+}
+
+run "rejects_start_until_the_new_digest_has_been_prepared" {
+  command = plan
+  variables {
+    start_split_search = true
+    split_service_images = {
+      for service in ["catalog", "search"] :
+      service => "123456789012.dkr.ecr.ap-northeast-1.amazonaws.com/bidflow-verification-${service}@sha256:${sha256(service == "search" ? "new search" : service)}"
+    }
+    split_activation_review = {
+      release_fingerprint = run.plans_only_search_boot_configuration_change_for_new_digest.split_release_fingerprint
+      approval_ref        = "https://github.com/dev-baek/bidflow/issues/356#issuecomment-123"
+      evidence            = { for key in ["database", "messaging", "tls_dns", "runtime", "cutover"] : key => sha256(key) }
+    }
+  }
+  expect_failures = [data.aws_autoscaling_group.search_before_start]
+}
+
+run "restores_only_search_boot_configuration_for_previous_digest" {
+  command = plan
+  assert {
+    condition = (
+      output.split_release_fingerprint == run.composes_held_split_edge_before_resource_ids_exist.split_release_fingerprint &&
+      output.split_release_fingerprint != run.plans_only_search_boot_configuration_change_for_new_digest.split_release_fingerprint &&
+      module.split_runtime[0].prepared_services["search"].image_digest == "sha256:${sha256("search")}" &&
+      output.split_deployment_stage == "held"
+    )
+    error_message = "The earlier digest must restore its original Search bootstrap without touching the other two services."
   }
 }
 
@@ -218,7 +269,6 @@ run "rejects_review_missing_database_evidence" {
 run "rejects_review_after_service_digest_changed" {
   command = plan
   variables {
-    start_split_search = true
     split_service_images = {
       for service in ["catalog", "search"] :
       service => "123456789012.dkr.ecr.ap-northeast-1.amazonaws.com/bidflow-verification-${service}@sha256:${sha256(service == "search" ? "new search" : service)}"

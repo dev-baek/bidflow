@@ -143,9 +143,13 @@ run "prepares_held_groups_and_uses_each_runtime_readiness_port" {
       group.health_check_type == "EC2" && length(group.target_group_arns) == 0 &&
       toset(group.vpc_zone_identifier) == var.placement.subnet_ids &&
       group.launch_template[0].id == output.launch_templates[name].id &&
-      group.launch_template[0].version == tostring(output.launch_templates[name].version)
+      group.launch_template[0].version == tostring(output.launch_templates[name].version) &&
+      output.prepared_services[name].image_digest == split("@", jsondecode(base64decode(regex(
+        "config=.+?'([A-Za-z0-9+/=]+)'",
+        base64decode(aws_launch_template.service[name].user_data),
+      )[0])).image)[1]
     ])
-    error_message = "Held ASGs must stay at zero and use their own pinned launch template without attaching to an unassociated target group."
+    error_message = "Held ASGs must stay at zero and record their own pinned template's image digest without attaching early."
   }
   assert {
     condition = alltrue([

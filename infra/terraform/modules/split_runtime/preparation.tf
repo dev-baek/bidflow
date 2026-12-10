@@ -43,6 +43,12 @@ resource "aws_autoscaling_group" "service" {
     id      = aws_launch_template.service[each.key].id
     version = tostring(aws_launch_template.service[each.key].latest_version)
   }
+
+  tag {
+    key                 = "bidflow-image-digest"
+    value               = try(split("@", var.services[each.key].image)[1], "")
+    propagate_at_launch = false
+  }
 }
 
 resource "aws_lb_target_group" "service" {
@@ -71,5 +77,6 @@ output "prepared_services" {
     asg_name         = group.name
     target_group_arn = aws_lb_target_group.service[name].arn
     desired_capacity = group.desired_capacity
+    image_digest     = one([for tag in group.tag : tag.value if tag.key == "bidflow-image-digest"])
   } }
 }

@@ -31,4 +31,11 @@ Terraform은 파일 내용이나 댓글 작성자·승인 여부를 확인하지
 
 - Search는 독립 `search-service-v1` 소비 그룹과 검색 인덱스를 사용한다. 기존 Auction과 거래 그룹을 공유하는 분리 Auction은 시작하지 않는다. 분리 Catalog와 공개 REST/WS의 대상, Auction의 쓰기 게이트도 이 단계에서 변경하지 않는다.
 - 승인된 보류 구성을 먼저 준비하고 안쪽 DNS·TLS와 사설 대상 연결을 확인한다. 별도 시작 요청에서 Terraform은 [기존 Search ASG](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/data-sources/autoscaling_group)를 읽고 해당 계정·리전의 정확한 사설 대상 그룹 하나만 연결됐는지 확인한다. 현재 부팅 환경은 ECR 접근에 NAT가 필요하므로 보류 검토 입력에 이를 포함한다. 운영자는 시작 계획이 Search 용량 외 리소스 변경을 포함하면 중단한다.
-- 준비 검토 후 Search만 1대로 올려 readiness 및 검색 소비/색인 반영을 확인한다. 중단할 때는 보류 구성과 증적을 유지하고 시작 요청만 해제해 Search를 0대로 되돌린다. 인덱스나 Kafka 오프셋을 지우거나 되감지 않는다. 이 중단은 실행 중인 AMI·이미지 교체나 롤백 절차를 대신하지 않는다.
+- 준비 검토 후 Search만 1대로 올려 readiness 및 검색 소비/색인 반영을 확인한다. 중단할 때는 보류 구성과 증적을 유지하고 시작 요청만 해제해 Search를 0대로 되돌린다.
+
+## I/T · Search digest 교체와 되돌리기
+
+1. 승인된 검증 창에서 Search 시작 요청만 먼저 해제한다. ASG 용량과 등록 대상이 실제로 0인지 확인한다. 자동 인스턴스 갱신이나 무중단 전환은 하지 않는다.
+2. `split_service_images.search`만 새 digest 또는 이전의 **현재 이벤트·alias·매핑과 호환되는 digest**로 바꾼다. Search 용량은 계속 0이다. 계획에서 Search Launch Template의 이미지와 Search ASG의 버전·digest 태그 외 변경이 보이면 중단한다. Auction/Catalog의 이미지·DB, OpenSearch alias/매핑, Kafka 오프셋은 되돌리지 않는다.
+3. 해당 digest의 검토 증적과 검증 창을 다시 확인한다. Search 시작 요청을 켜기 전에 실환경에서 ASG의 숫자 버전과 해당 Launch Template 부팅 이미지가 검토한 digest와 같은지 확인한다. Terraform은 기존 사설 대상 연결과 ASG의 `bidflow-image-digest` 태그가 일치할 때만 시작을 허용한다. 태그는 준비 여부 표시이며 실행 중인 이미지나 Launch Template 실제 내용을 증명하지 않는다.
+4. Search만 재시작하고 readiness 및 소비 재개를 확인한다. 이전 이미지가 호환되지 않거나 확인이 실패하면 Search를 보류한다. 인덱스나 Kafka 오프셋을 지우거나 되감지 않으며 레거시 등록 쓰기도 다시 열지 않는다.
