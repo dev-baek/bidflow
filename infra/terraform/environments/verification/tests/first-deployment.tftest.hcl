@@ -72,6 +72,10 @@ run "first_plan_needs_no_runtime_inputs" {
     condition     = length(module.split_runtime) == 0 && length(module.private_edge) == 0 && length(module.application_edge.blocked_internal_paths) == 0
     error_message = "The default root must preserve public routing without a private edge or held ASGs."
   }
+  assert {
+    condition     = output.split_deployment_stage == "legacy" && output.split_release_fingerprint == null
+    error_message = "Legacy mode has no split release or activation candidate."
+  }
 }
 
 run "prepares_split_network_without_runtime" {

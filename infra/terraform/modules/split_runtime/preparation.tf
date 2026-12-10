@@ -62,5 +62,6 @@ output "prepared_services" {
   value = { for name, group in aws_autoscaling_group.service : name => {
     asg_name         = group.name
     target_group_arn = aws_lb_target_group.service[name].arn
+    desired_capacity = group.desired_capacity
   } }
 }
