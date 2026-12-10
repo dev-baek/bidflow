@@ -30,6 +30,7 @@ Terraform은 파일 내용이나 댓글 작성자·승인 여부를 확인하지
 ## I/T · 첫 기동은 사설 Search만
 
 - Search는 독립 `search-service-v1` 소비 그룹과 검색 인덱스를 사용한다. 기존 Auction과 거래 그룹을 공유하는 분리 Auction은 시작하지 않는다. 분리 Catalog와 공개 REST/WS의 대상, Auction의 쓰기 게이트도 이 단계에서 변경하지 않는다.
+- 이후 Auction·Catalog를 시작하기 전에 [기존 거래 런타임 종료와 DB/Kafka drain](issue-537-auction-catalog-cutover.md)을 따로 검사한다.
 - 승인된 보류 구성을 먼저 준비하고 안쪽 DNS·TLS와 사설 대상 연결을 확인한다. 별도 시작 요청에서 Terraform은 [기존 Search ASG](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/data-sources/autoscaling_group)를 읽고 해당 계정·리전의 정확한 사설 대상 그룹 하나만 연결됐는지 확인한다. 현재 부팅 환경은 ECR 접근에 NAT가 필요하므로 보류 검토 입력에 이를 포함한다. 운영자는 시작 계획이 Search 용량 외 리소스 변경을 포함하면 중단한다.
 - 준비 검토 후 Search만 1대로 올려 readiness 및 검색 소비/색인 반영을 확인한다. 중단할 때는 보류 구성과 증적을 유지하고 시작 요청만 해제해 Search를 0대로 되돌린다.
 
