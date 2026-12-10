@@ -30,7 +30,8 @@ locals {
 
   public_auction_cutover_ready = var.split_public_cutover_snapshot == null ? null : try(
     local.register_split_public_auction &&
-    local.public_auction_snapshot.releaseFingerprint == local.split_release_fingerprint &&
+    contains(local.split_started_services, "auction") &&
+    local.public_auction_snapshot.releaseFingerprint == local.split_public_readiness_fingerprint &&
     can(regex("^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$", local.public_auction_snapshot.observedAt)) &&
     timecmp(local.public_auction_snapshot.observedAt, plantimestamp()) <= 0 &&
     timecmp(timeadd(local.public_auction_snapshot.observedAt, "5m"), plantimestamp()) >= 0 &&

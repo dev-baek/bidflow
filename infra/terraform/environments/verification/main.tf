@@ -200,6 +200,10 @@ resource "terraform_data" "verification_guard" {
 
   lifecycle {
     precondition {
+      condition     = var.split_service_recovery == null || local.split_recovery_valid
+      error_message = "Recovery needs the original approved split release, one same-service compatible digest, and RETIRED with Catalog writes held."
+    }
+    precondition {
       condition     = var.split_transaction_start_snapshot == null || local.split_transaction_start_requested
       error_message = "Private Auction and Catalog require reviewed Search, legacy mode disabled, and a complete PAUSED drain snapshot for this release."
     }
