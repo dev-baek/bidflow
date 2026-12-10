@@ -7,7 +7,7 @@ variable "account_id" {
 }
 
 variable "services" {
-  description = "Explicit split launch-template inputs. This module never starts instances."
+  description = "Explicit split launch-template inputs. The separate Search start input defaults to false."
   type = map(object({
     ami_id              = string
     image               = string

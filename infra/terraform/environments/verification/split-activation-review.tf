@@ -42,6 +42,10 @@ output "split_release_fingerprint" {
 }
 
 output "split_deployment_stage" {
-  description = "Preflight decision only. A candidate is still held at zero split instances."
-  value       = !local.split_private_enabled ? "legacy" : (var.split_activation_review == null ? "held" : "activation-candidate")
+  description = "Requested stage, not proof of live capacity or readiness."
+  value = (
+    !local.split_private_enabled ? "legacy" :
+    local.split_search_start_requested ? "private-search" :
+    var.split_activation_review == null ? "held" : "activation-candidate"
+  )
 }

@@ -14,6 +14,12 @@ mock_provider "aws" {
   mock_data "aws_partition" {
     defaults = { partition = "aws" }
   }
+  mock_data "aws_autoscaling_group" {
+    override_during = plan
+    defaults = {
+      target_group_arns = ["arn:aws:elasticloadbalancing:ap-northeast-1:123456789012:targetgroup/bidflow-verification-search-int/0011223344556677"]
+    }
+  }
 }
 
 mock_provider "random" {}
@@ -26,6 +32,7 @@ variables {
   github_oidc_provider_arn        = "arn:aws:iam::123456789012:oidc-provider/token.actions.githubusercontent.com"
   alb_certificate_arn             = "arn:aws:acm:ap-northeast-1:123456789012:certificate/11111111-2222-4333-8444-555555555555"
   enable_application_runtime      = false
+  enable_nat_gateway              = true
   enable_split_image_repositories = true
   enable_managed_kafka            = true
   enable_managed_redis            = true
@@ -95,6 +102,28 @@ run "composes_held_split_edge_before_resource_ids_exist" {
   }
 }
 
+run "starts_search_only_for_reviewed_release" {
+  command = plan
+  variables {
+    start_split_search = true
+    split_activation_review = {
+      release_fingerprint = run.composes_held_split_edge_before_resource_ids_exist.split_release_fingerprint
+      approval_ref        = "https://github.com/dev-baek/bidflow/issues/356#issuecomment-123"
+      evidence            = { for key in ["database", "messaging", "tls_dns", "runtime", "cutover"] : key => sha256(key) }
+    }
+  }
+  assert {
+    condition = output.split_deployment_stage == "private-search" && {
+      for name, service in module.split_runtime[0].prepared_services : name => service.desired_capacity
+    } == { auction = 0, catalog = 0, search = 1 }
+    error_message = "The staged start must request exactly one private Search instance and leave both writers held."
+  }
+  assert {
+    condition     = toset(module.application_edge.blocked_internal_paths) == toset(["/internal", "/api/internal"])
+    error_message = "Starting Search must not remove the public internal-path guard."
+  }
+}
+
 run "accepts_reviewed_evidence_for_held_release" {
   command = plan
   variables {
@@ -122,6 +151,53 @@ run "accepts_reviewed_evidence_for_held_release" {
   }
 }
 
+run "rejects_search_start_without_review" {
+  command = plan
+  variables {
+    start_split_search = true
+  }
+  expect_failures = [var.start_split_search]
+}
+
+run "rejects_search_start_before_the_private_target_is_attached" {
+  command = plan
+  variables {
+    start_split_search = true
+    split_activation_review = {
+      release_fingerprint = run.composes_held_split_edge_before_resource_ids_exist.split_release_fingerprint
+      approval_ref        = "https://github.com/dev-baek/bidflow/issues/356#issuecomment-123"
+      evidence            = { for key in ["database", "messaging", "tls_dns", "runtime", "cutover"] : key => sha256(key) }
+    }
+  }
+  override_data {
+    target          = data.aws_autoscaling_group.search_before_start[0]
+    override_during = plan
+    values          = { target_group_arns = [] }
+  }
+  expect_failures = [data.aws_autoscaling_group.search_before_start]
+}
+
+run "fingerprints_held_release_without_nat" {
+  command = plan
+  variables {
+    enable_nat_gateway = false
+  }
+}
+
+run "rejects_search_start_without_nat_even_with_review" {
+  command = plan
+  variables {
+    enable_nat_gateway = false
+    start_split_search = true
+    split_activation_review = {
+      release_fingerprint = run.fingerprints_held_release_without_nat.split_release_fingerprint
+      approval_ref        = "https://github.com/dev-baek/bidflow/issues/356#issuecomment-123"
+      evidence            = { for key in ["database", "messaging", "tls_dns", "runtime", "cutover"] : key => sha256(key) }
+    }
+  }
+  expect_failures = [var.start_split_search]
+}
+
 run "rejects_review_missing_database_evidence" {
   command = plan
   variables {
@@ -142,6 +218,7 @@ run "rejects_review_missing_database_evidence" {
 run "rejects_review_after_service_digest_changed" {
   command = plan
   variables {
+    start_split_search = true
     split_service_images = {
       for service in ["catalog", "search"] :
       service => "123456789012.dkr.ecr.ap-northeast-1.amazonaws.com/bidflow-verification-${service}@sha256:${sha256(service == "search" ? "new search" : service)}"
