@@ -18,7 +18,7 @@ export function checkPreparation(evidence) {
     const summary = line.match(/^\s*Topic:\s*(\S+)\s+.*?PartitionCount:\s*(\d+)\s+ReplicationFactor:\s*(\d+)\s+Configs:\s*(.*)$/);
     if (!summary) continue;
     const [, topic, partitions, replicas, settings] = summary;
-    const configs = settings.split(',').map(value => value.trim());
+    const configs = settings.split(/,\s*(?=[a-z0-9._-]+=)/i).map(value => value.trim());
     const retention = configs.filter(value => value.startsWith('retention.ms='));
     const cleanup = configs.filter(value => value.startsWith('cleanup.policy='));
     const matches = Number(partitions) === contract.partitions && Number(replicas) === contract.replicationFactor

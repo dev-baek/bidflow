@@ -55,6 +55,12 @@ test('blocks alias drift and unknown or weakened mappings', () => {
   assert.deepEqual(checkPreparation(notWritable), ['SEARCH_ALIASES']);
 });
 
+test('blocks compacted topic settings even when delete comes first', () => {
+  const evidence = snapshot();
+  evidence.topics = evidence.topics.replace('cleanup.policy=delete', 'cleanup.policy=delete,compact');
+  assert.deepEqual(checkPreparation(evidence), ['TOPIC_CONFIG:bid-command']);
+});
+
 test('CLI exits nonzero on malformed captures without printing raw response or file paths', t => {
   const dir = mkdtempSync(join(tmpdir(), 'bidflow-message-check-'));
   t.after(() => rmSync(dir, { recursive: true }));
