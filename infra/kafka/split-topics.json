@@ -1,0 +1,16 @@
+{
+  "partitions": 3,
+  "replicationFactor": 3,
+  "retentionMs": 604800000,
+  "topics": [
+    "bid-command",
+    "bid-event",
+    "bid-command.DLT",
+    "bid-event.DLT",
+    "auction-creation-command",
+    "auction-creation-result",
+    "auction-creation-command.DLT",
+    "auction-creation-result.DLT",
+    "search-state-event"
+  ]
+}
