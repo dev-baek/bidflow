@@ -131,7 +131,7 @@ class CatalogRegistrationRoute implements HandlerInterceptor, WebMvcConfigurer, 
     @GetMapping(CutoverProof.RETIREMENT_PATH)
     ResponseEntity<Void> retirement(HttpServletRequest request) {
         HttpStatus status = !destination.retirementProof().matches(request.getHeaders(CutoverProof.HEADER)) ? HttpStatus.UNAUTHORIZED
-                : destination.writesEnabled() && retired() ? HttpStatus.NO_CONTENT : HttpStatus.SERVICE_UNAVAILABLE;
+                : registrationWritesOpen() ? HttpStatus.NO_CONTENT : HttpStatus.SERVICE_UNAVAILABLE;
         return ResponseEntity.status(status).header("Cache-Control", "no-store").build();
     }
 
@@ -160,7 +160,7 @@ class CatalogRegistrationRoute implements HandlerInterceptor, WebMvcConfigurer, 
             try { outgoing.header(KEY, keys.getFirst()); }
             catch (IllegalArgumentException invalid) { return error(response, 400, "INVALID_CATALOG_REQUEST"); }
         }
-        if ((post && !destination.writesEnabled()) || !retired()) return error(response, 503, UNAVAILABLE);
+        if (!(post ? registrationWritesOpen() : retired())) return error(response, 503, UNAVAILABLE);
         if (post) {
             if (!isJson(request.getContentType())) return error(response, 415, "INVALID_CATALOG_REQUEST");
             if (request.getContentLengthLong() > REQUEST_LIMIT) return error(response, 413, "INVALID_CATALOG_REQUEST");
@@ -190,6 +190,19 @@ class CatalogRegistrationRoute implements HandlerInterceptor, WebMvcConfigurer, 
             upstream.cancel(true);
         }
         return error(response, 503, UNAVAILABLE);
+    }
+
+    private boolean registrationWritesOpen() {
+        if (!destination.writesEnabled()) return false;
+        if (!destination.aws()) return retired();
+        try {
+            return Boolean.TRUE.equals(database.queryForObject("""
+                    select phase = 'RETIRED' and catalog_writes_enabled
+                    from public.legacy_listing_write_gate where singleton
+                    """, Boolean.class));
+        } catch (DataAccessException unavailable) {
+            return false;
+        }
     }
 
     private boolean retired() {

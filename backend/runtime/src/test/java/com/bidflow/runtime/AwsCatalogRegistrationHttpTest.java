@@ -45,11 +45,13 @@ class AwsCatalogRegistrationHttpTest {
         mvc.perform(get(CutoverProof.RETIREMENT_PATH).header(CutoverProof.HEADER, RETIREMENT, RETIREMENT))
                 .andExpect(status().isUnauthorized());
         verifyNoInteractions(database);
-        when(database.queryForObject(anyString(), eq(String.class))).thenReturn("PAUSED", "RETIRED");
+        when(database.queryForObject(anyString(), eq(Boolean.class))).thenReturn(false, true, false);
         mvc.perform(get(CutoverProof.RETIREMENT_PATH).header(CutoverProof.HEADER, RETIREMENT))
                 .andExpect(status().isServiceUnavailable());
         mvc.perform(get(CutoverProof.RETIREMENT_PATH).header(CutoverProof.HEADER, RETIREMENT))
                 .andExpect(status().isNoContent()).andExpect(header().string("Cache-Control", "no-store"));
+        mvc.perform(get(CutoverProof.RETIREMENT_PATH).header(CutoverProof.HEADER, RETIREMENT))
+                .andExpect(status().isServiceUnavailable()).andExpect(header().string("Cache-Control", "no-store"));
     }
 
     @Test void receiptUsesCognitoAndDoesNotReachCatalogBeforeTheGateIsReady() throws Exception {
