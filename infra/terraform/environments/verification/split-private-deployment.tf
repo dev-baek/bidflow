@@ -48,7 +48,8 @@ module "split_runtime" {
   source = "../../modules/split_runtime"
   count  = local.split_private_enabled ? 1 : 0
 
-  account_id = var.expected_account_id
+  account_id   = var.expected_account_id
+  start_search = local.split_search_start_requested
   placement = {
     vpc_id     = module.network.vpc_id
     subnet_ids = module.network.application_subnet_ids
@@ -69,7 +70,7 @@ module "split_runtime" {
     }
   }
 
-  depends_on = [terraform_data.verification_guard]
+  depends_on = [terraform_data.verification_guard, data.aws_autoscaling_group.search_before_start]
 }
 
 module "private_edge" {

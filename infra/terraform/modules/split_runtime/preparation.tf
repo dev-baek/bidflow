@@ -17,9 +17,17 @@ variable "placement" {
   }
 }
 
+variable "start_search" {
+  description = "Allow one Search instance; Auction and Catalog always stay held."
+  type        = bool
+  default     = false
+  nullable    = false
+}
+
 locals {
   prepared_services = var.placement == null ? toset([]) : toset(keys(var.services))
   readiness_path    = "/actuator/health/readiness"
+  desired_capacity  = { for service in local.prepared_services : service => service == "search" && var.start_search ? 1 : 0 }
 }
 
 resource "aws_autoscaling_group" "service" {
@@ -27,8 +35,8 @@ resource "aws_autoscaling_group" "service" {
   name                = "bidflow-verification-${each.key}-split"
   vpc_zone_identifier = var.placement.subnet_ids
   min_size            = 0
-  max_size            = 0
-  desired_capacity    = 0
+  max_size            = local.desired_capacity[each.key]
+  desired_capacity    = local.desired_capacity[each.key]
   health_check_type   = "EC2"
 
   launch_template {
@@ -58,7 +66,7 @@ resource "aws_lb_target_group" "service" {
 }
 
 output "prepared_services" {
-  description = "Held ASG names paired with target groups for later internal listener association and attachment."
+  description = "ASG names paired with private target groups and their requested capacity."
   value = { for name, group in aws_autoscaling_group.service : name => {
     asg_name         = group.name
     target_group_arn = aws_lb_target_group.service[name].arn
