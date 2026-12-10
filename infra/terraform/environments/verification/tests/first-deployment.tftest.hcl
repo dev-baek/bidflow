@@ -68,6 +68,10 @@ run "first_plan_needs_no_runtime_inputs" {
     condition     = length(output.split_security_group_ids) == 0
     error_message = "The default root configuration must not prepare split security groups."
   }
+  assert {
+    condition     = length(module.split_runtime) == 0 && length(module.private_edge) == 0 && length(module.application_edge.blocked_internal_paths) == 0
+    error_message = "The default root must preserve public routing without a private edge or held ASGs."
+  }
 }
 
 run "prepares_split_network_without_runtime" {

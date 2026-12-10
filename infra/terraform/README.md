@@ -78,6 +78,8 @@ EC2는 Docker의 컨테이너별 스트림을 사용한다. 전달용 JSON에는
 
 Catalog·Search 이미지 준비는 [#534의 독립 이미지 계약](../../docs/specs/issue-534-split-service-images.md)을 따른다. 그 모드는 기본값에서 꺼져 있으며, 기존 Auction 저장소나 EC2 활성화 설정을 바꾸지 않는다.
 
+분리 서비스의 보류 구성을 준비하는 `split_private_deployment` 역시 기본값에서 꺼져 있다. 옵션을 지정한 모의 테스트는 내부 HTTPS와 공개 내부 경로 차단을 검증하며, 기존 공개 대상이나 실제 AWS를 변경하지 않는다. 보류 구성 선행 조건과 실제 적용 전 확인 항목은 [#523 사설 배포 사양](../../docs/specs/issue-523-private-service-deployment.md#s--공개-경로와-사설-라우팅-536)을 참고한다.
+
 실계정에서 원격 backend 초기화·Plan·Apply를 하기 전에 [AWS Runbook](../../docs/specs/issue-017-aws-deployment.md)에 따라 계정·리전·비용·종료 시간을 승인받는다. 두 단계 모두 같은 검증 backend와 state를 사용한다.
 
 1. **ECR 준비:** 저장소 밖의 첫 단계 tfvars에 `enable_application_runtime = false`를 지정한다. `application_ami_id`, `application_image`, `application_runtime_secret_arn`은 아직 생략할 수 있다. ASG와 Launch Template이 계획에 없는지 확인한다. ALB·RDS 등 다른 리소스는 만들어질 수 있으므로 이 단계도 비용 승인과 Plan 검토가 필요하다.

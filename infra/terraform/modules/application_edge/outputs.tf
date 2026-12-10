@@ -17,3 +17,7 @@ output "alb_dns_name" {
 output "alb_arn_suffix" {
   value = aws_lb.application.arn_suffix
 }
+
+output "blocked_internal_paths" {
+  value = keys(aws_lb_listener_rule.deny_internal)
+}

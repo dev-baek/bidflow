@@ -101,6 +101,7 @@ module "application_edge" {
 
   alb_security_group_id = module.network.security_group_ids.alb
   certificate_arn       = var.alb_certificate_arn
+  deny_internal_paths   = local.split_private_enabled
   name                  = local.verification_name
   public_subnet_ids     = module.network.public_subnet_ids
   vpc_id                = module.network.vpc_id
