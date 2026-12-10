@@ -28,5 +28,11 @@ data "aws_autoscaling_group" "search_before_start" {
       ])
       error_message = "Prepare Search first: its existing ASG must already be attached only to its approved private target group."
     }
+    postcondition {
+      condition = [
+        for tag in self.tag : tag.value if tag.key == "bidflow-image-digest"
+      ] == [split("@", local.split_private_images.search)[1]]
+      error_message = "Stop and prepare the reviewed Search digest before starting; the existing ASG digest marker must match."
+    }
   }
 }
