@@ -6,11 +6,16 @@ import com.bidflow.application.bid.AuctionRedisKeys;
 import com.bidflow.application.bid.AuctionRedisState;
 import com.bidflow.application.bid.AutoBidCommand;
 import com.bidflow.application.bid.DirectBidCommand;
+import com.bidflow.application.bid.DirectBidResult;
 import com.bidflow.application.bid.DirectBidResultCode;
 import com.bidflow.domain.listing.AuctionStatus;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Tag;
@@ -18,6 +23,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.data.redis.connection.lettuce.LettuceConnectionFactory;
 import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
@@ -136,6 +142,56 @@ class RedisAutoBidProcessorIntegrationTest {
 
         assertThat(result.code()).isEqualTo(DirectBidResultCode.ACCEPTED);
         assertThat(result.endsAt()).isEqualTo(endsAt.plus(Duration.ofMinutes(5)));
+    }
+
+    @Test
+    void mixedBidsSettleInOneOfTwoSerialOrdersAndShareOneExtensionAndReplayState() throws Exception {
+        UUID auctionId = UUID.randomUUID();
+        Instant endsAt = NOW.plusSeconds(240);
+        Instant extended = endsAt.plusSeconds(300);
+        Instant startsAt = NOW.minusSeconds(600);
+        var redis = template();
+        var repository = new RedisAuctionStateRepository(redis);
+        repository.save(new AuctionRedisState(auctionId, AuctionStatus.ACTIVE, 12_000L, "", 12_000L,
+                startsAt, endsAt, 1L), Duration.ofHours(25));
+        var direct = new RedisDirectBidProcessor(redis);
+        var auto = new RedisAutoBidProcessor(redis);
+        var directBid = new DirectBidCommand(UUID.randomUUID(), auctionId, "direct-bidder", 16_000L, NOW);
+        var autoBid = new AutoBidCommand(UUID.randomUUID(), auctionId, "auto-bidder", 26_000L, NOW);
+        var start = new CyclicBarrier(2);
+
+        DirectBidResult directResult;
+        DirectBidResult autoResult;
+        try (var workers = Executors.newVirtualThreadPerTaskExecutor()) {
+            var directWork = workers.submit(() -> {
+                start.await(5, TimeUnit.SECONDS);
+                return direct.execute(directBid);
+            });
+            var autoWork = workers.submit(() -> {
+                start.await(5, TimeUnit.SECONDS);
+                return auto.execute(autoBid);
+            });
+            directResult = directWork.get(10, TimeUnit.SECONDS);
+            autoResult = autoWork.get(10, TimeUnit.SECONDS);
+        }
+
+        boolean directFirst = directResult.version() == 2L;
+        assertThat(directResult).isEqualTo(new DirectBidResult(DirectBidResultCode.ACCEPTED, 16_000L,
+                "direct-bidder", 16_000L, extended, directFirst ? 2L : 3L));
+        assertThat(autoResult).isEqualTo(new DirectBidResult(DirectBidResultCode.ACCEPTED, directFirst ? 17_000L : 13_000L,
+                "auto-bidder", 26_000L, extended, directFirst ? 3L : 2L));
+        assertThat(direct.execute(directBid)).isEqualTo(directResult);
+        assertThat(auto.execute(autoBid)).isEqualTo(autoResult);
+        var last = directFirst ? autoResult : directResult;
+        assertThat(repository.findByAuctionId(auctionId)).contains(new AuctionRedisState(auctionId, AuctionStatus.ACTIVE,
+                last.currentPrice(), last.winnerId(), last.winnerMaximum(), startsAt, extended, 3L));
+        assertThat(redis.opsForHash().size(AuctionRedisKeys.processed(auctionId))).isEqualTo(2L);
+        assertThat(redis.opsForZSet().range(AuctionRedisKeys.auto(auctionId), 0, -1)).containsExactly("auto-bidder");
+        assertThat(redis.opsForZSet().score(AuctionRedisKeys.auto(auctionId), "auto-bidder")).isEqualTo(26_000D);
+        var expiry = new DefaultRedisScript<>("return redis.call('PEXPIRETIME', KEYS[1])", Long.class);
+        for (String key : List.of(AuctionRedisKeys.state(auctionId), AuctionRedisKeys.auto(auctionId), AuctionRedisKeys.processed(auctionId))) {
+            assertThat(redis.execute(expiry, List.of(key))).isEqualTo(extended.plus(Duration.ofHours(24)).toEpochMilli());
+        }
     }
 
     private UUID seedState() {
