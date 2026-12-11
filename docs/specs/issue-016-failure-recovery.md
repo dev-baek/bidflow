@@ -127,6 +127,12 @@ Bid Worker가 NOT_ACTIVE 수신
 | Redis 복구 | ACTIVE state 재구축 뒤 명령 처리 | ENDED 상태는 재구축 금지·Redis Key 제거 |
 | 관측 | retry/DLT/replay metric·로그 | correlationId로 원본-재시도-DLT 추적 |
 
+### 6.1 입찰 정산 회귀 검증 결과
+
+- [오프셋 보호 통합 테스트](../../backend/runtime/src/test/java/com/bidflow/runtime/BidSettlementOffsetIntegrationTest.java)는 격리된 Kafka·PostgreSQL·Redis에서 Redis 판단 이후 승인 Outbox 저장을 실패시킨다. 수정 전에는 잘못된 명령 한 건만 기대한 DLT가 미확정 정산까지 포함해 두 건으로 늘어나 실패했다.
+- 수정 후에는 처음 시도와 재시도 3회 뒤 오프셋이 1에서 유지됐고 DLT는 한 건이었다. 동일 그룹을 재개해 오프셋 3까지 소비했으며, 요청별 원장·승인 이벤트가 한 건씩 남았다. DB·Redis는 버전 3과 현재가 14,000원, 연장된 마감에 일치했고 최종 한 건이 해당 가격에 낙찰됐다.
+- 위 테스트를 포함한 관련 백엔드 테스트 37건(통합 30건)과 `make verify`가 통과했다. 기존 DLT에 들어간 입찰의 보정, 다중 Consumer 장애, AWS 및 #19 부하 실험은 이 검증 범위가 아니다.
+
 ## 7. 완료 조건
 
 - [x] 재시도 가능·즉시 격리·Redis 복구 오류를 분류했다.
