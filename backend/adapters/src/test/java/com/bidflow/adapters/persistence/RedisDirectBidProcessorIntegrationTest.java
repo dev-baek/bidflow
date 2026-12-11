@@ -55,14 +55,14 @@ class RedisDirectBidProcessorIntegrationTest {
     }
 
     @Test
-    void returnsTheFirstResultWithoutRaisingThePriceAgainForTheSameRequest() {
+    void returnsTheFirstResultWithoutRaisingThePriceAgainWithinTheSameAttempt() {
         UUID auctionId = UUID.randomUUID();
         UUID requestId = UUID.randomUUID();
         RedisAuctionStateRepository states = states();
         states.save(activeState(auctionId, 12_000L, "bidder-1", NOW.plus(Duration.ofMinutes(10))), Duration.ofHours(25));
 
         var first = processor().execute(new DirectBidCommand(requestId, auctionId, "bidder-2", 13_000L, NOW));
-        var replay = processor().execute(new DirectBidCommand(requestId, auctionId, "bidder-2", 99_000L, NOW.plusSeconds(1)));
+        var replay = processor().execute(new DirectBidCommand(requestId, auctionId, "bidder-2", 99_000L, NOW));
 
         assertThat(replay).isEqualTo(first);
         assertThat(states.findByAuctionId(auctionId)).get().extracting(AuctionRedisState::currentPrice, AuctionRedisState::version)

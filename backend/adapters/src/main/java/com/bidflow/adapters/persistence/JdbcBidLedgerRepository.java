@@ -37,7 +37,8 @@ public final class JdbcBidLedgerRepository implements BidLedgerRepository {
 
     private DirectBidResultCode persistInTransaction(BidSettlementCommand command) {
         AuctionSnapshot before = command.accepted() ? lockAuction(command.auctionId()) : null;
-        boolean endedBeforeSettlement = before != null && before.status() == AuctionStatus.ENDED;
+        boolean endedBeforeSettlement = before != null
+                && (before.status() == AuctionStatus.ENDED || !command.processedAt().isBefore(before.endsAt()));
         DirectBidResultCode decision = endedBeforeSettlement ? DirectBidResultCode.AUCTION_ENDED : command.result().code();
         boolean accepted = decision == DirectBidResultCode.ACCEPTED;
         int inserted = jdbc.update("""

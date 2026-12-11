@@ -8,6 +8,11 @@ local extensionThresholdMillis = 5 * 60 * 1000
 local replay = redis.call('HGET', KEYS[3], requestId)
 if replay then
   local result = cjson.decode(replay)
+  -- A later attempt must start from the committed PostgreSQL state.
+  if result.calculatedAt ~= now then
+    redis.call('DEL', KEYS[1], KEYS[2], KEYS[3])
+    return {'NOT_ACTIVE', '0', '', '0', '0', '0'}
+  end
   return {result.code, tostring(result.currentPrice), result.winnerId, tostring(result.winnerMaximum), tostring(result.endsAt), tostring(result.version)}
 end
 
@@ -24,7 +29,7 @@ local endsAt = tonumber(redis.call('HGET', KEYS[1], 'endsAt'))
 local version = tonumber(redis.call('HGET', KEYS[1], 'version'))
 
 local function saveResult(code)
-  local result = {code = code, currentPrice = currentPrice, winnerId = winnerId, winnerMaximum = winnerMaximum, endsAt = endsAt, version = version}
+  local result = {code = code, calculatedAt = now, currentPrice = currentPrice, winnerId = winnerId, winnerMaximum = winnerMaximum, endsAt = endsAt, version = version}
   redis.call('HSET', KEYS[3], requestId, cjson.encode(result))
   local expiresAt = endsAt + retentionMillis
   redis.call('PEXPIREAT', KEYS[1], expiresAt)

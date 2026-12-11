@@ -105,7 +105,7 @@ class RedisAutoBidProcessorIntegrationTest {
         UUID requestId = UUID.randomUUID();
         processor().execute(new AutoBidCommand(UUID.randomUUID(), auctionId, "bidder-2", 20_000L, NOW));
         var raised = processor().execute(new AutoBidCommand(requestId, auctionId, "bidder-2", 25_000L, NOW.plusSeconds(1)));
-        var replay = processor().execute(new AutoBidCommand(requestId, auctionId, "bidder-2", 99_000L, NOW.plusSeconds(2)));
+        var replay = processor().execute(new AutoBidCommand(requestId, auctionId, "bidder-2", 99_000L, NOW.plusSeconds(1)));
 
         assertThat(raised.code()).isEqualTo(DirectBidResultCode.ACCEPTED);
         assertThat(raised.currentPrice()).isEqualTo(13_000L);
