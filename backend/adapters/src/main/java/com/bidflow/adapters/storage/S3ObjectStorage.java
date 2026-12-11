@@ -9,6 +9,8 @@ import software.amazon.awssdk.auth.credentials.AwsBasicCredentials;
 import software.amazon.awssdk.auth.credentials.AwsCredentialsProvider;
 import software.amazon.awssdk.auth.credentials.InstanceProfileCredentialsProvider;
 import software.amazon.awssdk.auth.credentials.StaticCredentialsProvider;
+import software.amazon.awssdk.core.exception.SdkException;
+import software.amazon.awssdk.core.sync.RequestBody;
 import software.amazon.awssdk.http.urlconnection.UrlConnectionHttpClient;
 import software.amazon.awssdk.regions.Region;
 import software.amazon.awssdk.services.s3.S3Client;
@@ -24,14 +26,19 @@ import software.amazon.awssdk.services.s3.presigner.model.PutObjectPresignReques
 import software.amazon.awssdk.utils.SdkAutoCloseable;
 
 import java.net.URI;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.UUID;
 
 public final class S3ObjectStorage implements ObjectStorage, AutoCloseable {
     private static final Duration URL_EXPIRATION = Duration.ofMinutes(15);
     private static final Duration READ_URL_EXPIRATION = Duration.ofMinutes(5);
+    private static final int MAX_THUMBNAIL_INPUT = 10 * 1024 * 1024;
+    private static final Duration THUMBNAIL_IO_TIMEOUT = Duration.ofSeconds(3);
 
     private final String bucket;
     private final boolean conditionalWrite;
@@ -130,6 +137,37 @@ public final class S3ObjectStorage implements ObjectStorage, AutoCloseable {
                 return Optional.empty();
             }
             throw exception;
+        }
+    }
+
+    @Override
+    public Optional<String> createListingThumbnail(StoredObject original) {
+        if (original.contentLength() <= ListingThumbnail.MAX_BYTES || original.contentLength() > MAX_THUMBNAIL_INPUT
+                || !Set.of("image/jpeg", "image/png").contains(original.contentType())) return Optional.empty();
+        String source = original.objectKey();
+        String target = source.substring(0, source.lastIndexOf('/') + 1)
+                + UUID.nameUUIDFromBytes(("listing-thumbnail:v1:" + source).getBytes(StandardCharsets.UTF_8));
+        try {
+            var read = GetObjectRequest.builder().bucket(bucket).key(source)
+                    .overrideConfiguration(config -> config.apiCallTimeout(THUMBNAIL_IO_TIMEOUT)).build();
+            byte[] originalBytes;
+            try (var response = s3Client.getObject(read)) {
+                originalBytes = response.readNBytes(MAX_THUMBNAIL_INPUT + 1);
+            }
+            if (originalBytes.length > MAX_THUMBNAIL_INPUT) return Optional.empty();
+            var thumbnail = ListingThumbnail.jpeg(originalBytes);
+            if (thumbnail.isEmpty()) return Optional.empty();
+            var write = PutObjectRequest.builder().bucket(bucket).key(target).contentType("image/jpeg")
+                    .overrideConfiguration(config -> config.apiCallTimeout(THUMBNAIL_IO_TIMEOUT));
+            if (conditionalWrite) write.ifNoneMatch("*");
+            try {
+                s3Client.putObject(write.build(), RequestBody.fromBytes(thumbnail.orElseThrow()));
+            } catch (S3Exception alreadyPresent) {
+                if (!conditionalWrite || alreadyPresent.statusCode() != 412) throw alreadyPresent;
+            }
+            return Optional.of(target);
+        } catch (IOException | SdkException | IllegalArgumentException invalidOrUnavailable) {
+            return Optional.empty();
         }
     }
 

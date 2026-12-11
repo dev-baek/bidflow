@@ -9,4 +9,7 @@ public interface ObjectStorage {
     Optional<StoredObject> headObject(String objectKey);
 
     URI presignRead(String objectKey);
+
+    /** An optional list-only derivative; empty means the original is still used. */
+    default Optional<String> createListingThumbnail(StoredObject original) { return Optional.empty(); }
 }

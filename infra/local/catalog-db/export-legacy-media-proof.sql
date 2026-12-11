@@ -18,7 +18,7 @@ copy (
             'receipt', to_jsonb(r),
             'product', to_jsonb(p),
             'images', coalesce((
-                select jsonb_agg(to_jsonb(i) order by i.display_order)
+                select jsonb_agg(to_jsonb(i) - 'thumbnail_object_key' order by i.display_order)
                 from catalog_product_image i where i.product_id=p.product_id
             ), '[]'::jsonb)
         ) as payload

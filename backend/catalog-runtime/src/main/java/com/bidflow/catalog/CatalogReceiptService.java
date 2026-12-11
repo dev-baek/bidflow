@@ -7,6 +7,7 @@ import com.bidflow.application.listing.ListingRegistrationCommand;
 import com.bidflow.application.listing.UploadNotReadyException;
 import com.bidflow.application.storage.ObjectStorage;
 import com.bidflow.application.storage.ProductImagePolicy;
+import com.bidflow.application.storage.StoredObject;
 import com.bidflow.domain.listing.AuctionDraft;
 import com.bidflow.domain.listing.ConditionGrade;
 import com.bidflow.domain.listing.ListingAuctionRules;
@@ -48,10 +49,14 @@ final class CatalogReceiptService {
         if (!ListingAuctionRules.createAuction(ProductStatus.PUBLISHED, draft, now).isSuccess()) {
             throw new IllegalArgumentException("invalid auction");
         }
-        if (objects.stream().anyMatch(keyForPhoto -> storage.headObject(keyForPhoto).filter(ProductImagePolicy::accepts).isEmpty())) {
-            throw new UploadNotReadyException();
-        }
-        return sameReceipt(store.accept(key, hash, registrationId, product, draft, now, ids), command, hash);
+        StoredObject first = requirePhoto(objects.getFirst());
+        for (int index = 1; index < objects.size(); index++) requirePhoto(objects.get(index));
+        String thumbnail = storage.createListingThumbnail(first).orElse(null);
+        return sameReceipt(store.accept(key, hash, registrationId, product, draft, now, ids, thumbnail), command, hash);
+    }
+
+    private StoredObject requirePhoto(String key) {
+        return storage.headObject(key).filter(ProductImagePolicy::accepts).orElseThrow(UploadNotReadyException::new);
     }
 
     Optional<CatalogReceipt> find(String seller, String key) {

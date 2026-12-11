@@ -46,7 +46,7 @@ final class JdbcCatalogReceiptStore {
     }
 
     StoredReceipt accept(String key, String hash, UUID registrationId, ProductDraft product,
-                         AuctionDraft draft, Instant acceptedAt, IdentifierGenerator ids) {
+                         AuctionDraft draft, Instant acceptedAt, IdentifierGenerator ids, String thumbnail) {
         return transaction.execute(status -> {
             Timestamp when = Timestamp.from(acceptedAt);
             UUID productId = draft.productId();
@@ -63,8 +63,10 @@ final class JdbcCatalogReceiptStore {
                     """, productId, draft.sellerId(), product.title(), product.description(), product.categoryId(),
                     product.conditionGrade().name(), when);
             for (int i = 0; i < product.imageObjectKeys().size(); i++) {
-                jdbc.update("insert into catalog_product_image (image_id,product_id,object_key,display_order) values (?,?,?,?)",
-                        ids.nextUuid(), productId, product.imageObjectKeys().get(i), i);
+                jdbc.update("""
+                        insert into catalog_product_image (image_id,product_id,object_key,display_order,thumbnail_object_key)
+                        values (?,?,?,?,?)
+                        """, ids.nextUuid(), productId, product.imageObjectKeys().get(i), i, i == 0 ? thumbnail : null);
             }
             jdbc.update("""
                     insert into catalog_creation_outbox (event_id,registration_id,topic,partition_key,event_type,schema_version,correlation_id,payload,occurred_at)
