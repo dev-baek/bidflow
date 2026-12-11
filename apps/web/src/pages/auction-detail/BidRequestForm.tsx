@@ -1,5 +1,5 @@
-import { useEffect, useReducer, useRef, type FormEvent } from "react";
-import { bidRequestReducer, createBidRequestState, parseBidAmount, type BidSettlement, type BidKind } from "../../features/bid-request/bid-request-state";
+import { useCallback, useEffect, useReducer, useRef, useState, type FormEvent } from "react";
+import { bidRequestReducer, createBidRequestState, parseBidAmount, recoveredBidSettlement, type BidSettlement, type BidKind } from "../../features/bid-request/bid-request-state";
 import { ApiError, type ApiClient } from "../../shared/api/api-client";
 import { WON_AMOUNT_MESSAGE } from "../../shared/won-amount";
 import { Button } from "../../shared/ui/Button";
@@ -8,7 +8,7 @@ import { StatusMessage } from "../../shared/ui/Feedback";
 import { useState as useSubmissionState } from "react";
 
 type BidResponse = Readonly<{ bidRequestId: string; status: "RECEIVED" }>;
-export type BidRequestFormProps = Readonly<{ auctionId: string; actorId?: string; client: ApiClient; settlement?: BidSettlement; bidUnavailable?: boolean }>;
+export type BidRequestFormProps = Readonly<{ auctionId: string; actorId?: string; client: ApiClient; settlement?: BidSettlement; bidUnavailable?: boolean; reconnecting?: boolean }>;
 
 const kinds = { DIRECT: "직접 입찰", AUTO_MAX: "자동 입찰 최대가" } satisfies Record<BidKind, string>;
 const rejectionReasons: Readonly<Record<string, string>> = {
@@ -19,7 +19,7 @@ const rejectionReasons: Readonly<Record<string, string>> = {
   NOT_ACTIVE: "현재 입찰할 수 없는 경매입니다.",
 };
 
-export function BidRequestForm({ auctionId, actorId, client, settlement, bidUnavailable }: BidRequestFormProps) {
+export function BidRequestForm({ auctionId, actorId, client, settlement, bidUnavailable, reconnecting }: BidRequestFormProps) {
   const [state, dispatch] = useReducer(bidRequestReducer, undefined, createBidRequestState);
   const idempotencyKey = useRef<string | undefined>(undefined);
   const inFlight = useRef(false);
@@ -27,10 +27,36 @@ export function BidRequestForm({ auctionId, actorId, client, settlement, bidUnav
   const amountInput = useRef<HTMLInputElement>(null);
   const reviewHeading = useRef<HTMLHeadingElement>(null);
   const refocusAmount = useRef(false);
+  const restoreOnReconnect = useRef(false);
+  const lookingUp = useRef(new Set<string>());
+  const [failedLookup, setFailedLookup] = useState<string>();
+  const pendingId = state.mode === "RECEIVED" ? state.bidRequestId : undefined;
   const reviewing = state.mode === "REVIEW";
   const submitting = state.mode === "SUBMITTING";
   const amount = parseBidAmount(state.amount);
   useEffect(() => { if (settlement) dispatch({ type: "SETTLED", settlement }); }, [settlement]);
+  const checkResult = useCallback(async () => {
+    if (!pendingId || lookingUp.current.has(pendingId)) return;
+    lookingUp.current.add(pendingId);
+    setFailedLookup(undefined);
+    try {
+      const path = "/api/v1/bid-requests/" + encodeURIComponent(pendingId);
+      const body = await client.get<unknown>(path, actorId ? { "X-Actor-Id": actorId } : undefined);
+      const result = recoveredBidSettlement(body, auctionId, pendingId);
+      if (result) dispatch({ type: "RESULT_RECOVERED", settlement: result });
+    } catch {
+      setFailedLookup(pendingId);
+    } finally {
+      lookingUp.current.delete(pendingId);
+    }
+  }, [actorId, auctionId, client, pendingId]);
+  useEffect(() => {
+    if (reconnecting) restoreOnReconnect.current = true;
+    else if (pendingId && restoreOnReconnect.current) {
+      restoreOnReconnect.current = false;
+      void checkResult();
+    }
+  }, [checkResult, pendingId, reconnecting]);
   useEffect(() => {
     if (state.mode === "REVIEW") reviewHeading.current?.focus();
     else if (state.mode === "INVALID" || refocusAmount.current) {
@@ -96,9 +122,14 @@ export function BidRequestForm({ auctionId, actorId, client, settlement, bidUnav
       <section className="auction-result" aria-labelledby="bid-request-status-title">
         <h3 id="bid-request-status-title">내 입찰 요청 상태</h3>
         {state.mode === "RECEIVED" &&
-          <StatusMessage kind="loading">{`입찰 요청을 접수했습니다. 요청 번호: ${state.bidRequestId} · 아직 입찰 결과가 확정되지 않았어요.`}</StatusMessage>}
+          <>
+            <StatusMessage kind="loading">{`입찰 요청을 접수했습니다. 요청 번호: ${state.bidRequestId} · 아직 입찰 결과가 확정되지 않았어요.`}</StatusMessage>
+            {pendingId === failedLookup && <StatusMessage kind="error">결과를 다시 확인하지 못했어요.</StatusMessage>}
+            <Button variant="secondary" size="sm" onClick={() => void checkResult()}>내 입찰 결과 확인</Button>
+          </>}
         {state.mode === "SETTLED" && state.settlement?.decision === "ACCEPTED" &&
-          <StatusMessage kind="success">{`입찰이 승인되었습니다. ${state.settlement.isHighestBidder ? "이 요청 처리 당시 최고 입찰자였습니다." : "이 요청 처리 당시 최고 입찰자가 아니었습니다."}`}</StatusMessage>}
+          <StatusMessage kind="success">{"입찰이 승인되었습니다." + (state.settlement.isHighestBidder === true ? " 이 요청 처리 당시 최고 입찰자였습니다."
+            : state.settlement.isHighestBidder === false ? " 이 요청 처리 당시 최고 입찰자가 아니었습니다." : "")}</StatusMessage>}
         {state.mode === "SETTLED" && state.settlement?.decision === "REJECTED" &&
           <StatusMessage kind="error">{`입찰이 거절되었습니다.${rejection ? ` ${rejection}` : ""}`}</StatusMessage>}
         {state.mode === "ERROR" &&

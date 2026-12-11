@@ -11,6 +11,38 @@ function submitBid(view: Pick<typeof screen, "getByRole">) {
 }
 
 describe("BidRequestForm", () => {
+  it("recovers a private result from storage when no settlement message arrives", async () => {
+    const post = vi.fn().mockResolvedValue({ bidRequestId: "pending-1", status: "RECEIVED" });
+    const get = vi.fn().mockResolvedValue({
+      bidRequestId: "pending-1", auctionId: "auction-1", status: "REJECTED", reason: "BID_TOO_LOW",
+    });
+    render(<BidRequestForm auctionId="auction-1" actorId="local-bidder" client={{ get, post }} />);
+    fireEvent.change(screen.getByLabelText("입찰 금액"), { target: { value: "12000" } });
+    submitBid(screen);
+    await screen.findByText(/요청 번호: pending-1/);
+    fireEvent.click(screen.getByRole("button", { name: "내 입찰 결과 확인" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("입찰이 거절되었습니다. 입찰 금액이 낮습니다.");
+    expect(get).toHaveBeenCalledExactlyOnceWith("/api/v1/bid-requests/pending-1", { "X-Actor-Id": "local-bidder" });
+    expect(post).toHaveBeenCalledOnce();
+  });
+
+  it("checks once when a pending request reconnects and does not invent the highest bidder flag", async () => {
+    const post = vi.fn().mockResolvedValue({ bidRequestId: "waiting", status: "RECEIVED" });
+    const get = vi.fn().mockResolvedValue({ bidRequestId: "waiting", auctionId: "auction-1", status: "ACCEPTED" });
+    const client: ApiClient = { post, get };
+    const page = (reconnecting = false) => <BidRequestForm auctionId="auction-1" client={client} reconnecting={reconnecting} />;
+    const { rerender } = render(page());
+    fireEvent.change(screen.getByLabelText("입찰 금액"), { target: { value: "12000" } });
+    submitBid(screen);
+    await screen.findByText(/요청 번호: waiting/);
+    rerender(page(true));
+    expect(get).not.toHaveBeenCalled();
+    rerender(page());
+    await screen.findByText("입찰이 승인되었습니다.");
+    expect(get).toHaveBeenCalledOnce();
+    expect(screen.queryByText(/최고 입찰자/)).not.toBeInTheDocument();
+  });
+
   it("shows a server amount error without clearing the entered number", async () => {
     const post = vi.fn().mockRejectedValue(new ApiError(400, "INVALID_WON_AMOUNT"));
     render(<BidRequestForm auctionId="auction-1" client={{ get: vi.fn(), post }} />);

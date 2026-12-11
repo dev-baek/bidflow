@@ -299,6 +299,20 @@ class JdbcBidLedgerRepositoryIntegrationTest {
     }
 
     @Test
+    void onlyTheBidderCanReadTheirPendingAndSettledRequest() {
+        Fixture fixture = fixture(1L);
+        var requests = new JdbcBidRequestRepository(jdbc, new TransactionTemplate(new DataSourceTransactionManager(jdbc.getDataSource())));
+        var before = requests.findResultForBidder(fixture.requestId(), "bidder-2").orElseThrow();
+        assertThat(before.status()).isEqualTo("RECEIVED");
+        assertThat(before.reason()).isNull();
+        assertThat(repository.persist(acceptedCommand(fixture))).contains(DirectBidResultCode.ACCEPTED);
+        assertThat(requests.findResultForBidder(fixture.requestId(), "bidder-2")).get()
+                .extracting(JdbcBidRequestRepository.BidRequestResult::status).isEqualTo("ACCEPTED");
+        assertThat(requests.findResultForBidder(fixture.requestId(), "seller-1")).isEmpty();
+        assertThat(requests.findResultForBidder(UUID.randomUUID(), "bidder-2")).isEmpty();
+    }
+
+    @Test
     void rollsBackTheMaximumWhenOutboxCreationFailsAfterTheAuctionUpdate() {
         Fixture fixture = fixture(1L);
         jdbc.update("update auction set effective_winner_maximum = 17000 where auction_id = ?", fixture.auctionId());
