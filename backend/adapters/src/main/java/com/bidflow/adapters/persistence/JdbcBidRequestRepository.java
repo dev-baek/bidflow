@@ -11,6 +11,11 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.support.TransactionTemplate;
 
 public final class JdbcBidRequestRepository implements BidRequestRepository {
+    private static final String RESULT_SELECT = """
+            select r.bid_request_id, r.auction_id, r.status, l.rejection_reason
+            from bid_request r left join bid_ledger l on l.bid_request_id = r.bid_request_id
+            where r.bidder_id = ?
+            """;
     private final JdbcTemplate jdbc;
     private final TransactionTemplate tx;
 
@@ -27,12 +32,16 @@ public final class JdbcBidRequestRepository implements BidRequestRepository {
     }
 
     public Optional<BidRequestResult> findResultForBidder(UUID id, String bidder) {
-        return jdbc.query("""
-                select r.auction_id, r.status, l.rejection_reason
-                from bid_request r left join bid_ledger l on l.bid_request_id = r.bid_request_id
-                where r.bid_request_id = ? and r.bidder_id = ?
-                """, row -> row.next() ? Optional.of(new BidRequestResult(id, row.getObject(1, UUID.class),
-                row.getString(2), row.getString(3))) : Optional.empty(), id, bidder);
+        return queryResult(RESULT_SELECT + " and r.bid_request_id = ?", bidder, id);
+    }
+
+    public Optional<BidRequestResult> findResultForBidderByKey(UUID auctionId, String bidder, String key) {
+        return queryResult(RESULT_SELECT + " and r.auction_id = ? and r.idempotency_key = ?", bidder, auctionId, key);
+    }
+
+    private Optional<BidRequestResult> queryResult(String sql, Object... parameters) {
+        return jdbc.query(sql, row -> row.next() ? Optional.of(new BidRequestResult(row.getObject(1, UUID.class),
+                row.getObject(2, UUID.class), row.getString(3), row.getString(4))) : Optional.empty(), parameters);
     }
 
     public record BidRequestResult(UUID bidRequestId, UUID auctionId, String status, String reason) {}

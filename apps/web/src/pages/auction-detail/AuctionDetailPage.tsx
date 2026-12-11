@@ -10,6 +10,7 @@ import { Button } from "../../shared/ui/Button";
 import { PageLayout } from "../../shared/ui/PageLayout";
 import { remainingTime } from "../../shared/auction-time";
 import { exceedsBidCeiling } from "../../shared/won-amount";
+import { bidReceiptSlot } from "../../features/bid-request/bid-receipt";
 
 export type AuctionDetailPageProps = Readonly<{ auctionId: string; apiBaseUrl: string; wsBaseUrl: string; client?: ApiClient; localActorId?: string; cognitoAccess?: AccessTokenSource }>;
 
@@ -80,6 +81,8 @@ function AuctionDetailContent({ auctionId, apiBaseUrl, wsBaseUrl, client, localA
   </PageLayout>;
 
   const { detail } = state;
+  const closed = detail.status === "ENDED" || detail.status === "CANCELLED";
+  const receiptSlot = bidReceiptSlot(apiBaseUrl, auctionId, actorId, cognitoAccess?.token());
   const status = auctionStatus[detail.status];
   const outcome = detail.outcome === "SOLD" && detail.finalPrice !== null
     ? `낙찰 · ${detail.finalPrice.toLocaleString("ko-KR")}원`
@@ -107,16 +110,16 @@ function AuctionDetailContent({ auctionId, apiBaseUrl, wsBaseUrl, client, localA
         <div className="auction-detail__actions">
           {detail.status !== "ENDED" && detail.status !== "CANCELLED" && exceedsBidCeiling(detail.currentPrice) &&
             <StatusMessage kind="warning">최대 금액 범위 안에서 더 이상 입찰할 수 없어요.</StatusMessage>}
-          {detail.status === "ENDED" || detail.status === "CANCELLED" ?
+          {closed &&
             <section className="auction-result" aria-labelledby="public-auction-result-title">
               <h2 id="public-auction-result-title">공개 경매 결과</h2>
               <StatusMessage kind={detail.status === "CANCELLED" ? "warning" : detail.outcome === "SOLD" ? "success" : "empty"}>
                 {detail.status === "CANCELLED" ? "취소된 경매입니다." : outcome}
               </StatusMessage>
-            </section>
-            : credential ? <BidRequestForm key={actorId} auctionId={auctionId} actorId={actorId} client={protectedClient}
-              settlement={bidResult} bidUnavailable={exceedsBidCeiling(detail.currentPrice)} reconnecting={reconnecting} />
-            : <a className="ui-button ui-button--primary ui-button--md" href="/login">로그인하고 입찰하기</a>}
+            </section>}
+          {credential ? <BidRequestForm key={receiptSlot ?? actorId} auctionId={auctionId} actorId={actorId} client={protectedClient}
+            receiptSlot={receiptSlot} readOnly={closed} settlement={bidResult} bidUnavailable={exceedsBidCeiling(detail.currentPrice)} reconnecting={reconnecting} />
+            : !closed && <a className="ui-button ui-button--primary ui-button--md" href="/login">로그인하고 입찰하기</a>}
         </div>
         {credential && detail.status === "ENDED" && detail.outcome === "SOLD" &&
           <PrivateAuctionOutcome key={actorId} auctionId={auctionId} actorId={actorId} client={protectedClient} />}
