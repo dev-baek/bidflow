@@ -65,8 +65,8 @@ public class SearchApplication {
 
     @Bean
     @Profile("!local-candidate")
-    SearchListingsService searchListingsService(ObjectMapper mapper, SearchIndex index) {
-        return new SearchListingsService(OpenSearchProductSearchReader.forProjection(index::execute, mapper, SearchIndex.READ));
+    SearchListingsService searchListingsService(ObjectMapper mapper, SearchIndex index, Clock searchConsumerClock) {
+        return new SearchListingsService(OpenSearchProductSearchReader.forProjection(index::execute, mapper, SearchIndex.READ, searchConsumerClock));
     }
 
     @Bean

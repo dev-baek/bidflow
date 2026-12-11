@@ -12,6 +12,9 @@ import java.net.InetSocketAddress;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.nio.charset.StandardCharsets;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneOffset;
 import java.util.Optional;
 import java.util.List;
 import java.util.UUID;
@@ -19,6 +22,25 @@ import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
 
 class OpenSearchProductSearchReaderTest {
+    @Test
+    void returnsElapsedScheduledDocumentsAsActiveAndQueriesBothCandidates() {
+        var body = new AtomicReference<String>();
+        OpenSearchTransport transport = (method, path, query) -> {
+            body.set(query);
+            return new OpenSearchTransport.Response(200, """
+                    {"hits":{"hits":[{"_source":{"productId":"f0ca6d75-b41f-4d09-a770-000000000001",
+                    "title":"camera","categoryId":"DIGITAL","currentPrice":100,"status":"SCHEDULED",
+                    "startsAt":"2000-01-01T12:00:00Z","endsAt":"2099-01-01T12:30:00Z"}}]}}
+                    """);
+        };
+        var reader = new OpenSearchProductSearchReader(transport, new ObjectMapper(),
+                Clock.fixed(Instant.parse("2000-01-01T12:00:00Z"), ZoneOffset.UTC));
+        var query = new SearchListingsQuery("", Optional.empty(), Optional.of("ACTIVE"), Optional.empty(),
+                Optional.empty(), Optional.empty(), SearchSort.RELEVANCE, 20, Optional.empty());
+        assertThat(reader.search(query).items()).singleElement().satisfies(item -> assertThat(item.status()).isEqualTo("ACTIVE"));
+        assertThat(body.get()).contains("\"status\":\"ACTIVE\"", "\"status\":\"SCHEDULED\"", "\"startsAt\":{\"lte\"");
+    }
+
     @Test
     void doesNotAcceptCursorsFromAnotherReadAlias() {
         var mapper = new ObjectMapper();

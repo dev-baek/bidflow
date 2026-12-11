@@ -45,6 +45,7 @@ class JdbcAuctionDetailSnapshotReaderIntegrationTest {
         assertThat(snapshot.title()).isEqualTo("테스트 카메라");
         assertThat(snapshot.hasThumbnail()).isTrue();
         assertThat(snapshot.currentPrice()).isEqualTo(21_000);
+        assertThat(snapshot.startsAt()).isEqualTo(NOW.minusSeconds(600));
         assertThat(snapshot.status()).isEqualTo("ENDED");
         assertThat(snapshot.outcome()).isEqualTo("SOLD");
         assertThat(snapshot.finalPrice()).isEqualTo(21_000L);

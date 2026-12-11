@@ -21,6 +21,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 
 import java.net.URI;
 import java.net.http.HttpClient;
+import java.time.Clock;
 
 @Configuration
 @Profile("!search-aws")
@@ -43,8 +44,8 @@ class SearchConfiguration {
     @Bean SearchIndexingService searchIndexingService(ProductSearchDocumentSource source, ProductSearchDocumentWriter writer) {
         return new SearchIndexingService(source, writer);
     }
-    @Bean ProductSearchReader productSearchReader(OpenSearchTransport transport, ObjectMapper objectMapper) {
-        return new OpenSearchProductSearchReader(transport, objectMapper);
+    @Bean ProductSearchReader productSearchReader(OpenSearchTransport transport, ObjectMapper objectMapper, Clock clock) {
+        return new OpenSearchProductSearchReader(transport, objectMapper, clock);
     }
     @Bean SearchListingsService searchListingsService(ProductSearchReader reader) { return new SearchListingsService(reader); }
 }

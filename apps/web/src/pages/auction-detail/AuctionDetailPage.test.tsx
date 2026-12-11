@@ -18,6 +18,33 @@ vi.mock("../../features/auction-realtime/auction-realtime-client", () => ({
 afterEach(() => { cleanup(); vi.restoreAllMocks(); subscribe.mockClear(); vi.useRealTimers(); vi.unstubAllGlobals(); });
 
 describe("AuctionDetailPage", () => {
+  it.each([-1, 0, 1])("uses the scheduled start for the first bid at server offset %sms", async (offset) => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "performance"] });
+    const start = Date.parse("2030-01-01T11:58:20Z");
+    const get = vi.fn().mockResolvedValue({ ...detail, status: "SCHEDULED", startsAt: new Date(start).toISOString(),
+      serverTime: new Date(start + offset).toISOString() });
+    render(<AuctionDetailPage {...baseProps} localActorId="opening-bidder" client={{ get, post: vi.fn() }} />);
+    await act(async () => {});
+    expect(screen.getByText(offset < 0 ? "시작 전" : "진행 중")).toBeVisible();
+    if (offset < 0) expect(screen.queryByRole("form", { name: "입찰 요청" })).not.toBeInTheDocument();
+    else expect(screen.getByRole("form", { name: "입찰 요청" })).toBeVisible();
+  });
+
+  it("opens an already-visible scheduled detail at the server-anchored start without a new event or wall clock", async () => {
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout", "setInterval", "clearInterval", "performance"] });
+    vi.setSystemTime(new Date("2040-01-01"));
+    const get = vi.fn().mockResolvedValue({ ...detail, status: "SCHEDULED",
+      startsAt: "2030-01-01T11:58:20Z", serverTime: "2030-01-01T11:58:19.999Z" });
+    render(<AuctionDetailPage {...baseProps} localActorId="opening-bidder" client={{ get, post: vi.fn() }} />);
+    await act(async () => {});
+    expect(screen.getByText("시작 전")).toBeVisible();
+    expect(screen.queryByRole("form", { name: "입찰 요청" })).not.toBeInTheDocument();
+    act(() => vi.advanceTimersByTime(1));
+    expect(screen.getByText("진행 중")).toBeVisible();
+    expect(screen.getByRole("form", { name: "입찰 요청" })).toBeVisible();
+    expect(get).toHaveBeenCalledTimes(1);
+  });
+
   it.each(["2020-01-01", "2040-01-01"])("uses the same server countdown with wall clock %s", async (clock) => {
     vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval", "performance"] });
     vi.setSystemTime(new Date(clock));

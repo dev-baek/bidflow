@@ -55,13 +55,15 @@ class PrivateAuctionOutcomeHttpTest {
     void rejectsAnonymousLookupWithoutMakingPublicDetailPrivate() throws Exception {
         when(clock.instant()).thenReturn(Instant.parse("2030-01-01T12:36:00.123456Z"));
         when(snapshots.findByAuctionId(AUCTION_ID)).thenReturn(Optional.of(new AuctionDetailSnapshot(
-                AUCTION_ID, "카메라", false, 21_000, Instant.parse("2030-01-01T12:35:00Z"), "ENDED", 3, "SOLD", 21_000L)));
+                AUCTION_ID, "카메라", false, 21_000, Instant.parse("2030-01-01T12:20:00Z"),
+                Instant.parse("2030-01-01T12:35:00Z"), "ENDED", 3, "SOLD", 21_000L)));
 
         mvc.perform(get(PRIVATE)).andExpect(status().isUnauthorized())
                 .andExpect(header().string(HttpHeaders.CACHE_CONTROL, containsString("no-store")))
                 .andExpect(jsonPath("$.code").value("UNAUTHENTICATED"));
         mvc.perform(get(PUBLIC)).andExpect(status().isOk())
                 .andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-store"))
+                .andExpect(jsonPath("$.startsAt").value("2030-01-01T12:20:00Z"))
                 .andExpect(jsonPath("$.serverTime").value("2030-01-01T12:36:00.123456Z"))
                 .andExpect(jsonPath("$.outcome").value("SOLD"))
                 .andExpect(jsonPath("$.thumbnailObjectKey").doesNotExist())

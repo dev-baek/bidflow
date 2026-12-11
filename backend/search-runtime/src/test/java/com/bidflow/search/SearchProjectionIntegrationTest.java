@@ -1,7 +1,9 @@
 package com.bidflow.search;
 
 import com.bidflow.event.SearchStateEvent;
+import com.bidflow.searchquery.SearchListingsQuery;
 import com.bidflow.searchquery.SearchListingsService;
+import com.bidflow.searchquery.SearchSort;
 import com.bidflow.searchquery.opensearch.OpenSearchProductSearchReader;
 import com.bidflow.searchquery.opensearch.OpenSearchTransport;
 import com.bidflow.searchquery.web.SearchController;
@@ -40,8 +42,11 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.time.Clock;
 import java.time.Duration;
+import java.time.Instant;
+import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
@@ -117,6 +122,32 @@ class SearchProjectionIntegrationTest {
         assertThat(result.getBody().path("items").isArray()).isTrue();
         assertThat(result.getBody().path("items")).isEmpty();
         assertThat(result.getBody().path("nextCursor").isNull()).isTrue();
+    }
+
+    @Test
+    void scheduledDocumentMovesBetweenFiltersAtTheExactStartWithoutAnotherEvent() {
+        var start = Instant.parse("2030-01-01T12:00:00Z");
+        var id = UUID.randomUUID().toString();
+        index.write(id, 2, Map.ofEntries(Map.entry("productId", id), Map.entry("auctionId", UUID.randomUUID().toString()),
+                Map.entry("title", "openingtimefixture"), Map.entry("categoryId", "DIGITAL"), Map.entry("hasThumbnail", false),
+                Map.entry("currentPrice", 100), Map.entry("status", "SCHEDULED"), Map.entry("startsAt", start.toString()),
+                Map.entry("endsAt", start.plusSeconds(1800).toString()), Map.entry("searchable", true), Map.entry("searchVersion", 1)));
+        RestClient.create(openSearchUrl()).post().uri("/" + SearchIndex.READ + "/_refresh").retrieve().toBodilessEntity();
+
+        for (int offset : new int[]{-1, 0, 1}) {
+            var reader = OpenSearchProductSearchReader.forProjection(index::execute, mapper, SearchIndex.READ,
+                    Clock.fixed(start.plusMillis(offset), ZoneOffset.UTC));
+            String expected = offset < 0 ? "SCHEDULED" : "ACTIVE";
+            for (var filter : List.of(Optional.<String>empty(), Optional.of("SCHEDULED"), Optional.of("ACTIVE"))) {
+                var query = new SearchListingsQuery("openingtimefixture", Optional.empty(), filter, Optional.empty(),
+                        Optional.empty(), Optional.empty(), SearchSort.RELEVANCE, 20, Optional.empty());
+                var items = reader.search(query).items();
+                if (filter.isEmpty() || filter.get().equals(expected)) assertThat(items).singleElement().satisfies(item -> {
+                    assertThat(item.productId()).isEqualTo(UUID.fromString(id));
+                    assertThat(item.status()).isEqualTo(expected);
+                }); else assertThat(items).isEmpty();
+            }
+        }
     }
 
     @Test
