@@ -1,7 +1,7 @@
 import { parseWonAmount } from "../../shared/won-amount";
 
 export type BidKind = "DIRECT" | "AUTO_MAX";
-export type BidSettlement = Readonly<{ bidRequestId: string; decision: "ACCEPTED" | "REJECTED"; isHighestBidder: boolean; reason?: string | null }>;
+export type BidSettlement = Readonly<{ bidRequestId: string; decision: "ACCEPTED" | "REJECTED"; isHighestBidder?: boolean; reason?: string | null }>;
 export type BidRequestState = Readonly<{ kind: BidKind; amount: string; mode: "EDITING" | "INVALID" | "REVIEW" | "SUBMITTING" | "RECEIVED" | "SETTLED" | "ERROR"; bidRequestId?: string; settlement?: BidSettlement }>;
 export type BidRequestEvent =
   | Readonly<{ type: "KIND_CHANGED"; kind: BidKind }>
@@ -11,6 +11,7 @@ export type BidRequestEvent =
   | Readonly<{ type: "SUBMIT_REQUESTED"; retry?: boolean }>
   | Readonly<{ type: "RECEIVED"; bidRequestId: string }>
   | Readonly<{ type: "SETTLED"; settlement: BidSettlement }>
+  | Readonly<{ type: "RESULT_RECOVERED"; settlement: BidSettlement }>
   | Readonly<{ type: "INVALID_AMOUNT" }>
   | Readonly<{ type: "FAILED" }>;
 
@@ -18,6 +19,15 @@ export function createBidRequestState(): BidRequestState { return { kind: "DIREC
 
 export function parseBidAmount(raw: string): number | undefined {
   return parseWonAmount(raw);
+}
+
+export function recoveredBidSettlement(raw: unknown, auctionId: string, bidRequestId: string): BidSettlement | undefined {
+  if (!raw || typeof raw !== "object") return undefined;
+  const result = raw as Record<string, unknown>;
+  if (result.auctionId !== auctionId || result.bidRequestId !== bidRequestId) return undefined;
+  if (result.status === "ACCEPTED") return { bidRequestId, decision: "ACCEPTED" };
+  if (result.status === "REJECTED" && typeof result.reason === "string")
+    return { bidRequestId, decision: "REJECTED", reason: result.reason };
 }
 
 export function bidRequestReducer(state: BidRequestState, event: BidRequestEvent): BidRequestState {
@@ -35,6 +45,8 @@ export function bidRequestReducer(state: BidRequestState, event: BidRequestEvent
     case "SETTLED": return state.bidRequestId !== undefined && state.bidRequestId !== event.settlement.bidRequestId
       ? state
       : { ...state, settlement: event.settlement, mode: state.bidRequestId === event.settlement.bidRequestId ? "SETTLED" : state.mode };
+    case "RESULT_RECOVERED": return state.mode === "RECEIVED" && state.bidRequestId === event.settlement.bidRequestId
+      ? { ...state, settlement: event.settlement, mode: "SETTLED" } : state;
     case "INVALID_AMOUNT": return { ...state, mode: "INVALID" };
     case "FAILED": return { ...state, mode: "ERROR" };
   }

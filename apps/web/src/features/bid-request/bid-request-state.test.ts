@@ -35,4 +35,14 @@ describe("bidRequestReducer", () => {
       settlement: { bidRequestId: "other-request", decision: "ACCEPTED", isHighestBidder: false },
     })).toEqual(settled);
   });
+
+  it("never applies a recovered result to another or already-settled request", () => {
+    const pending = bidRequestReducer(createBidRequestState(), { type: "RECEIVED", bidRequestId: "current" });
+    const recovered = { type: "RESULT_RECOVERED", settlement: { bidRequestId: "older", decision: "REJECTED" } } as const;
+    expect(bidRequestReducer(pending, recovered)).toBe(pending);
+    const settled = bidRequestReducer(pending, { type: "SETTLED",
+      settlement: { bidRequestId: "current", decision: "ACCEPTED", isHighestBidder: true } });
+    expect(bidRequestReducer(settled, { ...recovered, settlement: { ...recovered.settlement, bidRequestId: "current" } }))
+      .toBe(settled);
+  });
 });

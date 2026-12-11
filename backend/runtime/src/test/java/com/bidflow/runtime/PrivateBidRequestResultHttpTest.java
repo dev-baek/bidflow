@@ -1,0 +1,47 @@
+package com.bidflow.runtime;
+
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+import com.bidflow.adapters.persistence.JdbcBidRequestRepository;
+import java.util.Optional;
+import java.util.UUID;
+import org.junit.jupiter.api.Test;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+
+class PrivateBidRequestResultHttpTest {
+    private static final String PATH = "/api/v1/bid-requests/{id}";
+    private final JdbcBidRequestRepository requests = mock(JdbcBidRequestRepository.class);
+    private final MockMvc mvc = MockMvcBuilders.standaloneSetup(new PrivateBidRequestResultController(requests)).build();
+
+    @Test
+    void returnsTheOwnersResultWithoutCachingOrExposingAnotherRequest() throws Exception {
+        var id = UUID.randomUUID();
+        var auction = UUID.randomUUID();
+        when(requests.findResultForBidder(id, "buyer")).thenReturn(Optional.of(
+                new JdbcBidRequestRepository.BidRequestResult(id, auction, "REJECTED", "BID_TOO_LOW")));
+        mvc.perform(get(PATH, id).principal(() -> "buyer"))
+                .andExpect(status().isOk()).andExpect(header().string("Cache-Control", "no-store"))
+                .andExpect(jsonPath("$.bidRequestId").value(id.toString())).andExpect(jsonPath("$.status").value("REJECTED"))
+                .andExpect(jsonPath("$.reason").value("BID_TOO_LOW"));
+        for (var hiddenId : new UUID[]{id, UUID.randomUUID()}) {
+            mvc.perform(get(PATH, hiddenId).principal(() -> "other"))
+                    .andExpect(status().isNotFound()).andExpect(header().string("Cache-Control", "no-store"))
+                    .andExpect(content().string(""));
+        }
+    }
+
+    @Test
+    void rejectsAnAnonymousLookupWithoutReadingTheDatabase() throws Exception {
+        mvc.perform(get(PATH, UUID.randomUUID())).andExpect(status().isUnauthorized())
+                .andExpect(header().string("Cache-Control", "no-store"));
+        verifyNoInteractions(requests);
+    }
+}

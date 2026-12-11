@@ -115,7 +115,7 @@ function AuctionDetailContent({ auctionId, apiBaseUrl, wsBaseUrl, client, localA
               </StatusMessage>
             </section>
             : credential ? <BidRequestForm key={actorId} auctionId={auctionId} actorId={actorId} client={protectedClient}
-              settlement={bidResult} bidUnavailable={exceedsBidCeiling(detail.currentPrice)} />
+              settlement={bidResult} bidUnavailable={exceedsBidCeiling(detail.currentPrice)} reconnecting={reconnecting} />
             : <a className="ui-button ui-button--primary ui-button--md" href="/login">로그인하고 입찰하기</a>}
         </div>
         {credential && detail.status === "ENDED" && detail.outcome === "SOLD" &&

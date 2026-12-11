@@ -25,6 +25,17 @@ public final class JdbcBidRequestRepository implements BidRequestRepository {
                 """, rs -> rs.next() ? Optional.of(rs.getObject(1, UUID.class)) : Optional.empty(), bidder, key, hash);
     }
 
+    public Optional<BidRequestResult> findResultForBidder(UUID id, String bidder) {
+        return jdbc.query("""
+                select r.auction_id, r.status, l.rejection_reason
+                from bid_request r left join bid_ledger l on l.bid_request_id = r.bid_request_id
+                where r.bid_request_id = ? and r.bidder_id = ?
+                """, row -> row.next() ? Optional.of(new BidRequestResult(id, row.getObject(1, UUID.class),
+                row.getString(2), row.getString(3))) : Optional.empty(), id, bidder);
+    }
+
+    public record BidRequestResult(UUID bidRequestId, UUID auctionId, String status, String reason) {}
+
     @Override
     public boolean saveIfAbsent(String bidder, String key, String hash, String correlationId, UUID id, BidRequestCommand command) {
         return Boolean.TRUE.equals(tx.execute(status -> {
