@@ -69,7 +69,7 @@ function ListingCreateForm({ now = () => new Date(), apiBaseUrl = "", localActor
   const resolvedClient = client ?? defaultClient;
   const actorHeaders: Record<string, string> = !cognitoAccess && localActorId ? { "X-Actor-Id": localActorId } : {};
   const registration = useListingRegistration(apiBaseUrl, localActorId, cognitoAccess);
-  const { view } = registration;
+  const { view, actions } = registration;
 
   const changeField = (field: Exclude<ListingField, "images">) => (event: ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>) => {
     dispatch({ type: "FIELD_CHANGED", field, value: event.target.value });
@@ -97,9 +97,7 @@ function ListingCreateForm({ now = () => new Date(), apiBaseUrl = "", localActor
     setSelectionError(undefined);
     dispatch({ type: "IMAGE_REMOVED", localId });
   };
-  const submitting = view.phase === "SENDING";
-  const completed = view.phase === "CREATED";
-  const formLocked = view.phase !== "EDITING";
+  const formLocked = !actions.canEdit;
   const photosError = selectionError ?? state.errors.images;
 
   useEffect(() => {
@@ -240,10 +238,10 @@ function ListingCreateForm({ now = () => new Date(), apiBaseUrl = "", localActor
         <div className="listing-create-actions">
           {view.notice === "STORAGE" && <StatusMessage kind="error">등록 키를 저장할 수 없어요. 브라우저 저장 설정을 확인하고 다시 열어주세요.</StatusMessage>}
           {view.notice === "INVALID_INPUT" && <StatusMessage kind="error">상품 정보와 사진을 확인하고 다시 등록하세요.</StatusMessage>}
-          {registration.continuing && <StatusMessage kind="warning">
+          {actions.continuing && <StatusMessage kind="warning">
             같은 등록을 이어서 입력하고 있어요. 이전 요청이 먼저 접수되면 그 결과를 보여드려요.
           </StatusMessage>}
-          {registration.checkingStatus && (
+          {actions.canCheck && (
             <>
               <StatusMessage kind={view.phase === "CONFLICT" || registration.delayed ? "warning" : "loading"}>{
                 view.phase === "PENDING" ? registration.delayed ? "경매 생성이 지연되고 있어요." : "상품을 접수했어요. 경매 생성 대기 중입니다."
@@ -251,8 +249,8 @@ function ListingCreateForm({ now = () => new Date(), apiBaseUrl = "", localActor
               }</StatusMessage>
               {view.notice === "NOT_FOUND" && <p>아직 조회되지 않아요. 같은 등록의 상태를 다시 확인하세요.</p>}
               <Button variant="secondary" onClick={registration.check} disabled={registration.checking}>상태 다시 확인</Button>
-              {registration.canRetry && <Button variant="secondary" onClick={registration.retry} disabled={registration.checking}>같은 요청 다시 보내기</Button>}
-              {registration.canResume && <Button variant="secondary" onClick={registration.resume} disabled={registration.checking}>같은 등록 이어서 입력</Button>}
+              {actions.canRetry && <Button variant="secondary" onClick={registration.retry} disabled={registration.checking}>같은 요청 다시 보내기</Button>}
+              {actions.canResume && <Button variant="secondary" onClick={registration.resume} disabled={registration.checking}>같은 등록 이어서 입력</Button>}
             </>
           )}
           {view.phase === "REJECTED" && (
@@ -260,25 +258,25 @@ function ListingCreateForm({ now = () => new Date(), apiBaseUrl = "", localActor
               <StatusMessage kind="error">{view.reason === "START_TIME_PASSED"
                 ? "경매를 생성하지 못했어요. 시작 시각이 지났습니다."
                 : "경매를 생성하지 못했어요. 경매 일정을 확인하세요."}</StatusMessage>
-              <Button variant="secondary" onClick={registration.reset}>일정 수정 후 새로 등록</Button>
+              {actions.canReset && <Button variant="secondary" onClick={registration.reset}>일정 수정 후 새로 등록</Button>}
             </>
           )}
-          {completed && view.auctionId && (
+          {view.auctionId && (
             <>
               <StatusMessage kind="success">경매가 생성됐어요.</StatusMessage>
               <Link className="ui-button ui-button--primary ui-button--md" to={`/auctions/${encodeURIComponent(view.auctionId)}`}>경매 상세 보기</Link>
-              <Button variant="secondary" onClick={() => {
+              {actions.canReset && <Button variant="secondary" onClick={() => {
                 if (registration.reset()) {
                   files.current.clear();
                   setSelectionError(undefined);
                   dispatch({ type: "RESET_DRAFT" });
                 }
-              }}>새 상품 등록</Button>
+              }}>새 상품 등록</Button>}
             </>
           )}
-          {(view.phase === "EDITING" || submitting) && (
-            <Button type="submit" disabled={submitting || view.notice === "STORAGE"}
-              pendingLabel={submitting ? "등록 중…" : undefined}>상품 등록</Button>
+          {actions.showSubmit && (
+            <Button type="submit" disabled={!actions.canSubmit}
+              pendingLabel={actions.submitting ? "등록 중…" : undefined}>상품 등록</Button>
           )}
         </div>
       </form>
