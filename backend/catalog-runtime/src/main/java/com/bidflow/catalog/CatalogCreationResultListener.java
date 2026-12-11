@@ -9,11 +9,14 @@ import org.apache.kafka.common.TopicPartition;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Profile;
+import org.springframework.dao.DataAccessResourceFailureException;
+import org.springframework.dao.TransientDataAccessException;
 import org.springframework.kafka.annotation.KafkaListener;
 import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.kafka.listener.CommonErrorHandler;
 import org.springframework.kafka.listener.DeadLetterPublishingRecoverer;
 import org.springframework.kafka.listener.DefaultErrorHandler;
+import org.springframework.transaction.CannotCreateTransactionException;
 import org.springframework.util.backoff.FixedBackOff;
 
 @Configuration(proxyBeanMethods = false)
@@ -38,6 +41,11 @@ class CatalogCreationResultListener {
         var recoverer = new DeadLetterPublishingRecoverer(kafka, (record, failure) -> new TopicPartition(record.topic() + ".DLT", record.partition()));
         recoverer.setFailIfSendResultIsError(true);
         var errorHandler = new DefaultErrorHandler(recoverer, new FixedBackOff(1000, 2));
+        // A valid creation result must not be skipped while its destination DB is temporarily unavailable.
+        errorHandler.setBackOffFunction((record, failure) ->
+                failure instanceof TransientDataAccessException || failure instanceof DataAccessResourceFailureException
+                        || failure instanceof CannotCreateTransactionException
+                        ? new FixedBackOff(1000, FixedBackOff.UNLIMITED_ATTEMPTS) : null);
         errorHandler.addNotRetryableExceptions(IllegalArgumentException.class);
         return errorHandler;
     }
