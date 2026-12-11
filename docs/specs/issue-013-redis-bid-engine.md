@@ -3,6 +3,7 @@
 - 상태: 제안됨
 - 관련 Issue: [#71 Redis Key·Lua·PostgreSQL 원장 사양 작성](https://github.com/dev-baek/bidflow/issues/71)
 - 후속 작업: #72 Redis Key Repository, #73 직접 입찰 Lua, #74 원장·bid-event, #75 자동 입찰 Lua, #76 동시성 검증
+- 현행 마감·재시도는 [#417](issue-417-bid-retry-deadline.md), 직접·자동 Lua의 공통 처리 구조는 [#13 후속 사양](issue-013-unify-bid-lua.md)을 따른다.
 
 ## 1. 목적과 원칙
 
