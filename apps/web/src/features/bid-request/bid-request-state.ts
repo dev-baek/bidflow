@@ -2,7 +2,7 @@ import { parseWonAmount } from "../../shared/won-amount";
 
 export type BidKind = "DIRECT" | "AUTO_MAX";
 export type BidSettlement = Readonly<{ bidRequestId: string; decision: "ACCEPTED" | "REJECTED"; isHighestBidder: boolean; reason?: string | null }>;
-export type BidRequestState = Readonly<{ kind: BidKind; amount: string; mode: "EDITING" | "INVALID" | "REVIEW" | "SUBMITTING" | "RECEIVED" | "SETTLED" | "ERROR"; bidRequestId?: string; settlement?: BidSettlement }>;
+export type BidRequestState = Readonly<{ kind: BidKind; amount: string; mode: "EDITING" | "INVALID" | "REVIEW" | "SUBMITTING" | "RECEIVED" | "SETTLED" | "ERROR"; bidRequestId?: string; settlement?: BidSettlement; error?: "OWN_AUCTION" }>;
 export type BidRequestEvent =
   | Readonly<{ type: "KIND_CHANGED"; kind: BidKind }>
   | Readonly<{ type: "AMOUNT_CHANGED"; amount: string }>
@@ -12,7 +12,7 @@ export type BidRequestEvent =
   | Readonly<{ type: "RECEIVED"; bidRequestId: string }>
   | Readonly<{ type: "SETTLED"; settlement: BidSettlement }>
   | Readonly<{ type: "INVALID_AMOUNT" }>
-  | Readonly<{ type: "FAILED" }>;
+  | Readonly<{ type: "FAILED"; reason?: "OWN_AUCTION" }>;
 
 export function createBidRequestState(): BidRequestState { return { kind: "DIRECT", amount: "", mode: "EDITING" }; }
 
@@ -36,6 +36,6 @@ export function bidRequestReducer(state: BidRequestState, event: BidRequestEvent
       ? state
       : { ...state, settlement: event.settlement, mode: state.bidRequestId === event.settlement.bidRequestId ? "SETTLED" : state.mode };
     case "INVALID_AMOUNT": return { ...state, mode: "INVALID" };
-    case "FAILED": return { ...state, mode: "ERROR" };
+    case "FAILED": return { ...state, mode: "ERROR", error: event.reason };
   }
 }

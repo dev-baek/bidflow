@@ -13,6 +13,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.bidflow.application.bid.BidRequestIdempotencyService;
+import com.bidflow.application.bid.OwnAuctionBidForbiddenException;
 import com.bidflow.application.listing.ListingRegistrationResult;
 import com.bidflow.application.listing.ListingRegistrationService;
 import com.bidflow.application.listing.ListingRegistrationUnavailableException;
@@ -71,6 +72,18 @@ class WonAmountHttpTest {
 
     private static String field(String name, String raw) {
         return raw.isEmpty() ? "" : ",\"" + name + "\":" + raw;
+    }
+
+    @Test
+    void ownAuctionDenialIsNotReportedAsReceipt() throws Exception {
+        when(bids.receive(anyString(), anyString(), anyString(), any())).thenThrow(new OwnAuctionBidForbiddenException());
+        mvc.perform(post("/api/v1/auctions/{auctionId}/bid-requests", AUCTION)
+                .principal(() -> "seller").header("Idempotency-Key", "request").contentType("application/json")
+                .content("""
+                        {"bidKind":"DIRECT","amount":12000}
+                        """))
+                .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("OWN_AUCTION_BID_FORBIDDEN"))
+                .andExpect(jsonPath("$.bidRequestId").doesNotExist());
     }
 
     @Test

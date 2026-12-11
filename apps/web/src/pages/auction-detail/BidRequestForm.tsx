@@ -12,7 +12,7 @@ export type BidRequestFormProps = Readonly<{ auctionId: string; actorId?: string
 const kinds = { DIRECT: "직접 입찰", AUTO_MAX: "자동 입찰 최대가" } satisfies Record<BidKind, string>;
 const rejectionReasons: Readonly<Record<string, string>> = {
   BID_TOO_LOW: "입찰 금액이 낮습니다. 현재가를 확인해 주세요.",
-  SELF_BID: "본인이 등록한 경매에는 입찰할 수 없습니다.",
+  SELF_BID: "이미 최고 입찰자입니다.",
   AUCTION_NOT_STARTED: "아직 시작하지 않은 경매입니다.",
   AUCTION_ENDED: "이미 마감된 경매입니다.",
   NOT_ACTIVE: "현재 입찰할 수 없는 경매입니다.",
@@ -56,7 +56,9 @@ export function BidRequestForm({ auctionId, actorId, client, settlement, bidUnav
       dispatch({ type: "RECEIVED", bidRequestId: response.bidRequestId });
     })
       .catch((error: unknown) => {
-        dispatch({ type: error instanceof ApiError && error.code === "INVALID_WON_AMOUNT" ? "INVALID_AMOUNT" : "FAILED" });
+        const code = error instanceof ApiError ? error.code : undefined;
+        dispatch(code === "INVALID_WON_AMOUNT" ? { type: "INVALID_AMOUNT" }
+          : { type: "FAILED", reason: code === "OWN_AUCTION_BID_FORBIDDEN" ? "OWN_AUCTION" : undefined });
       })
       .finally(() => { inFlight.current = false; });
   };
@@ -97,7 +99,8 @@ export function BidRequestForm({ auctionId, actorId, client, settlement, bidUnav
         {state.mode === "SETTLED" && state.settlement?.decision === "REJECTED" &&
           <StatusMessage kind="error">{`입찰이 거절되었습니다.${rejection ? ` ${rejection}` : ""}`}</StatusMessage>}
         {state.mode === "ERROR" &&
-          <StatusMessage kind="error">입찰 요청의 접수 여부를 확인하지 못했어요. 같은 내용으로 다시 시도할 수 있습니다.</StatusMessage>}
+          <StatusMessage kind="error">{state.error === "OWN_AUCTION" ? "본인이 등록한 경매에는 입찰할 수 없습니다."
+            : "입찰 요청의 접수 여부를 확인하지 못했어요. 같은 내용으로 다시 시도할 수 있습니다."}</StatusMessage>}
       </section>}
     <div className="bid-request-form__buttons">
       {reviewing && <Button variant="secondary" onClick={() => { refocusAmount.current = true; dispatch({ type: "REVIEW_CANCELLED" }); }}>수정하기</Button>}

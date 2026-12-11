@@ -71,6 +71,19 @@ class JdbcBidLedgerRepositoryIntegrationTest {
     }
 
     @Test
+    void sellerCannotCreateABidRequestOrCommandForTheirOwnAuction() {
+        Fixture fixture = fixture(1L);
+        for (String kind : new String[]{"DIRECT", "AUTO_MAX"}) {
+            UUID requestId = UUID.randomUUID();
+            assertThatThrownBy(() -> bidRequests.saveIfAbsent("seller-1", requestId.toString(), "a".repeat(64),
+                    "owner-check", requestId, new BidRequestCommand(fixture.auctionId(), kind, 13_000L)))
+                    .isInstanceOf(com.bidflow.application.bid.OwnAuctionBidForbiddenException.class);
+            assertThat(jdbc.queryForObject("select count(*) from bid_request where bid_request_id = ?", Integer.class, requestId)).isZero();
+        }
+        assertThat(jdbc.queryForObject("select count(*) from outbox_event where aggregate_id = ?", Integer.class, fixture.auctionId())).isZero();
+    }
+
+    @Test
     void concurrentFirstReceiptsAndOneHundredRetriesShareOneRequestAndCommand() throws Exception {
         Fixture fixture = fixture(1L);
         String bidder = "bidder-concurrent";

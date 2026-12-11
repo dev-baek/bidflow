@@ -47,5 +47,7 @@ class BidRequestController {
     Error invalidAmount() { return new Error("INVALID_WON_AMOUNT"); }
     @ExceptionHandler(BidRequestPayloadMismatchException.class) @ResponseStatus(HttpStatus.CONFLICT)
     Error payloadMismatch() { return new Error("IDEMPOTENCY_KEY_PAYLOAD_MISMATCH"); }
+    @ExceptionHandler(OwnAuctionBidForbiddenException.class) @ResponseStatus(HttpStatus.FORBIDDEN)
+    Error ownAuctionBid() { return new Error("OWN_AUCTION_BID_FORBIDDEN"); }
     record Error(String code) {}
 }
