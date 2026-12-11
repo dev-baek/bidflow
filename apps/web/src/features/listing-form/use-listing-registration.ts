@@ -14,6 +14,7 @@ type Attempt = {
   uncertain?: boolean;
   conflict?: boolean;
   restored?: boolean;
+  reentered?: boolean;
   final?: boolean;
   receipt?: RegistrationReceipt;
 };
@@ -98,11 +99,12 @@ export function useListingRegistration(api: string, seller?: string, access?: Ac
         current.conflict = true;
         current.body = undefined;
         unresolved(undefined);
-      } else if (method === "POST" && !current.uncertain
+      } else if (method === "POST" && (!current.uncertain || current.reentered)
         && ((response.status === 400 && (code === "INVALID_WON_AMOUNT" || code === "INVALID_CATALOG_REQUEST"))
           || (response.status === 409 && code === "UPLOAD_NOT_READY"))) {
-        const cleared = forget();
-        attempt.current = undefined;
+        current.body = undefined;
+        const cleared = current.reentered || forget();
+        if (!current.reentered) attempt.current = undefined;
         setView({ phase: "EDITING", notice: !cleared ? "STORAGE" : code === "INVALID_WON_AMOUNT" ? "INVALID_AMOUNT" : "INVALID_INPUT" });
       } else unresolved(method === "GET" && response.status === 404 ? "NOT_FOUND" : "UNAVAILABLE");
     } catch {
@@ -146,7 +148,14 @@ export function useListingRegistration(api: string, seller?: string, access?: Ac
   }, [checkingStatus, run]);
 
   function start(body: unknown) {
-    if (attempt.current || (!seller && !access)) return;
+    if (view.phase !== "EDITING" || active.current || (!seller && !access)) return;
+    if (attempt.current) {
+      if (attempt.current.reentered && !attempt.current.body) {
+        attempt.current.body = JSON.stringify(body);
+        void run("POST");
+      }
+      return;
+    }
     const key = crypto.randomUUID();
     try {
       if (initial.blocked || view.notice === "STORAGE") throw new Error();
@@ -165,7 +174,16 @@ export function useListingRegistration(api: string, seller?: string, access?: Ac
     return true;
   }
 
+  const canResume = view.phase === "UNKNOWN" && view.notice === "NOT_FOUND" && !attempt.current?.body;
+  function resume() {
+    if (!canResume || !attempt.current || active.current) return;
+    attempt.current.reentered = true;
+    setDelayed(false);
+    setView({ phase: "EDITING" });
+  }
+
   return { view, delayed, checking, checkingStatus, start, reset,
+    canResume, resume, continuing: view.phase === "EDITING" && attempt.current?.reentered,
     canRetry: view.phase === "UNKNOWN" && Boolean(attempt.current?.body),
     retry: () => void run("POST"), check: () => void run("GET") };
 }
