@@ -80,6 +80,9 @@ export function searchReducer(state: SearchState, event: SearchEvent): SearchSta
     return { ...state, mode: "LOADING", items: event.cursor ? state.items : [], nextCursor: undefined, message: undefined, retry: undefined };
   }
   if (event.type === "SEARCH_FAILED") return { ...state, mode: "ERROR", message: event.message, retry: event.retry };
-  if (event.type === "NEXT_SUCCEEDED") return { ...state, mode: "RESULTS", items: [...state.items, ...event.items], nextCursor: event.nextCursor };
-  return { ...state, mode: event.items.length === 0 ? "EMPTY" : "RESULTS", items: event.items, nextCursor: event.nextCursor, message: undefined };
+  const existing = event.type === "NEXT_SUCCEEDED" ? state.items : [];
+  const byId = new Map<string, SearchItem>(existing.map(item => [item.productId, item]));
+  for (const item of event.items) byId.set(item.productId, item);
+  const items = [...byId.values()];
+  return { ...state, mode: items.length === 0 ? "EMPTY" : "RESULTS", items, nextCursor: event.nextCursor, message: undefined };
 }

@@ -29,6 +29,21 @@ describe("search query", () => {
 });
 
 describe("searchReducer", () => {
+  it("merges changing live pages by product ID while keeping the first position and next cursor", () => {
+    const first = { productId: "product-1", auctionId: "auction-1", title: "카메라", categoryId: "DIGITAL",
+      currentPrice: 12_000, status: "ACTIVE", endsAt: "2030-01-01T12:00:00Z" };
+    const second = { ...first, productId: "product-2", auctionId: "auction-2", currentPrice: 20_000 };
+    const initial = searchReducer(createSearchState(), { type: "SEARCH_SUCCEEDED", items: [first, second], nextCursor: "p2" });
+    const updated = { ...first, currentPrice: 25_000, endsAt: "2030-01-01T12:05:00Z" };
+    const merged = searchReducer(initial, { type: "NEXT_SUCCEEDED", items: [updated], nextCursor: "p3" });
+    expect(merged.items).toEqual([updated, second]);
+    expect(merged.nextCursor).toBe("p3");
+    expect(initial.items).toEqual([first, second]);
+    const fresh = searchReducer(merged, { type: "SEARCH_SUCCEEDED", items: [second] });
+    expect(fresh.items).toEqual([second]);
+    expect(fresh.nextCursor).toBeUndefined();
+  });
+
   it("clears prior results and cursor when a filter changes", () => {
     const loaded = searchReducer(createSearchState(), {
       type: "SEARCH_SUCCEEDED",

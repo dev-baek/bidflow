@@ -63,6 +63,30 @@ it("does not replace the server status when the displayed deadline has passed", 
   expect(within(card).getByText("진행 중")).toBeVisible();
 });
 
+it("keeps one updated card and follows the server cursor through a duplicate-only page", async () => {
+  const lens = { ...item, productId: "product-2", auctionId: "auction-2", title: "렌즈" };
+  const get = createGet()
+    .mockResolvedValueOnce({ items: [item], nextCursor: "p2" })
+    .mockResolvedValueOnce({ items: [{ ...item, currentPrice: 25_000, endsAt: "2030-01-01T12:35:00Z" }], nextCursor: "p3" })
+    .mockResolvedValueOnce({ items: [lens], nextCursor: null })
+    .mockResolvedValueOnce({ items: [lens], nextCursor: null });
+  mount(get, "/listings?q=camera&sort=PRICE_ASC");
+  await screen.findByRole("link", { name: "카메라" });
+  fireEvent.click(screen.getByRole("button", { name: "다음 결과" }));
+  await screen.findByText("25,000원");
+  expect(screen.getAllByRole("link", { name: "카메라" })).toHaveLength(1);
+  expect(screen.getByText(/페이지를 넘기는 사이/)).toBeVisible();
+  expect(screen.getByText("표시 중 1건")).toBeVisible();
+  fireEvent.click(await screen.findByRole("button", { name: "다음 결과" }));
+  await screen.findByRole("link", { name: "렌즈" });
+  expect(query(get, 2).get("cursor")).toBe("p3");
+  expect(screen.getByText("표시 중 2건")).toBeVisible();
+  submit();
+  await screen.findByText("표시 중 1건");
+  expect(screen.queryByRole("link", { name: "카메라" })).not.toBeInTheDocument();
+  expect(query(get, 3).has("cursor")).toBe(false);
+});
+
 it("applies all filters with an empty query only on submit and restores them on history navigation", async () => {
   const get = createGet().mockResolvedValue({ items: [item], nextCursor: null });
   mount(get, "/listings?q=이전&sort=RELEVANCE");
