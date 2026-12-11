@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
+import java.time.Clock;
 import java.time.Instant;
 import java.util.*;
 
@@ -14,26 +15,37 @@ public final class OpenSearchProductSearchReader implements ProductSearchReader 
     private final ObjectMapper mapper;
     private final String readAlias;
     private final String thumbnailField;
+    private final Clock clock;
 
     public OpenSearchProductSearchReader(OpenSearchTransport transport, ObjectMapper mapper) {
-        this(transport, mapper, LEGACY_ALIAS, "thumbnailObjectKey");
+        this(transport, mapper, Clock.systemUTC());
+    }
+
+    public OpenSearchProductSearchReader(OpenSearchTransport transport, ObjectMapper mapper, Clock clock) {
+        this(transport, mapper, LEGACY_ALIAS, "thumbnailObjectKey", clock);
     }
 
     public static OpenSearchProductSearchReader forProjection(OpenSearchTransport transport, ObjectMapper mapper, String readAlias) {
-        return new OpenSearchProductSearchReader(transport, mapper, readAlias, "hasThumbnail");
+        return forProjection(transport, mapper, readAlias, Clock.systemUTC());
     }
 
-    private OpenSearchProductSearchReader(OpenSearchTransport transport, ObjectMapper mapper, String readAlias, String thumbnailField) {
+    public static OpenSearchProductSearchReader forProjection(OpenSearchTransport transport, ObjectMapper mapper, String readAlias, Clock clock) {
+        return new OpenSearchProductSearchReader(transport, mapper, readAlias, "hasThumbnail", clock);
+    }
+
+    private OpenSearchProductSearchReader(OpenSearchTransport transport, ObjectMapper mapper, String readAlias, String thumbnailField, Clock clock) {
         this.transport = transport;
         this.mapper = mapper;
         this.readAlias = readAlias;
         this.thumbnailField = thumbnailField;
+        this.clock = clock;
     }
     @Override public SearchListingsPage search(SearchListingsQuery query) {
         try {
-            var response = transport.execute("POST", "/" + readAlias + "/_search", mapper.writeValueAsString(body(query)));
+            var now = clock.instant();
+            var response = transport.execute("POST", "/" + readAlias + "/_search", mapper.writeValueAsString(body(query, now)));
             if (!response.successful()) throw new SearchUnavailableException("OpenSearch status " + response.status());
-            return page(query, mapper.readTree(response.body()));
+            return page(query, mapper.readTree(response.body()), now);
         } catch (SearchUnavailableException | InvalidSearchQueryException exception) { throw exception;
         } catch (InterruptedException exception) {
             Thread.currentThread().interrupt();
@@ -42,21 +54,39 @@ public final class OpenSearchProductSearchReader implements ProductSearchReader 
             throw new SearchUnavailableException("OpenSearch search failed.");
         }
     }
-    private Map<String, Object> body(SearchListingsQuery query) {
+    private Map<String, Object> body(SearchListingsQuery query, Instant now) {
         List<Map<String, Object>> filters = new ArrayList<>();
         filters.add(Map.of("term", Map.of("searchable", true)));
         query.categoryId().ifPresent(value -> filters.add(Map.of("term", Map.of("categoryId", value))));
-        query.status().ifPresent(value -> filters.add(Map.of("term", Map.of("status", value))));
+        query.status().ifPresent(value -> filters.add(statusFilter(value, now)));
         range(query.minPrice(), query.maxPrice()).ifPresent(value -> filters.add(Map.of("range", Map.of("currentPrice", value))));
         query.endsBefore().ifPresent(value -> filters.add(Map.of("range", Map.of("endsAt", Map.of("lte", value.toString())))));
         Map<String, Object> bool = new LinkedHashMap<>(); bool.put("filter", filters);
         if (!query.keyword().trim().isEmpty()) bool.put("must", List.of(Map.of("match", Map.of("title", query.keyword().trim()))));
         Map<String, Object> body = new LinkedHashMap<>(); body.put("query", Map.of("bool", bool)); body.put("size", query.size()); body.put("sort", sort(query.sort()));
-        body.put("_source", List.of("productId", "auctionId", "title", "categoryId", thumbnailField, "currentPrice", "status", "endsAt"));
+        body.put("_source", List.of("productId", "auctionId", "title", "categoryId", thumbnailField, "currentPrice", "status", "startsAt", "endsAt"));
         query.cursor().ifPresent(cursor -> body.put("search_after", decodeCursor(query, cursor)));
         return body;
     }
-    private SearchListingsPage page(SearchListingsQuery query, JsonNode root) {
+    private static Map<String, Object> statusFilter(String status, Instant now) {
+        var scheduled = Map.of("term", Map.of("status", "SCHEDULED"));
+        var reachedStart = Map.of("range", Map.of("startsAt", Map.of("lte", now.toString())));
+        if ("SCHEDULED".equals(status)) {
+            return Map.of("bool", Map.of("filter", List.of(scheduled), "must_not", List.of(reachedStart)));
+        }
+        Map<String, Object> stored = Map.of("term", Map.of("status", status));
+        if (!"ACTIVE".equals(status)) return stored;
+        var scheduledNowOpen = Map.of("bool", Map.of("filter", List.of(scheduled, reachedStart)));
+        return Map.of("bool", Map.of("should", List.of(stored, scheduledNowOpen), "minimum_should_match", 1));
+    }
+
+    private static String effectiveStatus(JsonNode source, Instant now) {
+        var status = source.path("status").asText();
+        var startsAt = source.path("startsAt");
+        return "SCHEDULED".equals(status) && startsAt.isTextual() && !Instant.parse(startsAt.asText()).isAfter(now) ? "ACTIVE" : status;
+    }
+
+    private SearchListingsPage page(SearchListingsQuery query, JsonNode root, Instant now) {
         List<SearchListingItem> items = new ArrayList<>(); JsonNode hits = root.path("hits").path("hits"); List<String> lastSort = List.of();
         for (JsonNode hit : hits) {
             JsonNode source = hit.path("_source");
@@ -64,7 +94,7 @@ public final class OpenSearchProductSearchReader implements ProductSearchReader 
             items.add(new SearchListingItem(UUID.fromString(source.path("productId").asText()),
                     auctionId == null ? null : UUID.fromString(auctionId), source.path("title").asText(),
                     source.path("categoryId").asText(), hasThumbnail(source.path(thumbnailField)),
-                    source.path("currentPrice").asLong(), source.path("status").asText(),
+                    source.path("currentPrice").asLong(), effectiveStatus(source, now),
                     Instant.parse(source.path("endsAt").asText())));
             lastSort = values(hit.path("sort"));
         }

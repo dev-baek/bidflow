@@ -3,6 +3,7 @@ export type AuctionDetail = Readonly<{
   title: string;
   hasThumbnail?: boolean;
   currentPrice: number;
+  startsAt?: string;
   endsAt: string;
   serverTime?: string;
   status: "SCHEDULED" | "ACTIVE" | "ENDED" | "CANCELLED";
@@ -21,6 +22,10 @@ function parseServerTime(value: unknown): number | undefined {
 
 export function estimatedServerTime(anchor: AuctionTimeAnchor, monotonicNow: number): number {
   return anchor.serverTimeMs + Math.max(0, monotonicNow - anchor.receivedAt);
+}
+
+export function scheduledOpeningAt(detail: AuctionDetail): number | undefined {
+  return detail.status === "SCHEDULED" ? parseServerTime(detail.startsAt) : undefined;
 }
 
 export type AuctionDetailState =
