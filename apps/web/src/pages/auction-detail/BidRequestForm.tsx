@@ -5,6 +5,7 @@ import { WON_AMOUNT_MESSAGE } from "../../shared/won-amount";
 import { Button } from "../../shared/ui/Button";
 import { Field } from "../../shared/ui/Field";
 import { StatusMessage } from "../../shared/ui/Feedback";
+import { useState as useSubmissionState } from "react";
 
 type BidResponse = Readonly<{ bidRequestId: string; status: "RECEIVED" }>;
 export type BidRequestFormProps = Readonly<{ auctionId: string; actorId?: string; client: ApiClient; settlement?: BidSettlement; bidUnavailable?: boolean }>;
@@ -22,6 +23,7 @@ export function BidRequestForm({ auctionId, actorId, client, settlement, bidUnav
   const [state, dispatch] = useReducer(bidRequestReducer, undefined, createBidRequestState);
   const idempotencyKey = useRef<string | undefined>(undefined);
   const inFlight = useRef(false);
+  const [ownAuctionDenied, setOwnAuctionDenied] = useSubmissionState(false);
   const amountInput = useRef<HTMLInputElement>(null);
   const reviewHeading = useRef<HTMLHeadingElement>(null);
   const refocusAmount = useRef(false);
@@ -46,6 +48,7 @@ export function BidRequestForm({ auctionId, actorId, client, settlement, bidUnav
       return;
     }
     inFlight.current = true;
+    setOwnAuctionDenied(false);
     const retry = idempotencyKey.current !== undefined;
     const key = idempotencyKey.current ??= globalThis.crypto.randomUUID();
     dispatch({ type: "SUBMIT_REQUESTED", retry });
@@ -57,8 +60,8 @@ export function BidRequestForm({ auctionId, actorId, client, settlement, bidUnav
     })
       .catch((error: unknown) => {
         const code = error instanceof ApiError ? error.code : undefined;
-        dispatch(code === "INVALID_WON_AMOUNT" ? { type: "INVALID_AMOUNT" }
-          : { type: "FAILED", reason: code === "OWN_AUCTION_BID_FORBIDDEN" ? "OWN_AUCTION" : undefined });
+        setOwnAuctionDenied(code === "OWN_AUCTION_BID_FORBIDDEN");
+        dispatch({ type: code === "INVALID_WON_AMOUNT" ? "INVALID_AMOUNT" : "FAILED" });
       })
       .finally(() => { inFlight.current = false; });
   };
@@ -99,7 +102,7 @@ export function BidRequestForm({ auctionId, actorId, client, settlement, bidUnav
         {state.mode === "SETTLED" && state.settlement?.decision === "REJECTED" &&
           <StatusMessage kind="error">{`입찰이 거절되었습니다.${rejection ? ` ${rejection}` : ""}`}</StatusMessage>}
         {state.mode === "ERROR" &&
-          <StatusMessage kind="error">{state.error === "OWN_AUCTION" ? "본인이 등록한 경매에는 입찰할 수 없습니다."
+          <StatusMessage kind="error">{ownAuctionDenied ? "본인이 등록한 경매에는 입찰할 수 없습니다."
             : "입찰 요청의 접수 여부를 확인하지 못했어요. 같은 내용으로 다시 시도할 수 있습니다."}</StatusMessage>}
       </section>}
     <div className="bid-request-form__buttons">

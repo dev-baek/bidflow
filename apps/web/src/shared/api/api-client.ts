@@ -44,7 +44,7 @@ export function createApiClient(baseUrl: string, request: typeof fetch): ApiClie
         body: JSON.stringify(body),
       });
       if (!response.ok) {
-        if (response.status === 400) {
+        if (response.status === 400 || response.status === 403) {
           let code: string | undefined;
           try {
             const body = await response.json();

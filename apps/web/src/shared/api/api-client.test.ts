@@ -26,6 +26,12 @@ describe("createApiClient", () => {
     await expect(client.get("/api/health")).rejects.toEqual(new ApiError(503));
   });
 
+  it("preserves a command's structured authorization denial", async () => {
+    const request = vi.fn(async () => Response.json({ code: "OWN_AUCTION_BID_FORBIDDEN" }, { status: 403 }));
+    const client = createApiClient("https://api.bidflow.example", request);
+    await expect(client.post("/command", {})).rejects.toMatchObject({ status: 403, code: "OWN_AUCTION_BID_FORBIDDEN" });
+  });
+
   it("serializes JSON request bodies for command endpoints", async () => {
     const request = vi.fn(async () => new Response(JSON.stringify({ bidRequestId: "request-1", status: "RECEIVED" }), { status: 202 }));
     const client = createApiClient("https://api.bidflow.example", request);
