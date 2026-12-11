@@ -97,6 +97,9 @@ describe("ListingCreatePage", () => {
   });
 
   it("authenticates presign and listing creation but not the object storage PUT", async () => {
+    const token = "header." + btoa(JSON.stringify({
+      sub: "11111111-1111-4111-8111-111111111111", iss: "https://issuer.example.test/pool",
+    })).replace(/=+$/, "") + ".signature";
     const request = vi.fn<typeof fetch>()
       .mockResolvedValueOnce(Response.json({
         uploadId: "upload-1", objectKey: "image.png", uploadUrl: "https://storage.example.test/presigned",
@@ -106,7 +109,7 @@ describe("ListingCreatePage", () => {
     vi.stubGlobal("fetch", request);
     const upload = vi.fn<typeof fetch>().mockResolvedValue(new Response(null, { status: 200 }));
     render(<MemoryRouter><ListingCreatePage apiBaseUrl="https://api.example.test" now={() => new Date("2030-01-01T00:00:00Z")}
-      cognitoAccess={{ token: () => "access-token", unauthorized: vi.fn() }} upload={upload} /></MemoryRouter>);
+      cognitoAccess={{ token: () => token, unauthorized: vi.fn() }} upload={upload} /></MemoryRouter>);
 
     await fillValidListing();
     fireEvent.click(screen.getByRole("button", { name: "상품 등록" }));
@@ -117,7 +120,7 @@ describe("ListingCreatePage", () => {
       "https://api.example.test/api/v1/uploads/presign", "https://api.example.test/api/v1/listings",
     ]);
     for (const [, init] of request.mock.calls) {
-      expect(new Headers(init?.headers).get("Authorization")).toBe("Bearer access-token");
+      expect(new Headers(init?.headers).get("Authorization")).toBe("Bearer " + token);
     }
     expect(upload).toHaveBeenCalledWith("https://storage.example.test/presigned", expect.objectContaining({ method: "PUT", credentials: "omit" }));
     expect([...new Headers(upload.mock.calls[0]![1]?.headers)]).toEqual([["content-type", "image/png"]]);

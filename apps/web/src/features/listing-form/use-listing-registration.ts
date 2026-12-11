@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { joinApiUrl, protectApiRequest, type AccessTokenSource } from "../../shared/api/api-client";
-import { isRegistrationKey, readRegistration, registrationSlot, sameReceipt, type RegistrationReceipt } from "./registration-receipt";
+import { cognitoReceiptScope, isRegistrationKey, readRegistration, registrationSlot, sameReceipt, type RegistrationReceipt } from "./registration-receipt";
 
 type View = {
   phase: "EDITING" | "SENDING" | "UNKNOWN" | "PENDING" | "CREATED" | "REJECTED" | "CONFLICT";
@@ -18,10 +18,10 @@ type Attempt = {
   receipt?: RegistrationReceipt;
 };
 
-function restore(api: string, seller?: string) {
+function restore(api: string, seller?: string, issuer?: string) {
   if (!seller) return {};
   try {
-    const slot = registrationSlot(api, seller);
+    const slot = registrationSlot(api, seller, issuer);
     const key = sessionStorage.getItem(slot);
     if (key !== null && !isRegistrationKey(key)) return { blocked: true };
     return { slot, attempt: key ? { key, uncertain: true, restored: true } : undefined };
@@ -29,7 +29,11 @@ function restore(api: string, seller?: string) {
 }
 
 export function useListingRegistration(api: string, seller?: string, access?: AccessTokenSource) {
-  const [initial] = useState(() => restore(api, access ? undefined : seller));
+  const [initial] = useState(() => {
+    if (!access) return restore(api, seller);
+    const owner = cognitoReceiptScope(access.token());
+    return owner ? restore(api, owner.seller, owner.issuer) : { blocked: true };
+  });
   const attempt = useRef<Attempt | undefined>(initial.attempt);
   const active = useRef<AbortController | null>(null);
   const [view, setView] = useState<View>(initial.attempt ? { phase: "UNKNOWN" }
