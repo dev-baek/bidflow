@@ -37,6 +37,55 @@ it("does not submit local registration when it cannot save the recovery key", ()
   expect(request).not.toHaveBeenCalled();
 });
 
+it("keeps the restored key when the seller corrects a rejected re-entry", async () => {
+  vi.useFakeTimers();
+  vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+  const request = vi.fn<typeof fetch>()
+    .mockResolvedValueOnce(Response.json({}, { status: 404 }))
+    .mockResolvedValueOnce(Response.json({ code: "UPLOAD_NOT_READY" }, { status: 409 }))
+    .mockResolvedValueOnce(Response.json(pending, { status: 202 }));
+  vi.stubGlobal("fetch", request);
+  const slot = registrationSlot(api, "seller");
+  sessionStorage.setItem(slot, id);
+  const { result } = renderHook(() => useListingRegistration(api, "seller"));
+  const flush = () => act(async () => { await vi.advanceTimersByTimeAsync(0); });
+  await flush();
+  expect(result.current.canResume).toBe(true);
+  expect(result.current.canRetry).toBe(false);
+  act(() => result.current.resume());
+  expect(request).toHaveBeenCalledTimes(1);
+
+  act(() => result.current.start({ title: "camera" }));
+  await flush();
+  expect(result.current.view).toEqual({ phase: "EDITING", notice: "INVALID_INPUT" });
+  expect(result.current.continuing).toBe(true);
+
+  act(() => result.current.start({ title: "camera with corrected upload" }));
+  await flush();
+  expect(result.current.view).toEqual({ phase: "PENDING" });
+  expect(sessionStorage.getItem(slot)).toBe(id);
+  expect(request.mock.calls.map(([, init]) => [init?.method, new Headers(init?.headers).get("Idempotency-Key")]))
+    .toEqual([["GET", id], ["POST", id], ["POST", id]]);
+});
+
+it("does not reopen editing or retransmission if an acknowledged receipt is temporarily not found", async () => {
+  const request = vi.fn<typeof fetch>()
+    .mockResolvedValueOnce(Response.json(pending, { status: 202 }))
+    .mockResolvedValueOnce(Response.json({}, { status: 404 }))
+    .mockResolvedValueOnce(Response.json({ ...pending, state: "CREATED", auctionId: id }));
+  vi.stubGlobal("fetch", request);
+  const { result } = renderHook(() => useListingRegistration(api, "seller"));
+  act(() => result.current.start({ title: "camera" }));
+  await waitFor(() => expect(result.current.view).toEqual({ phase: "PENDING" }));
+  act(() => result.current.check());
+  await waitFor(() => expect(result.current.view).toEqual({ phase: "PENDING", notice: "NOT_FOUND" }));
+  expect(result.current.canRetry).toBe(false);
+  expect(result.current.canResume).toBe(false);
+  act(() => result.current.check());
+  await waitFor(() => expect(result.current.view).toEqual({ phase: "CREATED", auctionId: id }));
+  expect(request.mock.calls.map(([, init]) => init?.method)).toEqual(["POST", "GET", "GET"]);
+});
+
 it("pauses hidden-tab polling, backs off, marks delay and stops upon rejection", async () => {
   vi.useFakeTimers();
   const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
