@@ -40,4 +40,7 @@ dependencies {
     testImplementation("org.springframework.boot:spring-boot-starter-test")
     testImplementation("org.testcontainers:testcontainers:1.21.3")
     testImplementation(libs.testcontainers.junit.jupiter)
+    testImplementation(libs.testcontainers.postgresql)
+    testImplementation("org.testcontainers:kafka:1.21.3")
+    testImplementation(libs.flyway.core)
 }

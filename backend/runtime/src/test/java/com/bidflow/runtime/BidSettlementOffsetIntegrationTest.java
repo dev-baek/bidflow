@@ -1,0 +1,253 @@
+package com.bidflow.runtime;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.awaitility.Awaitility.await;
+
+import com.bidflow.adapters.persistence.JdbcAuctionCloseRepository;
+import com.bidflow.adapters.persistence.JdbcAutoBidMaximumRepository;
+import com.bidflow.adapters.persistence.JdbcBidLedgerRepository;
+import com.bidflow.adapters.persistence.JdbcConsumerEventRepository;
+import com.bidflow.adapters.persistence.RedisAuctionStateRepository;
+import com.bidflow.adapters.persistence.RedisAutoBidProcessor;
+import com.bidflow.adapters.persistence.RedisDirectBidProcessor;
+import com.bidflow.application.bid.AuctionRedisState;
+import com.bidflow.domain.listing.AuctionStatus;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import java.sql.Timestamp;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.ZoneOffset;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import org.apache.kafka.clients.admin.Admin;
+import org.apache.kafka.clients.admin.NewTopic;
+import org.apache.kafka.clients.admin.OffsetSpec;
+import org.apache.kafka.common.TopicPartition;
+import org.flywaydb.core.Flyway;
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.autoconfigure.ImportAutoConfiguration;
+import org.springframework.boot.autoconfigure.kafka.KafkaAutoConfiguration;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Import;
+import org.springframework.context.event.EventListener;
+import org.springframework.data.redis.connection.lettuce.LettuceConnectionFactory;
+import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.DataSourceTransactionManager;
+import org.springframework.jdbc.datasource.DriverManagerDataSource;
+import org.springframework.kafka.config.KafkaListenerEndpointRegistry;
+import org.springframework.kafka.core.KafkaTemplate;
+import org.springframework.kafka.event.ConcurrentContainerStoppedEvent;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.context.junit.jupiter.SpringJUnitConfig;
+import org.springframework.transaction.support.TransactionTemplate;
+import org.testcontainers.containers.GenericContainer;
+import org.testcontainers.containers.PostgreSQLContainer;
+import org.testcontainers.junit.jupiter.Container;
+import org.testcontainers.junit.jupiter.Testcontainers;
+import org.testcontainers.kafka.KafkaContainer;
+
+@Tag("integration")
+@Testcontainers
+@SpringJUnitConfig(BidSettlementOffsetIntegrationTest.Fixture.class)
+class BidSettlementOffsetIntegrationTest {
+    @Container static final KafkaContainer KAFKA = new KafkaContainer("apache/kafka:3.9.1");
+    @Container static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:17.5-alpine");
+    @Container static final GenericContainer<?> REDIS = new GenericContainer<>("redis:7.4.5-alpine").withExposedPorts(6379);
+    private static final Instant NOW = Instant.parse("2030-01-01T12:00:00Z");
+    private static final Instant DEADLINE = NOW.plusSeconds(240);
+    private static final String GROUP = DirectBidCommandKafkaListener.LISTENER_ID;
+    private static final TopicPartition COMMAND = new TopicPartition("bid-command", 0);
+    private static final TopicPartition DLT = new TopicPartition("bid-command.DLT", 0);
+    private static final UUID AUCTION = UUID.randomUUID();
+    private static final UUID FIRST = UUID.randomUUID();
+    private static final UUID SECOND = UUID.randomUUID();
+
+    @Autowired JdbcTemplate jdbc;
+    @Autowired RedisAuctionStateRepository redis;
+    @Autowired KafkaTemplate<Object, Object> kafka;
+    @Autowired KafkaListenerEndpointRegistry listeners;
+    @Autowired Fixture fixture;
+
+    @DynamicPropertySource
+    static void kafkaProperties(DynamicPropertyRegistry registry) throws Exception {
+        try (Admin admin = admin()) {
+            admin.createTopics(List.of(new NewTopic(COMMAND.topic(), 1, (short) 1), new NewTopic(DLT.topic(), 1, (short) 1)))
+                    .all().get(10, TimeUnit.SECONDS);
+        }
+        registry.add("spring.kafka.bootstrap-servers", KAFKA::getBootstrapServers);
+        registry.add("spring.kafka.consumer.auto-offset-reset", () -> "earliest");
+        registry.add("spring.kafka.consumer.enable-auto-commit", () -> "false");
+        registry.add("spring.kafka.listener.ack-mode", () -> "record");
+    }
+
+    @Test
+    void keepsFailedSettlementAtItsOffsetThenResumesBothBidsInOrder() throws Exception {
+        seedAuction();
+        // The real PostgreSQL transaction fails after Lua, while writing the acceptance event.
+        jdbc.execute("alter table outbox_event add constraint test_block_accepted check (event_type <> 'BidAccepted')");
+        var listener = listeners.getListenerContainer(GROUP);
+
+        try (Admin admin = admin()) {
+            long bad = publish(FIRST, "bidder-a", "UNKNOWN", 13_000);
+            await().atMost(Duration.ofSeconds(15)).until(() -> committed(admin) == bad + 1);
+            assertThat(dltEnd(admin)).isEqualTo(1);
+
+            long blocked = publish(FIRST, "bidder-a", "DIRECT", 13_000);
+            long following = publish(SECOND, "bidder-b", "AUTO_MAX", 15_000);
+            await().atMost(Duration.ofSeconds(20)).until(() -> !listener.isRunning() || dltEnd(admin) > 1);
+            assertThat(dltEnd(admin)).as("An unresolved bid must not be sent to the DLT").isEqualTo(1);
+            assertThat(fixture.stopped.await(5, TimeUnit.SECONDS)).isTrue();
+            assertThat(fixture.attempts.get()).isEqualTo(4);
+            assertThat(committed(admin)).isEqualTo(blocked);
+            assertThat(requestStatuses()).containsExactly("RECEIVED", "RECEIVED");
+            assertThat(ledgerRequests()).isEmpty();
+            assertThat(acceptanceVersions()).isEmpty();
+            assertThat(jdbc.queryForObject("select count(*) from consumer_event", Integer.class)).isZero();
+            assertThat(auctionVersion()).isEqualTo(1);
+            assertThat(redis.findByAuctionId(AUCTION)).get().extracting(AuctionRedisState::version).isEqualTo(2L);
+
+            jdbc.execute("alter table outbox_event drop constraint test_block_accepted");
+            listener.start();
+            await().atMost(Duration.ofSeconds(15)).until(() -> committed(admin) == following + 1);
+
+            assertThat(requestStatuses()).containsExactly("ACCEPTED", "ACCEPTED");
+            assertThat(ledgerRequests()).containsExactly(FIRST, SECOND);
+            assertThat(acceptanceVersions()).containsExactly(2, 3);
+            assertThat(jdbc.queryForList("select source_offset from consumer_event order by source_offset", Long.class))
+                    .containsExactly(blocked, following);
+            assertThat(auctionVersion()).isEqualTo(3);
+            var state = redis.findByAuctionId(AUCTION).orElseThrow();
+            assertThat(state.version()).isEqualTo(3);
+            assertThat(state.currentPrice()).isEqualTo(14_000);
+            assertThat(state.endsAt()).isEqualTo(DEADLINE.plusSeconds(300));
+            assertThat(jdbc.queryForObject("select current_price from auction where auction_id = ?", Long.class, AUCTION))
+                    .isEqualTo(state.currentPrice());
+            assertThat(jdbc.queryForObject("select ends_at from auction where auction_id = ?", Timestamp.class, AUCTION).toInstant())
+                    .isEqualTo(state.endsAt());
+            assertThat(dltEnd(admin)).isEqualTo(1);
+
+            var close = new JdbcAuctionCloseRepository(jdbc, Fixture.transaction(jdbc), new ObjectMapper(), UUID::randomUUID);
+            assertThat(close.closeExpired(DEADLINE, 1)).isZero();
+            assertThat(close.closeExpired(state.endsAt(), 1)).isEqualTo(1);
+            assertThat(jdbc.queryForMap("select outcome, winner_id, final_price from auction_result where auction_id = ?", AUCTION))
+                    .containsEntry("outcome", "SOLD").containsEntry("winner_id", "bidder-b").containsEntry("final_price", 14_000L);
+        }
+    }
+
+    private void seedAuction() {
+        UUID product = UUID.randomUUID();
+        jdbc.update("""
+                insert into product (product_id, seller_id, title, description, category_id, condition_grade, status, version, created_at, updated_at)
+                values (?, 'seller', 'Test item', 'Test auction for offset recovery', 'DIGITAL', 'GOOD', 'PUBLISHED', 1, ?, ?)
+                """, product, Timestamp.from(NOW), Timestamp.from(NOW));
+        jdbc.update("""
+                insert into auction (auction_id, product_id, seller_id, status, starting_price, current_price, starts_at, ends_at, version, created_at, updated_at)
+                values (?, ?, 'seller', 'ACTIVE', 12000, 12000, ?, ?, 1, ?, ?)
+                """, AUCTION, product, Timestamp.from(NOW.minusSeconds(600)), Timestamp.from(DEADLINE), Timestamp.from(NOW), Timestamp.from(NOW));
+        seedRequest(FIRST, "bidder-a", "DIRECT", 13_000);
+        seedRequest(SECOND, "bidder-b", "AUTO_MAX", 15_000);
+        redis.save(new AuctionRedisState(AUCTION, AuctionStatus.ACTIVE, 12_000, "", 12_000,
+                NOW.minusSeconds(600), DEADLINE, 1), Duration.ofHours(25));
+    }
+
+    private void seedRequest(UUID id, String bidder, String kind, long amount) {
+        jdbc.update("""
+                insert into bid_request (bid_request_id, auction_id, bidder_id, bid_kind, amount, status, requested_at, correlation_id)
+                values (?, ?, ?, ?, ?, 'RECEIVED', ?, 'offset-test')
+                """, id, AUCTION, bidder, kind, amount, Timestamp.from(NOW));
+    }
+
+    private long publish(UUID request, String bidder, String kind, long amount) throws Exception {
+        var json = """
+                {"eventId":"%s","eventType":"BidCommandRequested","schemaVersion":1,"occurredAt":"%s","correlationId":"offset-test",
+                 "payload":{"bidRequestId":"%s","auctionId":"%s","bidderId":"%s","bidKind":"%s","amount":%d,"requestedAt":"%s"}}
+                """.formatted(UUID.randomUUID(), NOW, request, AUCTION, bidder, kind, amount, NOW);
+        return kafka.send(COMMAND.topic(), 0, AUCTION.toString(), json).get(10, TimeUnit.SECONDS).getRecordMetadata().offset();
+    }
+
+    private List<String> requestStatuses() {
+        return jdbc.queryForList("select status from bid_request where auction_id = ? order by amount", String.class, AUCTION);
+    }
+
+    private List<UUID> ledgerRequests() {
+        return jdbc.queryForList("select bid_request_id from bid_ledger where auction_id = ? order by current_price", UUID.class, AUCTION);
+    }
+
+    private List<Integer> acceptanceVersions() {
+        return jdbc.queryForList("""
+                select (payload->>'auctionVersion')::int as version from outbox_event
+                 where aggregate_id = ? and event_type = 'BidAccepted' order by version
+                """, Integer.class, AUCTION);
+    }
+
+    private long auctionVersion() {
+        return jdbc.queryForObject("select version from auction where auction_id = ?", Long.class, AUCTION);
+    }
+
+    private static Admin admin() {
+        return Admin.create(Map.of("bootstrap.servers", KAFKA.getBootstrapServers()));
+    }
+
+    private static long committed(Admin admin) throws Exception {
+        var offset = admin.listConsumerGroupOffsets(GROUP).partitionsToOffsetAndMetadata().get(5, TimeUnit.SECONDS).get(COMMAND);
+        return offset == null ? -1 : offset.offset();
+    }
+
+    private static long dltEnd(Admin admin) throws Exception {
+        return admin.listOffsets(Map.of(DLT, OffsetSpec.latest())).all().get(5, TimeUnit.SECONDS).get(DLT).offset();
+    }
+
+    @Configuration(proxyBeanMethods = false)
+    @ImportAutoConfiguration(KafkaAutoConfiguration.class)
+    @Import(KafkaFailureConfiguration.class)
+    static class Fixture {
+        final CountDownLatch stopped = new CountDownLatch(1);
+        final AtomicInteger attempts = new AtomicInteger();
+
+        @EventListener
+        void onStopped(ConcurrentContainerStoppedEvent event) {
+            stopped.countDown();
+        }
+
+        @Bean Clock clock() { return Clock.fixed(NOW, ZoneOffset.UTC); }
+
+        @Bean JdbcTemplate jdbc() {
+            var source = new DriverManagerDataSource(POSTGRES.getJdbcUrl(), POSTGRES.getUsername(), POSTGRES.getPassword());
+            Flyway.configure().dataSource(source).locations("classpath:db/migration").load().migrate();
+            return new JdbcTemplate(source);
+        }
+
+        static TransactionTemplate transaction(JdbcTemplate jdbc) {
+            return new TransactionTemplate(new DataSourceTransactionManager(jdbc.getDataSource()));
+        }
+
+        @Bean LettuceConnectionFactory redisConnection() {
+            return new LettuceConnectionFactory(REDIS.getHost(), REDIS.getMappedPort(6379));
+        }
+
+        @Bean StringRedisTemplate redisTemplate(LettuceConnectionFactory connection) { return new StringRedisTemplate(connection); }
+        @Bean RedisAuctionStateRepository redisState(StringRedisTemplate redis) { return new RedisAuctionStateRepository(redis); }
+
+        @Bean DirectBidCommandKafkaListener settlement(JdbcTemplate jdbc, StringRedisTemplate redis, Clock clock) {
+            var transaction = transaction(jdbc);
+            var mapper = new ObjectMapper();
+            var direct = new RedisDirectBidProcessor(redis);
+            return new DirectBidCommandKafkaListener(mapper, command -> {
+                attempts.incrementAndGet();
+                return direct.execute(command);
+            }, new RedisAutoBidProcessor(redis), new JdbcBidLedgerRepository(jdbc, transaction, mapper, UUID::randomUUID),
+                    new JdbcAutoBidMaximumRepository(jdbc, clock), null,
+                    new TransactionalConsumerEventProcessor(new JdbcConsumerEventRepository(jdbc), transaction), clock);
+        }
+    }
+}
