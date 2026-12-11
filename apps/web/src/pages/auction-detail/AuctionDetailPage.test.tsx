@@ -4,6 +4,7 @@ import { ApiError, type ApiClient } from "../../shared/api/api-client";
 import { AuctionDetailPage } from "./AuctionDetailPage";
 
 const detail = { auctionId: "auction-1", title: "카메라", hasThumbnail: false, currentPrice: 21_000, endsAt: "2030-01-01T12:00:00Z", status: "ACTIVE" as const, auctionVersion: 2, outcome: null, finalPrice: null };
+const updated = { ...detail, currentPrice: 22_000, auctionVersion: 3 };
 const sold = { ...detail, status: "ENDED", outcome: "SOLD", finalPrice: 21_000 } as const;
 const outcomePath = "/api/v1/me/auctions/auction-1/outcome";
 const baseProps = { auctionId: detail.auctionId, apiBaseUrl: "http://api", wsBaseUrl: "ws://api" };
@@ -99,6 +100,90 @@ describe("AuctionDetailPage", () => {
     act(reloadFromSocket);
     expect(await screen.findByRole("alert")).toHaveTextContent("이전 조회 결과를 표시합니다.");
     expect(screen.getByText("남은 시간 5분")).toBeVisible();
+  });
+
+  it("loads only once for duplicate public versions while loading and after success", async () => {
+    let finish!: (value: typeof updated) => void;
+    const get = vi.fn().mockResolvedValueOnce(detail)
+      .mockReturnValueOnce(new Promise(resolve => { finish = resolve; })).mockResolvedValue(updated);
+    render(<AuctionDetailPage {...baseProps} localActorId="bidder-a" client={{ get, post: vi.fn() }} />);
+    await screen.findByText("21,000원");
+    get.mockClear();
+    const notify: (version: number) => void = subscribe.mock.calls[0]![3];
+
+    await act(async () => { notify(3); notify(3); });
+    expect(get).toHaveBeenCalledTimes(1);
+    await act(async () => { finish(updated); });
+    expect(screen.getByText("22,000원")).toBeVisible();
+    await act(async () => { notify(3); notify(2); });
+    expect(get).toHaveBeenCalledTimes(1);
+  });
+
+  it("starts a newer public refresh immediately and keeps it active when the older one fails late", async () => {
+    let failOlder!: (error: unknown) => void;
+    let finishNewer!: (value: typeof updated) => void;
+    const get = vi.fn().mockResolvedValueOnce(detail)
+      .mockReturnValueOnce(new Promise((_, reject) => { failOlder = reject; }))
+      .mockReturnValueOnce(new Promise(resolve => { finishNewer = resolve; })).mockResolvedValue(updated);
+    render(<AuctionDetailPage {...baseProps} localActorId="bidder-a" client={{ get, post: vi.fn() }} />);
+    await screen.findByText("21,000원");
+    const notify: (version: number) => void = subscribe.mock.calls[0]![3];
+
+    act(() => { notify(3); notify(4); });
+    expect(get).toHaveBeenCalledTimes(3);
+    await act(async () => { failOlder(new ApiError(503)); notify(3); });
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    act(() => { notify(4); });
+    expect(get).toHaveBeenCalledTimes(3);
+    await act(async () => { finishNewer({ ...updated, auctionVersion: 4, currentPrice: 23_000 }); });
+    expect(screen.getByText("23,000원")).toBeVisible();
+  });
+
+  it.each([
+    ["a failed GET", () => Promise.reject(new ApiError(503))],
+    ["a different auction", () => Promise.resolve({ ...updated, auctionId: "another-auction" })],
+    ["an older snapshot", () => Promise.resolve(detail)],
+  ] as const)("allows the same public version to retry after %s", async (_name, lookup) => {
+    const get = vi.fn().mockResolvedValueOnce(detail).mockImplementationOnce(lookup).mockResolvedValueOnce(updated);
+    render(<AuctionDetailPage {...baseProps} localActorId="bidder-a" client={{ get, post: vi.fn() }} />);
+    await screen.findByText("21,000원");
+    const notify: (version: number) => void = subscribe.mock.calls[0]![3];
+
+    await act(async () => { notify(3); });
+    expect(screen.getByText("21,000원")).toBeVisible();
+    await act(async () => { notify(3); });
+    expect(get).toHaveBeenCalledTimes(3);
+    expect(screen.getByText("22,000원")).toBeVisible();
+  });
+
+  it("still lets reconnect and the manual retry load a confirmed version", async () => {
+    const get = vi.fn().mockResolvedValueOnce(detail).mockResolvedValueOnce(updated)
+      .mockRejectedValueOnce(new ApiError(503)).mockResolvedValueOnce(updated);
+    render(<AuctionDetailPage {...baseProps} localActorId="bidder-a" client={{ get, post: vi.fn() }} />);
+    await screen.findByText("21,000원");
+    const refresh: (version?: number) => void = subscribe.mock.calls[0]![3];
+    await act(async () => { refresh(3); });
+    expect(screen.getByText("22,000원")).toBeVisible();
+
+    await act(async () => { refresh(); });
+    expect(screen.getByRole("alert")).toHaveTextContent("이전 조회 결과를 표시합니다.");
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "다시 조회" })); });
+    expect(get).toHaveBeenCalledTimes(4);
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("coalesces the pending version even when reconnect replaces its request", async () => {
+    let finishReconnect!: (value: typeof updated) => void;
+    const get = vi.fn().mockResolvedValueOnce(detail).mockReturnValueOnce(new Promise(() => {}))
+      .mockReturnValueOnce(new Promise(resolve => { finishReconnect = resolve; })).mockResolvedValue(updated);
+    render(<AuctionDetailPage {...baseProps} localActorId="bidder-a" client={{ get, post: vi.fn() }} />);
+    await screen.findByText("21,000원");
+    const refresh = subscribe.mock.calls[0]![3];
+
+    act(() => { refresh(3); refresh(); refresh(3); });
+    expect(get).toHaveBeenCalledTimes(3);
+    await act(async () => { finishReconnect(updated); });
+    expect(screen.getByText("22,000원")).toBeVisible();
   });
 
   it("renders ordered public photos and falls back for an individual missing photo", async () => {

@@ -17,7 +17,8 @@ export function parsePublicAuctionMessage(raw: string): PublicAuctionMessage | n
   try {
     const value = JSON.parse(raw) as Partial<PublicAuctionMessage>;
     return (value.type === "auction.updated" || value.type === "auction.ended")
-      && typeof value.auctionId === "string" && typeof value.auctionVersion === "number" ? value as PublicAuctionMessage : null;
+      && typeof value.auctionId === "string" && typeof value.auctionVersion === "number"
+      && Number.isSafeInteger(value.auctionVersion) && value.auctionVersion >= 0 ? value as PublicAuctionMessage : null;
   } catch { return null; }
 }
 
@@ -36,7 +37,7 @@ export function subscribeAuctionUpdates(
   wsBaseUrl: string,
   auctionId: string,
   credential: string | (() => string | undefined),
-  refreshSnapshot: () => void,
+  refreshSnapshot: (auctionVersion?: number) => void,
   onBidResult: (result: BidResultMessage) => void,
   onReconnecting?: (reconnecting: boolean) => void,
 ): () => void {
@@ -68,7 +69,9 @@ export function subscribeAuctionUpdates(
       if (stopped) return;
       if (!getToken()) return stop();
       client.subscribe(`/topic/auctions/${auctionId}`, (frame) => {
-        if (!stopped && getToken() && parsePublicAuctionMessage(frame.body)?.auctionId === auctionId) refreshSnapshot();
+        if (stopped || !getToken()) return;
+        const message = parsePublicAuctionMessage(frame.body);
+        if (message?.auctionId === auctionId) refreshSnapshot(message.auctionVersion);
       });
       client.subscribe("/user/queue/bid-results", (frame) => {
         if (stopped || !getToken()) return;

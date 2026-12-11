@@ -32,7 +32,7 @@ function AuctionDetailContent({ auctionId, apiBaseUrl, wsBaseUrl, client, localA
   const [bidResult, setBidResult] = useState<BidResultMessage>();
   const [reconnecting, setReconnecting] = useState(false);
   const [openingObservation, setOpeningObservation] = useState<number>();
-  const request = useRef(0);
+  const requests = useRef<{ confirmedVersion?: number; pending?: { version?: number } }>({});
   const defaultClient = useMemo(() => createApiClient(apiBaseUrl, fetch), [apiBaseUrl]);
   const resolvedClient = client ?? defaultClient;
   const protectedClient = useMemo(() => cognitoAccess ? createProtectedApiClient(apiBaseUrl, fetch, cognitoAccess)
@@ -40,34 +40,49 @@ function AuctionDetailContent({ auctionId, apiBaseUrl, wsBaseUrl, client, localA
   const credential = cognitoAccess?.token ?? localActorId;
   const actorId = cognitoAccess ? undefined : localActorId;
 
-  const load = useCallback(() => {
-    const sequence = ++request.current;
+  const refreshSnapshot = useCallback((version?: number) => {
+    const current = requests.current;
+    if (version !== undefined && version <= Math.max(current.confirmedVersion ?? -1, current.pending?.version ?? -1)) return;
+    // A forced refresh replaces an in-flight lookup without reopening duplicates for its version.
+    const pending = { version: version ?? current.pending?.version };
+    current.pending = pending;
+    const finish = () => {
+      if (requests.current.pending !== pending) return false;
+      current.pending = undefined;
+      return true;
+    };
+    const failed = (error?: unknown) => {
+      if (!finish()) return;
+      current.confirmedVersion = undefined;
+      dispatch(error instanceof ApiError && error.status === 404 ? { type: "NOT_FOUND" } : { type: "LOAD_FAILED" });
+    };
     resolvedClient.get<AuctionDetail>(`/api/v1/auctions/${encodeURIComponent(auctionId)}`)
       .then((detail) => {
-        if (request.current !== sequence) return;
-        dispatch(detail.auctionId === auctionId
-          ? { type: "SNAPSHOT_LOADED", detail, receivedAt: performance.now() } : { type: "LOAD_FAILED" });
+        if (detail.auctionId !== auctionId) return failed();
+        if (!finish()) return;
+        if (Number.isSafeInteger(detail.auctionVersion) && detail.auctionVersion >= 0) {
+          current.confirmedVersion = Math.max(current.confirmedVersion ?? -1, detail.auctionVersion);
+        }
+        dispatch({ type: "SNAPSHOT_LOADED", detail, receivedAt: performance.now() });
       })
-      .catch((error: unknown) => {
-        if (request.current !== sequence) return;
-        dispatch(error instanceof ApiError && error.status === 404 ? { type: "NOT_FOUND" } : { type: "LOAD_FAILED" });
-      });
+      .catch(failed);
   }, [auctionId, resolvedClient]);
+  const load = useCallback(() => refreshSnapshot(), [refreshSnapshot]);
 
   useEffect(() => {
     load();
     const refreshVisible = () => { if (document.visibilityState === "visible") load(); };
     document.addEventListener("visibilitychange", refreshVisible);
     return () => {
-      request.current += 1;
+      requests.current = {};
       document.removeEventListener("visibilitychange", refreshVisible);
     };
   }, [load]);
   useEffect(() => {
     setReconnecting(false);
     setBidResult(undefined);
-    if (credential) return subscribeAuctionUpdates(wsBaseUrl, auctionId, credential, load, setBidResult, setReconnecting);
-  }, [auctionId, load, credential, wsBaseUrl]);
+    if (credential) return subscribeAuctionUpdates(wsBaseUrl, auctionId, credential, refreshSnapshot, setBidResult, setReconnecting);
+  }, [auctionId, refreshSnapshot, credential, wsBaseUrl]);
 
   const opensAt = state.mode === "READY" ? scheduledOpeningAt(state.detail) : undefined;
   const anchor = state.mode === "READY" ? state.timeAnchor : undefined;
