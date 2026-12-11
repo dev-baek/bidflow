@@ -161,6 +161,7 @@ function SearchResults({ search, apiBaseUrl, client, restored, saveReturn }: {
               <div>
                 <h2 id="search-results-title">검색 결과</h2>
                 {hasItems && <p>표시 중 {items.length}건</p>}
+                {hasItems && <p>페이지를 넘기는 사이 가격이나 마감이 바뀔 수 있어요. 입찰 전 상세에서 확인하세요.</p>}
               </div>
               <div className="market-search__sort">
                 <Field id="search-sort" label="정렬">

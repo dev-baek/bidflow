@@ -158,7 +158,7 @@ Browser URL/Reducer
 |---|---|---|
 | Query 변환 | q·Filter·정렬이 올바른 DSL·Alias로 변환 | 빈 q, 최대 size, min=max, 모든 sort |
 | Filter 강제 | searchable·공개 상태 문서만 반환 | `searchable=false`, `ENDED`, `CANCELLED` 제외 |
-| Cursor | 다음 페이지에 중복·누락 없이 이어짐 | Filter 변경·위조·손상 Cursor는 400 |
+| Cursor | 색인이 그대로면 다음 페이지에 중복·누락 없이 이어짐. 변경 중인 색인은 [라이브 페이지 규칙](issue-010-live-search-pagination.md)을 따른다. | Filter 변경·위조·손상 Cursor는 400 |
 | 정렬 | 각 sort와 `productId` tie-breaker 일치 | 같은 가격·마감·점수에서 순서 안정 |
 | API 오류 | OpenSearch timeout은 503 코드 반환 | PostgreSQL fallback 호출 없음 |
 | UI Reducer·Query | 조건 직렬화/역직렬화, 입력 변경 시 Cursor 초기화, Loading/Results/Empty 전환 | 0·같은 최소/최대 허용, 음수·소수·최소/최대 역전·잘못된 UTC 날짜는 요청 금지. 이전 요청의 늦은 성공·실패 무시 |
