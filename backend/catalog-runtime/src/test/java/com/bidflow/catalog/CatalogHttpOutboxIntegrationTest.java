@@ -25,19 +25,23 @@ import java.util.Map;
 import java.util.Arrays;
 import java.util.Random;
 import java.util.UUID;
+import java.util.concurrent.Callable;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import javax.imageio.ImageIO;
 import org.apache.kafka.clients.admin.Admin;
 import org.apache.kafka.clients.admin.NewTopic;
+import org.apache.kafka.clients.admin.OffsetSpec;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.apache.kafka.clients.consumer.KafkaConsumer;
 import org.apache.kafka.common.serialization.StringDeserializer;
+import org.apache.kafka.common.TopicPartition;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.web.context.WebServerApplicationContext;
 import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.kafka.core.KafkaTemplate;
 import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.containers.wait.strategy.Wait;
@@ -253,6 +257,92 @@ class CatalogHttpOutboxIntegrationTest {
             request(app, "GET", path, null, null, null, 404);
             request(app, "GET", path + "/" + first, null, null, null, 404);
         }
+    }
+
+    @Test void retainsAValidCreationResultWhileCatalogStorageIsTemporarilyUnavailable() throws Exception {
+        String brokers = "127.0.0.1:" + KAFKA.getMappedPort(9092);
+        String topic = AuctionCreationEvent.RESULT_TOPIC;
+        String dlt = topic + ".DLT";
+        var partition = new TopicPartition(topic, 0);
+        try (var admin = Admin.create(Map.of("bootstrap.servers", brokers))) {
+            admin.createTopics(List.of(new NewTopic(topic, 1, (short) 1), new NewTopic(dlt, 1, (short) 1)))
+                    .all().get(10, TimeUnit.SECONDS);
+            try (var app = start(brokers, "local-catalog,catalog-creation")) {
+                var jdbc = app.getBean(JdbcTemplate.class);
+                var registration = UUID.randomUUID();
+                var product = UUID.randomUUID();
+                var auction = UUID.randomUUID();
+                jdbc.update("insert into catalog_product values (?,'seller','Camera','Test','DIGITAL','GOOD','UNPUBLISHED',now())", product);
+                jdbc.update("""
+                        insert into catalog_registration
+                        (seller_id,idempotency_key,payload_hash,registration_id,product_id,auction_id,state,accepted_at)
+                        values ('seller','held-result',?,?,?,?,'PENDING',now())
+                        """, "a".repeat(64), registration, product, auction);
+                jdbc.execute("create sequence test_catalog_result_attempt");
+                jdbc.execute("create table test_catalog_result_gate (blocked boolean not null)");
+                jdbc.update("insert into test_catalog_result_gate values (true)");
+                jdbc.execute("""
+                        create function test_block_catalog_result() returns trigger language plpgsql as $$
+                        begin
+                            if old.registration_id = '%s'::uuid then
+                                perform nextval('test_catalog_result_attempt');
+                                if (select blocked from test_catalog_result_gate) then
+                                    raise exception 'temporary catalog write conflict' using errcode = '40001';
+                                end if;
+                            end if;
+                            return new;
+                        end $$;
+                        """.formatted(registration));
+                jdbc.execute("""
+                        create trigger test_hold_catalog_result before update on catalog_registration
+                        for each row execute function test_block_catalog_result()
+                        """);
+                @SuppressWarnings("unchecked")
+                KafkaTemplate<Object, Object> producer = app.getBean(KafkaTemplate.class);
+                var result = Map.of("eventId", UUID.randomUUID(), "eventType", AuctionCreationEvent.CREATED, "schemaVersion", 1,
+                        "occurredAt", Instant.now().toString(), "correlationId", registration.toString(),
+                        "payload", Map.of("registrationId", registration, "auctionId", auction, "productId", product));
+                long offset = producer.send(topic, product.toString(), JSON.writeValueAsString(result))
+                        .get(10, TimeUnit.SECONDS).getRecordMetadata().offset();
+                awaitCondition(20, () ->
+                        jdbc.queryForObject("select last_value from test_catalog_result_attempt", Long.class) >= 4 || endOffset(admin, dlt) > 0);
+                assertThat(endOffset(admin, dlt)).as("valid result is still pending at its original offset").isZero();
+                assertThat(committedResult(admin, partition)).isLessThanOrEqualTo(offset);
+                assertThat(request(app, "GET", STATUS, "seller", "held-result", null, 200).path("state").asText()).isEqualTo("PENDING");
+
+                jdbc.update("update test_catalog_result_gate set blocked=false");
+                awaitCondition(12, () -> committedResult(admin, partition) == offset + 1);
+                var created = request(app, "GET", STATUS, "seller", "held-result", null, 200);
+                assertThat(created.path("state").asText()).isEqualTo("CREATED");
+                assertThat(created.path("auctionId").asText()).isEqualTo(auction.toString());
+                assertThat(jdbc.queryForObject("select status from catalog_product where product_id=?", String.class, product))
+                        .isEqualTo("PUBLISHED");
+                assertThat(endOffset(admin, dlt)).isZero();
+
+                producer.send(topic, product.toString(), "invalid result").get(10, TimeUnit.SECONDS);
+                awaitCondition(12, () -> endOffset(admin, dlt) == 1);
+            }
+        }
+    }
+
+    private static void awaitCondition(int seconds, Callable<Boolean> condition) throws Exception {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(seconds);
+        do {
+            if (condition.call()) return;
+            Thread.sleep(100);
+        } while (System.nanoTime() < deadline);
+        throw new AssertionError("Catalog result condition did not complete");
+    }
+
+    private static long endOffset(Admin admin, String topic) throws Exception {
+        var partition = new TopicPartition(topic, 0);
+        return admin.listOffsets(Map.of(partition, OffsetSpec.latest())).all().get(5, TimeUnit.SECONDS).get(partition).offset();
+    }
+
+    private static long committedResult(Admin admin, TopicPartition partition) throws Exception {
+        var offset = admin.listConsumerGroupOffsets("catalog-auction-result").partitionsToOffsetAndMetadata()
+                .get(5, TimeUnit.SECONDS).get(partition);
+        return offset == null ? -1 : offset.offset();
     }
 
     @Test void survivesUnavailableTopicAndRecoversReceiptAndOriginalEventAfterRestart() throws Exception {
