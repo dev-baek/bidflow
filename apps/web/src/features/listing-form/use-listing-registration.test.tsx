@@ -50,15 +50,15 @@ it("keeps the restored key when the seller corrects a rejected re-entry", async 
   const { result } = renderHook(() => useListingRegistration(api, "seller"));
   const flush = () => act(async () => { await vi.advanceTimersByTimeAsync(0); });
   await flush();
-  expect(result.current.canResume).toBe(true);
-  expect(result.current.canRetry).toBe(false);
+  expect(result.current.actions.canResume).toBe(true);
+  expect(result.current.actions.canRetry).toBe(false);
   act(() => result.current.resume());
   expect(request).toHaveBeenCalledTimes(1);
 
   act(() => result.current.start({ title: "camera" }));
   await flush();
   expect(result.current.view).toEqual({ phase: "EDITING", notice: "INVALID_INPUT" });
-  expect(result.current.continuing).toBe(true);
+  expect(result.current.actions.continuing).toBe(true);
 
   act(() => result.current.start({ title: "camera with corrected upload" }));
   await flush();
@@ -79,8 +79,8 @@ it("does not reopen editing or retransmission if an acknowledged receipt is temp
   await waitFor(() => expect(result.current.view).toEqual({ phase: "PENDING" }));
   act(() => result.current.check());
   await waitFor(() => expect(result.current.view).toEqual({ phase: "PENDING", notice: "NOT_FOUND" }));
-  expect(result.current.canRetry).toBe(false);
-  expect(result.current.canResume).toBe(false);
+  expect(result.current.actions.canRetry).toBe(false);
+  expect(result.current.actions.canResume).toBe(false);
   act(() => result.current.check());
   await waitFor(() => expect(result.current.view).toEqual({ phase: "CREATED", auctionId: id }));
   expect(request.mock.calls.map(([, init]) => init?.method)).toEqual(["POST", "GET", "GET"]);
