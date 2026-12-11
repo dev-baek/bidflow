@@ -240,6 +240,9 @@ function ListingCreateForm({ now = () => new Date(), apiBaseUrl = "", localActor
         <div className="listing-create-actions">
           {view.notice === "STORAGE" && <StatusMessage kind="error">등록 키를 저장할 수 없어요. 브라우저 저장 설정을 확인하고 다시 열어주세요.</StatusMessage>}
           {view.notice === "INVALID_INPUT" && <StatusMessage kind="error">상품 정보와 사진을 확인하고 다시 등록하세요.</StatusMessage>}
+          {registration.continuing && <StatusMessage kind="warning">
+            같은 등록을 이어서 입력하고 있어요. 이전 요청이 먼저 접수되면 그 결과를 보여드려요.
+          </StatusMessage>}
           {registration.checkingStatus && (
             <>
               <StatusMessage kind={view.phase === "CONFLICT" || registration.delayed ? "warning" : "loading"}>{
@@ -249,6 +252,7 @@ function ListingCreateForm({ now = () => new Date(), apiBaseUrl = "", localActor
               {view.notice === "NOT_FOUND" && <p>아직 조회되지 않아요. 같은 등록의 상태를 다시 확인하세요.</p>}
               <Button variant="secondary" onClick={registration.check} disabled={registration.checking}>상태 다시 확인</Button>
               {registration.canRetry && <Button variant="secondary" onClick={registration.retry} disabled={registration.checking}>같은 요청 다시 보내기</Button>}
+              {registration.canResume && <Button variant="secondary" onClick={registration.resume} disabled={registration.checking}>같은 등록 이어서 입력</Button>}
             </>
           )}
           {view.phase === "REJECTED" && (

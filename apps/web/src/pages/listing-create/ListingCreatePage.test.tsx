@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ListingCreatePage } from "./ListingCreatePage";
@@ -198,6 +198,49 @@ describe("ListingCreatePage", () => {
       expect(new Headers(init?.headers).get("Idempotency-Key")).toBe(key);
     }
     expect(upload).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([false, true])("lets the seller re-enter after persistent 404 with the original key (late original: %s)", async (late) => {
+    let submissions = 0;
+    const request = vi.fn<typeof fetch>().mockImplementation(async (input, init) => {
+      if (String(input).endsWith("/uploads/presign"))
+        return Response.json({ uploadId: crypto.randomUUID(), uploadUrl: "https://storage.example.test/signed", requiredHeaders: {} });
+      if (init?.method === "GET") {
+        return late && submissions >= 2 ? Response.json({ ...receipt, auctionId, state: "CREATED" })
+          : new Response(null, { status: 404 });
+      }
+      if (++submissions === 1) throw new TypeError("no response");
+      return late ? Response.json({ code: "IDEMPOTENCY_KEY_PAYLOAD_MISMATCH" }, { status: 409 })
+        : Response.json({ ...receipt, auctionId, state: "CREATED" }, { status: 202 });
+    });
+    vi.stubGlobal("fetch", request);
+    const upload = vi.fn<typeof fetch>().mockResolvedValue(new Response(null, { status: 200 }));
+    const page = <MemoryRouter><ListingCreatePage apiBaseUrl="https://api.example.test"
+      localActorId="seller" upload={upload} now={() => new Date("2030-01-01T00:00:00Z")} /></MemoryRouter>;
+    const first = render(page);
+    await fillValidListing();
+    fireEvent.click(screen.getByRole("button", { name: "상품 등록" }));
+    await screen.findByText(/등록 결과를 아직 확인하지 못했어요/);
+    first.unmount();
+
+    render(page);
+    const continueButton = await screen.findByRole("button", { name: "같은 등록 이어서 입력" });
+    fireEvent.click(continueButton);
+    expect(submissions).toBe(1);
+    await fillValidListing();
+    fireEvent.change(screen.getByLabelText("상품 제목"), { target: { value: "다시 입력한 카메라" } });
+    fireEvent.click(screen.getByRole("button", { name: "상품 등록" }));
+    if (late) {
+      await screen.findByText(/이 등록 키와 이전 요청 내용이 달라요/);
+      await waitFor(() => expect(screen.getByRole("button", { name: "상태 다시 확인" })).toBeEnabled());
+      fireEvent.click(screen.getByRole("button", { name: "상태 다시 확인" }));
+    }
+    expect(await screen.findByRole("link", { name: "경매 상세 보기" })).toHaveAttribute("href", `/auctions/${auctionId}`);
+    const posts = request.mock.calls.filter(([path, init]) => String(path).endsWith("/listings") && init?.method === "POST");
+    expect(posts).toHaveLength(2);
+    expect(posts[1]?.[1]?.body).not.toBe(posts[0]?.[1]?.body);
+    expect(new Headers(posts[1]![1]?.headers).get("Idempotency-Key"))
+      .toBe(new Headers(posts[0]![1]?.headers).get("Idempotency-Key"));
   });
 });
 

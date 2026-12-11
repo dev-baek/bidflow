@@ -18,6 +18,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Function;
@@ -101,6 +102,32 @@ class CatalogReceiptIntegrationTest {
                 .accept(command("missing", "Camera C"), "alice", NOW, UUID::randomUUID))
                 .isInstanceOf(UploadNotReadyException.class);
         assertThat(jdbc.queryForObject("select count(*) from catalog_product", Integer.class)).isEqualTo(2);
+    }
+
+    @Test void concurrentDifferentEntriesOfTheSameKeyCannotCreateTwoAuctions() throws Exception {
+        var barrier = new CyclicBarrier(2);
+        var service = service(key -> {
+            try { barrier.await(5, TimeUnit.SECONDS); } catch (Exception e) { throw new AssertionError(e); }
+            return available(key);
+        });
+        try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
+            var attempts = List.of(
+                    pool.submit(() -> service.accept(command("same", "Original camera"), "alice", NOW, UUID::randomUUID)),
+                    pool.submit(() -> service.accept(command("same", "Re-entered camera"), "alice", NOW, UUID::randomUUID)));
+            int accepted = 0;
+            for (var attempt : attempts) {
+                try {
+                    var result = attempt.get(10, TimeUnit.SECONDS);
+                    assertThat(service.find("alice", "same")).contains(result.receipt());
+                    accepted++;
+                } catch (ExecutionException conflict) {
+                    assertThat(conflict.getCause()).isInstanceOf(IdempotencyConflictException.class);
+                }
+            }
+            assertThat(accepted).isEqualTo(1);
+        }
+        assertThat(jdbc.queryForObject("select count(*) from catalog_product", Integer.class)).isEqualTo(1);
+        assertThat(jdbc.queryForObject("select count(*) from catalog_creation_outbox", Integer.class)).isEqualTo(1);
     }
 
     @Test void rollsBackEverythingWhenCommandCannotBeStoredThenAllowsRetry() {
