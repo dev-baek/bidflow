@@ -71,11 +71,32 @@ it("signals socket loss and clears it after reconnect while refreshing the snaps
   expect(reconnecting).toHaveBeenCalledTimes(3);
 });
 
+it("passes the version of each matching public notification but not for a reconnect", () => {
+  clients.mockClear();
+  const refresh = vi.fn();
+  const stop = subscribeAuctionUpdates("ws://localhost:8080", "auction-1", "local-user", refresh, vi.fn());
+  const [client, config] = clients.mock.calls[0]!;
+  config.onConnect();
+  const [, receive] = client.subscribe.mock.calls[0];
+  const send = (payload: object) => receive({ body: JSON.stringify(payload) });
+  const update = { type: "auction.updated", auctionId: "auction-1", auctionVersion: 4 };
+  send({ ...update, eventId: "bid" });
+  send({ ...update, eventId: "extended" });
+  send({ ...update, auctionId: "another-auction" });
+  send({ ...update, type: "auction.ended", auctionVersion: 5 });
+  config.onConnect();
+  expect(refresh.mock.calls).toEqual([[4], [4], [5], []]);
+  stop();
+});
+
 describe("parsePublicAuctionMessage", () => {
   it("accepts only public auction update and end payloads", () => {
     expect(parsePublicAuctionMessage('{"type":"auction.updated","auctionId":"auction-1","auctionVersion":2}'))
       .toEqual({ type: "auction.updated", auctionId: "auction-1", auctionVersion: 2 });
     expect(parsePublicAuctionMessage('{"type":"bid.result","auctionId":"auction-1","auctionVersion":2}')).toBeNull();
+    for (const invalid of ["-1", "2.5", "1e400", "9007199254740992"]) {
+      expect(parsePublicAuctionMessage(`{"type":"auction.updated","auctionId":"auction-1","auctionVersion":${invalid}}`)).toBeNull();
+    }
   });
 
   it("accepts only a complete private bid result payload", () => {

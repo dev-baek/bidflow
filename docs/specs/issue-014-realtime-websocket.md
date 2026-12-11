@@ -40,6 +40,12 @@ Browser는 `bidRequestId`가 일치하는 `bid.result`만 해당 제출 상태�
 
 재조회 실패 시 이전 조회 결과임을 표시하고 다시 조회할 수 있게 한다. 늦게 도착한 이전 버전이나 같은 버전의 더 이른 마감·종료 상태 역행으로 기존 화면을 덮지 않는다.
 
+### 2.4 공개 알림이 겹칠 때 상세 조회 ([#14](https://github.com/dev-baek/bidflow/issues/14))
+
+- 공개 `auction.updated`·`auction.ended`는 경매 상세 REST 조회 신호다. 같은 경매의 같은 버전을 조회 중이거나 유효한 REST Snapshot으로 그 버전 이상을 확인했다면, 이벤트 ID가 달라도 새 조회를 시작하지 않는다. 이미 확인했거나 그보다 새 버전을 조회 중인 경우 더 오래된 공개 알림도 추가 조회를 만들지 않는다.
+- 아직 확인하지 못한 더 새 버전은 진행 중인 조회가 있어도 기존처럼 즉시 조회한다. 실패·다른 경매 응답은 버전을 확인한 것으로 기록하지 않으며, REST가 알림보다 낮은 버전을 반환한 경우도 그 알림 버전은 확인되지 않았다. 같은 버전의 다음 공개 알림으로 다시 조회할 수 있다. 이전 요청의 늦은 완료는 최신 요청의 상태를 바꾸지 않는다.
+- 최초 진입, 재연결, 탭 복귀와 수동 새로고침은 버전 조건 없이 조회한다. 개인 입찰 결과와 서버의 메시지·저장 계약은 그대로다.
+
 ## 3. D. Browser 계약과 메시지 모델
 
 ### 3.1 연결·구독
@@ -134,10 +140,10 @@ Kafka bid-event
 |---|---|---|---|
 | `BidAccepted` | `auction.updated` | 요청자에게 `bid.result(ACCEPTED)` | DB Snapshot으로 현재가·종료 시각·버전 구성 |
 | `BidRejected` | 없음 | 요청자에게 `bid.result(REJECTED)` | 원장 결과와 DB Snapshot으로 구성 |
-| `AuctionExtended` | `auction.updated` | 없음 | 같은 version의 중복은 eventId로 제거 |
+| `AuctionExtended` | `auction.updated` | 없음 | 같은 경매 버전의 공개 상세 조회는 §2.4에 따라 합침 |
 | `AuctionEnded` | `auction.ended` | 없음 | 종료 Snapshot 전송 |
 
-`BidAccepted`와 `AuctionExtended`는 같은 경매 버전을 가질 수 있다. Projection은 각 Kafka event를 독립적으로 처리하되, Browser는 `eventId` 중복 제거와 `auctionVersion` 단조 적용으로 최종 Snapshot에 수렴한다. Projection이 이전 버전 event를 받으면 현재 DB Snapshot의 더 큰 버전을 전송할 수 있으며, Browser는 이를 그대로 적용한다.
+`BidAccepted`와 `AuctionExtended`는 서로 다른 이벤트 ID로 같은 경매 버전을 전달할 수 있다. Projection은 각 Kafka event를 독립적으로 처리하고, Browser는 공개 상세 조회를 버전으로 합치되 REST Snapshot의 단조 적용은 유지한다. Projection이 이전 버전 event를 받으면 현재 DB Snapshot의 더 큰 버전을 전송할 수 있다.
 
 Redis Pub/Sub 메시지를 받지 못한 인스턴스 또는 연결이 끊긴 Browser는 저장된 offset이나 Redis 재생을 시도하지 않는다. 재연결한 Browser의 REST Snapshot이 복구 기준이다.
 
@@ -159,3 +165,9 @@ Redis Pub/Sub 메시지를 받지 못한 인스턴스 또는 연결이 끊긴 Br
 - [x] `auctionVersion`·event ID·REST Snapshot으로 중복·순서 역전·유실을 보정하는 방식을 정의했다.
 - [x] Redis Pub/Sub과 PostgreSQL 원장의 책임 경계를 정의했다.
 - [x] 다음 구현 Issue의 정상·보안·장애 검증 기준을 정의했다.
+
+### 공개 상세 조회 중복 제거의 완료 기준
+
+1. 같은 버전의 알림 두 건을 연달아 받고 첫 응답을 지연시켜도 공개 알림이 만든 상세 GET은 1건이다. 성공한 뒤 재전달되어도 추가 GET이 없다. 같은 입력으로 변경 전후 요청 횟수를 검증한다.
+2. 새 버전은 즉시 GET을 시작한다. 늦은 기존 요청이 새 요청의 중복 제거를 풀지 않는다. 조회 실패 또는 알림보다 낮은 Snapshot 뒤에는 동일 버전 알림이 다시 GET을 시작한다.
+3. 재연결·탭 복귀·수동 조회와 개인 입찰 결과가 그대로 동작하는지 기존 및 추가 회귀 테스트로 확인한다. AWS와 #19의 부하 실험은 실행하지 않는다.
