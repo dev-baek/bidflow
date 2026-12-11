@@ -37,7 +37,8 @@ it.each(["live close", "editing when close", "reload after close"])("keeps the i
   await screen.findByLabelText("입찰 금액");
   submitBid();
   await screen.findByText(/요청 번호/);
-  expect(Object.values(sessionStorage).join(" ")).not.toMatch(/13000|DIRECT/);
+  expect(JSON.parse(sessionStorage.getItem(sessionStorage.key(0)!)!))
+    .toEqual({ key: post.mock.calls[0]![2]["Idempotency-Key"], bidRequestId: receiptId });
   snapshot = ended;
   if (order === "reload after close") { first.unmount(); render(page()); }
   else {
