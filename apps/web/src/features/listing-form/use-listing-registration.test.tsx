@@ -1,4 +1,4 @@
-import { act, cleanup, renderHook } from "@testing-library/react";
+import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { readRegistration, registrationSlot, sameReceipt } from "./registration-receipt";
 import { useListingRegistration } from "./use-listing-registration";
@@ -88,4 +88,48 @@ it("aborts one in-flight lookup on exit and ignores its late result for another 
   expect(other.result.current.view.phase).toBe("EDITING");
   expect(request).toHaveBeenCalledTimes(1);
   expect(sessionStorage.getItem(registrationSlot(api, "seller"))).toBe(id);
+});
+
+it("recovers the same Cognito receipt after a lost response without resubmitting or sharing keys", async () => {
+  vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+  const request = vi.fn<typeof fetch>()
+    .mockRejectedValueOnce(new Error("response lost"))
+    .mockResolvedValueOnce(Response.json({ ...pending, state: "CREATED", auctionId: id }));
+  vi.stubGlobal("fetch", request);
+  const owner = "11111111-1111-4111-8111-111111111111";
+  const other = "22222222-2222-4222-8222-222222222222";
+  const access = (sub: string, iss = "https://issuer.example.test/pool", suffix = "sig") => ({
+    token: () => "header." + btoa(JSON.stringify({ sub, iss })).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "") + "." + suffix,
+    unauthorized: vi.fn(),
+  });
+  const original = renderHook(() => useListingRegistration(api, undefined, access(owner)));
+  act(() => original.result.current.start({ title: "camera" }));
+  await waitFor(() => expect(original.result.current.view.phase).toBe("UNKNOWN"));
+  const key = new Headers(request.mock.calls[0]![1]?.headers).get("Idempotency-Key");
+  expect(key).toBeTruthy();
+  expect(sessionStorage.length).toBe(1);
+  expect(sessionStorage.getItem(sessionStorage.key(0)!)).toBe(key);
+  original.unmount();
+
+  for (const [address, credential] of [
+    [api, access(other)], [api, access(owner, "https://another.example.test/pool")],
+    ["https://another-api.example.test", access(owner)],
+  ] as const) {
+    const foreign = renderHook(() => useListingRegistration(address, undefined, credential));
+    expect(foreign.result.current.view.phase).toBe("EDITING");
+    foreign.unmount();
+  }
+  expect(request).toHaveBeenCalledTimes(1);
+
+  const replacement = access(owner, undefined, "replacement");
+  const restored = renderHook(() => useListingRegistration(api, undefined, replacement));
+  await waitFor(() => expect(restored.result.current.view).toEqual({ phase: "CREATED", auctionId: id }));
+  expect(request).toHaveBeenCalledTimes(2);
+  const [url, init] = request.mock.calls[1]!;
+  expect(url).toBe(api + "/api/v1/me/listing-registration");
+  expect(init?.method).toBe("GET");
+  const headers = new Headers(init?.headers);
+  expect(headers.get("Idempotency-Key")).toBe(key);
+  expect(headers.get("Authorization")).toBe("Bearer " + replacement.token());
+  expect(headers.has("X-Actor-Id")).toBe(false);
 });
