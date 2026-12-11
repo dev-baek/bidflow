@@ -28,6 +28,7 @@ import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.stream.Stream;
 import org.apache.kafka.clients.admin.Admin;
 import org.apache.kafka.clients.admin.NewTopic;
 import org.apache.kafka.clients.admin.OffsetSpec;
@@ -37,7 +38,8 @@ import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.ImportAutoConfiguration;
 import org.springframework.boot.autoconfigure.kafka.KafkaAutoConfiguration;
@@ -78,6 +80,7 @@ class BidSettlementOffsetIntegrationTest {
     private static final UUID AUCTION = UUID.randomUUID();
     private static final UUID FIRST = UUID.randomUUID();
     private static final UUID SECOND = UUID.randomUUID();
+    private static final String RETRY_BIDDER = "retry-bidder";
 
     @Autowired JdbcTemplate jdbc;
     @Autowired RedisAuctionStateRepository redis;
@@ -154,18 +157,40 @@ class BidSettlementOffsetIntegrationTest {
         }
     }
 
-    @ParameterizedTest
-    @CsvSource({"DIRECT,false,0", "DIRECT,true,0", "DIRECT,false,1", "DIRECT,true,1",
-            "AUTO_MAX,false,-300", "AUTO_MAX,true,-300", "AUTO_MAX,false,-299", "AUTO_MAX,true,-299"})
-    void reevaluatesAnUncommittedBidUsingTheCurrentClockWhetherOrNotRedisSurvived(String kind, boolean lost, long secondsFromEnd) {
+    private static Stream<Arguments> bidRetryCases() {
+        var ended = new RetryExpectation("REJECTED", "AUCTION_ENDED", 0, 12_000L, 1L, null,
+                List.of("BidRejected"), "UNSOLD", null);
+        var accepted = new RetryExpectation("ACCEPTED", null, 0, 13_000L, 2L, RETRY_BIDDER,
+                List.of("BidAccepted"), "SOLD", 13_000L);
+        var extended = new RetryExpectation("ACCEPTED", null, 300, 13_000L, 2L, RETRY_BIDDER,
+                List.of("BidAccepted", "AuctionExtended"), "SOLD", 13_000L);
+        return Stream.of(
+                Arguments.of("DIRECT", false, -1L, 0L, ended),
+                Arguments.of("DIRECT", true, -1L, 0L, ended),
+                Arguments.of("DIRECT", false, -1L, 1L, ended),
+                Arguments.of("DIRECT", true, -1L, 1L, ended),
+                Arguments.of("AUTO_MAX", false, -301L, -300L, accepted),
+                Arguments.of("AUTO_MAX", true, -301L, -300L, accepted),
+                Arguments.of("AUTO_MAX", false, -301L, -299L, extended),
+                Arguments.of("AUTO_MAX", true, -301L, -299L, extended));
+    }
+
+    private record RetryExpectation(String decision, String rejectionReason, long extensionSeconds,
+                                    long currentPrice, long version, String winnerId, List<String> outboxEvents,
+                                    String closeOutcome, Long finalPrice) {}
+
+    @ParameterizedTest(name = "{0}, Redis lost={1}, retry at deadline {3}s")
+    @MethodSource("bidRetryCases")
+    void reevaluatesAnUncommittedBidUsingTheCurrentClockWhetherOrNotRedisSurvived(
+            String kind, boolean redisLost, long firstSecondsFromEnd, long retrySecondsFromEnd, RetryExpectation expected) {
         var auction = UUID.randomUUID();
         var request = UUID.randomUUID();
-        var firstTime = secondsFromEnd >= 0 ? DEADLINE.minusSeconds(1) : DEADLINE.minusSeconds(301);
-        var retryTime = DEADLINE.plusSeconds(secondsFromEnd);
+        var firstTime = DEADLINE.plusSeconds(firstSecondsFromEnd);
+        var retryTime = DEADLINE.plusSeconds(retrySecondsFromEnd);
         seedAuction(auction);
-        seedRequest(auction, request, "retry-bidder", kind, 13_000);
+        seedRequest(auction, request, RETRY_BIDDER, kind, 13_000);
         var cleaner = new RedisAuctionActiveStateCleaner(redisTemplate);
-        var record = new ConsumerRecord<>(COMMAND.topic(), 1, 0L, auction.toString(), event(request, auction, "retry-bidder", kind, 13_000));
+        var record = new ConsumerRecord<>(COMMAND.topic(), 1, 0L, auction.toString(), event(request, auction, RETRY_BIDDER, kind, 13_000));
 
         jdbc.execute("alter table outbox_event add constraint test_fail_bid_retry check (event_type <> 'BidAccepted') not valid");
         try {
@@ -176,31 +201,29 @@ class BidSettlementOffsetIntegrationTest {
             jdbc.execute("alter table outbox_event drop constraint test_fail_bid_retry");
         }
         assertThat(jdbc.queryForObject("select status from bid_request where bid_request_id = ?", String.class, request)).isEqualTo("RECEIVED");
-        if (lost) cleaner.clear(auction);
+        if (redisLost) cleaner.clear(auction);
 
         var retry = settlementAt(retryTime);
         retry.consume(record);
         settlementAt(retryTime.plusSeconds(1)).consume(record);
 
-        boolean accepted = secondsFromEnd < 0;
-        var expectedEnd = secondsFromEnd == -299 ? DEADLINE.plusSeconds(300) : DEADLINE;
+        var expectedEnd = DEADLINE.plusSeconds(expected.extensionSeconds());
         assertThat(jdbc.queryForList("select decision, rejection_reason from bid_ledger where bid_request_id = ?", request))
                 .singleElement().satisfies(row -> {
-                    assertThat(row.get("decision")).isEqualTo(accepted ? "ACCEPTED" : "REJECTED");
-                    assertThat(row.get("rejection_reason")).isEqualTo(accepted ? null : "AUCTION_ENDED");
+                    assertThat(row.get("decision")).isEqualTo(expected.decision());
+                    assertThat(row.get("rejection_reason")).isEqualTo(expected.rejectionReason());
                 });
         assertThat(jdbc.queryForMap("select current_price, version, ends_at, current_winner_id from auction where auction_id = ?", auction))
-                .containsEntry("current_price", accepted ? 13_000L : 12_000L).containsEntry("version", accepted ? 2L : 1L)
-                .containsEntry("ends_at", Timestamp.from(expectedEnd)).containsEntry("current_winner_id", accepted ? "retry-bidder" : null);
+                .containsEntry("current_price", expected.currentPrice()).containsEntry("version", expected.version())
+                .containsEntry("ends_at", Timestamp.from(expectedEnd)).containsEntry("current_winner_id", expected.winnerId());
         assertThat(jdbc.queryForList("select event_type from outbox_event where aggregate_id = ? and topic = 'bid-event'", String.class, auction))
-                .containsExactlyInAnyOrder(secondsFromEnd == -299 ? new String[]{"BidAccepted", "AuctionExtended"}
-                        : new String[]{accepted ? "BidAccepted" : "BidRejected"});
-        if (!accepted) assertThat(redis.findByAuctionId(auction)).isEmpty();
+                .containsExactlyInAnyOrderElementsOf(expected.outboxEvents());
+        if ("REJECTED".equals(expected.decision())) assertThat(redis.findByAuctionId(auction)).isEmpty();
         var closer = new JdbcAuctionCloseRepository(jdbc, Fixture.transaction(jdbc), new ObjectMapper(), UUID::randomUUID);
         closer.closeExpired(expectedEnd, 10);
         assertThat(jdbc.queryForMap("select outcome, winner_id, final_price from auction_result where auction_id = ?", auction))
-                .containsEntry("outcome", accepted ? "SOLD" : "UNSOLD")
-                .containsEntry("winner_id", accepted ? "retry-bidder" : null).containsEntry("final_price", accepted ? 13_000L : null);
+                .containsEntry("outcome", expected.closeOutcome())
+                .containsEntry("winner_id", expected.winnerId()).containsEntry("final_price", expected.finalPrice());
     }
 
     private DirectBidCommandKafkaListener settlementAt(Instant now) {
