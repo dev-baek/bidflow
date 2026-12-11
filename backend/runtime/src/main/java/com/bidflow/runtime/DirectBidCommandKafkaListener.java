@@ -8,12 +8,14 @@ import com.bidflow.application.bid.AutoBidMaximumRepository;
 import com.bidflow.application.bid.AuctionRecoveryResult;
 import com.bidflow.application.bid.AuctionStateRecoveryService;
 import com.bidflow.application.bid.AutoBidProcessor;
+import com.bidflow.application.bid.BidKind;
 import com.bidflow.application.bid.DirectBidCommand;
 import com.bidflow.application.bid.DirectBidProcessor;
 import com.bidflow.application.bid.DirectBidResult;
 import com.bidflow.application.bid.DirectBidResultCode;
 import com.bidflow.application.consumer.ConsumerEvent;
 import com.bidflow.application.consumer.ConsumerEventProcessor;
+import com.bidflow.domain.bid.WonAmount;
 import com.bidflow.event.EventEnvelope;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.time.Clock;
@@ -63,6 +65,8 @@ class DirectBidCommandKafkaListener {
             Instant now = Instant.now(clock);
             events.processIfFirst(new ConsumerEvent("bid-settlement", payload.eventId(), record.topic(), record.partition(), record.offset(), now),
                     () -> settle(payload, now));
+        } catch (RuntimeException failure) {
+            throw new SettlementFailure(failure);
         }
     }
 
@@ -73,7 +77,7 @@ class DirectBidCommandKafkaListener {
                 payload.bidRequestId(), payload.auctionId(), payload.bidderId(), payload.amount(), result, now, payload.correlationId()));
         if (settled.isEmpty()) return;
         DirectBidResultCode decision = settled.orElseThrow();
-        if ("AUTO_MAX".equals(payload.bidKind()) && decision == DirectBidResultCode.ACCEPTED) {
+        if (payload.bidKind() == BidKind.AUTO_MAX && decision == DirectBidResultCode.ACCEPTED) {
             automaticMaxima.save(new AutoBidMaximum(payload.auctionId(), payload.bidderId(), payload.amount()));
         }
         try (LogContext.Scope ignored = LogContext.fields(Map.of("event", "bid.settled", "bidRequestId", payload.bidRequestId().toString(),
@@ -97,11 +101,10 @@ class DirectBidCommandKafkaListener {
 
     private DirectBidResult execute(BidCommandPayload payload, Instant now) {
         return switch (payload.bidKind()) {
-            case "DIRECT" -> directBidProcessor.execute(new DirectBidCommand(
+            case DIRECT -> directBidProcessor.execute(new DirectBidCommand(
                     payload.bidRequestId(), payload.auctionId(), payload.bidderId(), payload.amount(), now));
-            case "AUTO_MAX" -> autoBidProcessor.execute(new AutoBidCommand(
+            case AUTO_MAX -> autoBidProcessor.execute(new AutoBidCommand(
                     payload.bidRequestId(), payload.auctionId(), payload.bidderId(), payload.amount(), now));
-            default -> throw new IllegalArgumentException("unsupported bid kind");
         };
     }
 
@@ -112,13 +115,15 @@ class DirectBidCommandKafkaListener {
                 throw new IllegalArgumentException("unexpected bid command event");
             }
             Map<String, Object> payload = envelope.payload();
+            String bidderId = required(payload, "bidderId");
+            if (bidderId.isBlank()) throw new IllegalArgumentException("bidderId must not be blank");
             return new BidCommandPayload(
                     envelope.eventId(),
                     UUID.fromString(required(payload, "bidRequestId")),
                     UUID.fromString(required(payload, "auctionId")),
-                    required(payload, "bidderId"),
-                    required(payload, "bidKind"),
-                    Long.parseLong(required(payload, "amount")),
+                    bidderId,
+                    BidKind.valueOf(required(payload, "bidKind")),
+                    WonAmount.require(Long.parseLong(required(payload, "amount"))),
                     envelope.correlationId());
         } catch (Exception exception) {
             throw new IllegalArgumentException("invalid bid command event", exception);
@@ -131,6 +136,12 @@ class DirectBidCommandKafkaListener {
         return value.toString();
     }
 
-    private record BidCommandPayload(UUID eventId, UUID bidRequestId, UUID auctionId, String bidderId, String bidKind, long amount, String correlationId) {
+    private record BidCommandPayload(UUID eventId, UUID bidRequestId, UUID auctionId, String bidderId, BidKind bidKind, long amount, String correlationId) {
+    }
+
+    static final class SettlementFailure extends RuntimeException {
+        SettlementFailure(RuntimeException cause) {
+            super("bid settlement did not complete", cause);
+        }
     }
 }
