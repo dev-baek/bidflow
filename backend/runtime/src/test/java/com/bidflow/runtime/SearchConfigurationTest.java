@@ -8,6 +8,7 @@ import com.bidflow.application.search.SearchIndexingService;
 import com.bidflow.searchquery.ProductSearchReader;
 import com.bidflow.searchquery.web.SearchController;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import java.time.Clock;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.ConfigDataApplicationContextInitializer;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
@@ -18,6 +19,7 @@ class SearchConfigurationTest {
             .withPropertyValues("spring.config.location=classpath:/")
             .withInitializer(new ConfigDataApplicationContextInitializer())
             .withUserConfiguration(SearchConfiguration.class)
+            .withBean(Clock.class, Clock::systemUTC)
             .withBean(JdbcTemplate.class, () -> mock(JdbcTemplate.class))
             .withBean(ObjectMapper.class, ObjectMapper::new);
 

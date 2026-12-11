@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { ApiError, createApiClient, createProtectedApiClient, joinApiUrl, type AccessTokenSource, type ApiClient } from "../../shared/api/api-client";
-import { auctionDetailReducer, createAuctionDetailState, estimatedServerTime, type AuctionDetail, type AuctionTimeAnchor } from "../../features/auction-detail/auction-detail-state";
+import { auctionDetailReducer, createAuctionDetailState, estimatedServerTime, scheduledOpeningAt, type AuctionDetail, type AuctionTimeAnchor } from "../../features/auction-detail/auction-detail-state";
 import { BidRequestForm } from "./BidRequestForm";
 import { PrivateAuctionOutcome } from "./PrivateAuctionOutcome";
 import { subscribeAuctionUpdates, type BidResultMessage } from "../../features/auction-realtime/auction-realtime-client";
@@ -10,6 +10,7 @@ import { Button } from "../../shared/ui/Button";
 import { PageLayout } from "../../shared/ui/PageLayout";
 import { remainingTime } from "../../shared/auction-time";
 import { exceedsBidCeiling } from "../../shared/won-amount";
+import { bidReceiptSlot } from "../../features/bid-request/bid-receipt";
 
 export type AuctionDetailPageProps = Readonly<{ auctionId: string; apiBaseUrl: string; wsBaseUrl: string; client?: ApiClient; localActorId?: string; cognitoAccess?: AccessTokenSource }>;
 
@@ -30,6 +31,7 @@ function AuctionDetailContent({ auctionId, apiBaseUrl, wsBaseUrl, client, localA
   const [state, dispatch] = useReducer(auctionDetailReducer, undefined, createAuctionDetailState);
   const [bidResult, setBidResult] = useState<BidResultMessage>();
   const [reconnecting, setReconnecting] = useState(false);
+  const [openingObservation, setOpeningObservation] = useState<number>();
   const request = useRef(0);
   const defaultClient = useMemo(() => createApiClient(apiBaseUrl, fetch), [apiBaseUrl]);
   const resolvedClient = client ?? defaultClient;
@@ -67,6 +69,17 @@ function AuctionDetailContent({ auctionId, apiBaseUrl, wsBaseUrl, client, localA
     if (credential) return subscribeAuctionUpdates(wsBaseUrl, auctionId, credential, load, setBidResult, setReconnecting);
   }, [auctionId, load, credential, wsBaseUrl]);
 
+  const opensAt = state.mode === "READY" ? scheduledOpeningAt(state.detail) : undefined;
+  const anchor = state.mode === "READY" ? state.timeAnchor : undefined;
+  const hasOpened = anchor !== undefined && opensAt !== undefined
+    && estimatedServerTime(anchor, openingObservation ?? anchor.receivedAt) >= opensAt;
+  useEffect(() => {
+    if (hasOpened || !anchor || opensAt === undefined) return;
+    const delay = Math.max(0, opensAt - estimatedServerTime(anchor, performance.now()));
+    const timer = window.setTimeout(() => setOpeningObservation(performance.now()), Math.min(2_147_483_647, Math.ceil(delay)));
+    return () => window.clearTimeout(timer);
+  }, [anchor, hasOpened, opensAt, openingObservation]);
+
   if (state.mode !== "READY") return <PageLayout width="form">
     {state.mode === "LOADING" && <StatusMessage kind="loading">경매 정보를 불러오는 중입니다.</StatusMessage>}
     {state.mode === "NOT_FOUND" && <section className="auction-detail-message">
@@ -80,7 +93,11 @@ function AuctionDetailContent({ auctionId, apiBaseUrl, wsBaseUrl, client, localA
   </PageLayout>;
 
   const { detail } = state;
-  const status = auctionStatus[detail.status];
+  const closed = detail.status === "ENDED" || detail.status === "CANCELLED";
+  const beforeStart = detail.status === "SCHEDULED" && !hasOpened;
+  const receiptSlot = bidReceiptSlot(apiBaseUrl, auctionId, actorId, cognitoAccess?.token());
+  const displayedStatus = hasOpened ? "ACTIVE" : detail.status;
+  const status = auctionStatus[displayedStatus];
   const outcome = detail.outcome === "SOLD" && detail.finalPrice !== null
     ? `낙찰 · ${detail.finalPrice.toLocaleString("ko-KR")}원`
     : detail.outcome === "UNSOLD" ? "유찰" : "경매 결과를 확인 중입니다.";
@@ -93,7 +110,7 @@ function AuctionDetailContent({ auctionId, apiBaseUrl, wsBaseUrl, client, localA
       <section className="auction-detail__trade" aria-label="경매 정보">
         <dl className="auction-summary">
           <div><dt>현재가</dt><dd className="auction-detail__price">{detail.currentPrice.toLocaleString("ko-KR")}원</dd></div>
-          <div className="auction-summary__status"><dt>경매 상태</dt><dd data-auction-status={detail.status}><Badge tone={status?.tone}>{status?.text ?? "상태 확인 불가"}</Badge></dd></div>
+          <div className="auction-summary__status"><dt>경매 상태</dt><dd data-auction-status={displayedStatus}><Badge tone={status?.tone}>{status?.text ?? "상태 확인 불가"}</Badge></dd></div>
           <div className="auction-summary__deadline"><dt>마감 시각</dt><dd>
             <AuctionDeadline endsAt={detail.endsAt} anchor={state.timeAnchor}
               showRemaining={detail.status === "ACTIVE" || detail.status === "SCHEDULED"} onRefresh={load} />
@@ -105,18 +122,20 @@ function AuctionDetailContent({ auctionId, apiBaseUrl, wsBaseUrl, client, localA
           <Button variant="secondary" onClick={load}>다시 조회</Button>
         </div>}
         <div className="auction-detail__actions">
-          {detail.status !== "ENDED" && detail.status !== "CANCELLED" && exceedsBidCeiling(detail.currentPrice) &&
+          {beforeStart && <StatusMessage kind="empty">{opensAt === undefined ? "시작 시각을 확인한 뒤 입찰할 수 있어요."
+            : `${deadlineFormat.format(opensAt)} UTC부터 입찰할 수 있어요.`}</StatusMessage>}
+          {!closed && !beforeStart && exceedsBidCeiling(detail.currentPrice) &&
             <StatusMessage kind="warning">최대 금액 범위 안에서 더 이상 입찰할 수 없어요.</StatusMessage>}
-          {detail.status === "ENDED" || detail.status === "CANCELLED" ?
+          {closed &&
             <section className="auction-result" aria-labelledby="public-auction-result-title">
               <h2 id="public-auction-result-title">공개 경매 결과</h2>
               <StatusMessage kind={detail.status === "CANCELLED" ? "warning" : detail.outcome === "SOLD" ? "success" : "empty"}>
                 {detail.status === "CANCELLED" ? "취소된 경매입니다." : outcome}
               </StatusMessage>
-            </section>
-            : credential ? <BidRequestForm key={actorId} auctionId={auctionId} actorId={actorId} client={protectedClient}
-              settlement={bidResult} bidUnavailable={exceedsBidCeiling(detail.currentPrice)} reconnecting={reconnecting} />
-            : <a className="ui-button ui-button--primary ui-button--md" href="/login">로그인하고 입찰하기</a>}
+            </section>}
+          {credential ? <BidRequestForm key={receiptSlot ?? actorId} auctionId={auctionId} actorId={actorId} client={protectedClient}
+            receiptSlot={receiptSlot} readOnly={closed || beforeStart} settlement={bidResult} bidUnavailable={exceedsBidCeiling(detail.currentPrice)} reconnecting={reconnecting} />
+            : !closed && !beforeStart && <a className="ui-button ui-button--primary ui-button--md" href="/login">로그인하고 입찰하기</a>}
         </div>
         {credential && detail.status === "ENDED" && detail.outcome === "SOLD" &&
           <PrivateAuctionOutcome key={actorId} auctionId={auctionId} actorId={actorId} client={protectedClient} />}

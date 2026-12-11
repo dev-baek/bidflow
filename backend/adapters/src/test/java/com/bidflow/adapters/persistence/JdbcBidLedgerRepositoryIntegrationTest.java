@@ -71,6 +71,20 @@ class JdbcBidLedgerRepositoryIntegrationTest {
     }
 
     @Test
+    void recoversAnUnknownReceiptByKeyWithoutConfusingAuctionsOrBidders() {
+        var auction = fixture(1L).auctionId();
+        var request = UUID.randomUUID();
+        var key = UUID.randomUUID().toString();
+        var adapter = (JdbcBidRequestRepository) bidRequests;
+        assertThat(adapter.saveIfAbsent("bidder-3", key, "a".repeat(64), "receipt-recovery", request,
+                new BidRequestCommand(auction, "AUTO_MAX", 30_000L))).isTrue();
+        assertThat(adapter.findResultForBidderByKey(auction, "bidder-3", key))
+                .contains(new JdbcBidRequestRepository.BidRequestResult(request, auction, "RECEIVED", null));
+        assertThat(adapter.findResultForBidderByKey(auction, "bidder-2", key)).isEmpty();
+        assertThat(adapter.findResultForBidderByKey(UUID.randomUUID(), "bidder-3", key)).isEmpty();
+    }
+
+    @Test
     void sellerCannotCreateABidRequestOrCommandForTheirOwnAuction() {
         Fixture fixture = fixture(1L);
         for (String kind : new String[]{"DIRECT", "AUTO_MAX"}) {
