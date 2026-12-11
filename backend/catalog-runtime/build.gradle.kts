@@ -11,7 +11,7 @@ dependencies {
     implementation(project(":domain"))
     implementation(project(":application"))
     implementation(project(":event-contract"))
-    implementation(project(":adapters"))
+    implementation(project(":listing-io"))
     implementation("org.springframework.boot:spring-boot-starter-web")
     implementation("org.springframework.boot:spring-boot-starter-actuator")
     implementation("org.springframework.boot:spring-boot-starter-jdbc")
@@ -20,6 +20,8 @@ dependencies {
     implementation(libs.flyway.database.postgresql)
     runtimeOnly(libs.postgresql)
     runtimeOnly(libs.aws.msk.iam.auth)
+    // Migration rehearsals need Auction's JDBC reader and migration resources.
+    testImplementation(project(":adapters"))
     testImplementation(libs.testcontainers.postgresql)
     testImplementation(libs.testcontainers.junit.jupiter)
     testImplementation("org.springframework:spring-test")

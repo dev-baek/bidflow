@@ -11,7 +11,7 @@ if (flag != null && !(flag in ['true', 'false'])) {
 }
 if (flag == 'true') {
     def results = new ConcurrentHashMap<String, Map>()
-    def tests = ['domain', 'application', 'event-contract', 'adapters', 'runtime', 'search-runtime', 'search-query', 'catalog-runtime'].collect {
+    def tests = ['domain', 'application', 'event-contract', 'adapters', 'runtime', 'search-runtime', 'search-query', 'catalog-runtime', 'listing-io'].collect {
         project(":${it}").tasks.named('test', Test)
     }
     def complete = { Map r -> r != null && r.total > 0 && r.failed == 0 && r.skipped == 0 && r.successful == r.total }
