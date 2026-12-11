@@ -8,6 +8,9 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.sun.net.httpserver.HttpServer;
+import java.awt.image.BufferedImage;
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.net.InetSocketAddress;
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -19,9 +22,12 @@ import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Map;
+import java.util.Arrays;
+import java.util.Random;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import javax.imageio.ImageIO;
 import org.apache.kafka.clients.admin.Admin;
 import org.apache.kafka.clients.admin.NewTopic;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
@@ -138,6 +144,72 @@ class CatalogHttpOutboxIntegrationTest {
         }
     }
 
+    @Test void measuresListingThumbnailPayloadAndPreservesTheOriginal() throws Exception {
+        byte[] original = largePhoto();
+        try (var app = start("127.0.0.1:" + KAFKA.getMappedPort(9092))) {
+            var jdbc = app.getBean(JdbcTemplate.class);
+            var upload = uploadImage(app, original);
+            var now = Instant.now().truncatedTo(ChronoUnit.SECONDS);
+            long registrationStarted = System.nanoTime();
+            var receipt = request(app, "POST", LISTINGS, "alice", "thumbnail-measurement", """
+                    {"title":"Thumbnail fixture","description":"Same image in each comparison run","categoryId":"DIGITAL",
+                     "conditionGrade":"GOOD","startingPrice":10,"startsAt":"%s","endsAt":"%s","images":[{"uploadId":"%s"}]}
+                    """.formatted(now.plusSeconds(720), now.plusSeconds(1800), upload.path("uploadId").asText()), 202);
+            long registrationMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - registrationStarted);
+            var registrationId = UUID.fromString(receipt.path("registrationId").asText());
+            var productId = UUID.fromString(receipt.path("productId").asText());
+            try {
+                var auctionId = jdbc.queryForObject("select auction_id from catalog_registration where registration_id=?", UUID.class, registrationId);
+                app.getBean(JdbcCatalogReceiptStore.class).applyResult(new AuctionCreationEvent.Result(registrationId, productId, auctionId, null));
+                String path = "/internal/v1/auctions/" + auctionId + "/images";
+                var imageId = request(app, "GET", path, null, null, null, 200).path("imageIds").get(0).asText();
+                assertThat(fetchPhoto(request(app, "GET", path + "/" + imageId, null, null, null, 200))).isEqualTo(original);
+                // One warm-up request, then 20 identical Catalog + object GETs over loopback.
+                fetchPhoto(request(app, "GET", path + "/thumbnail", null, null, null, 200));
+                long[] samples = new long[20];
+                long bytes = 0;
+                byte[] thumbnail = new byte[0];
+                for (int i = 0; i < samples.length; i++) {
+                    long start = System.nanoTime();
+                    thumbnail = fetchPhoto(request(app, "GET", path + "/thumbnail", null, null, null, 200));
+                    samples[i] = System.nanoTime() - start;
+                    bytes += thumbnail.length;
+                }
+                Arrays.sort(samples);
+                int width = ImageIO.read(new ByteArrayInputStream(thumbnail)).getWidth();
+                System.out.printf("THUMBNAIL local samples=%d bytes=%d width=%d getP50ms=%.2f registrationMs=%d%n",
+                        samples.length, bytes, width, samples[9] / 1_000_000.0, registrationMs);
+                assertThat(width).isEqualTo(480);
+                assertThat(bytes).isLessThan(original.length * (long) samples.length / 4);
+                jdbc.update("update catalog_product_image set thumbnail_object_key=? where product_id=?",
+                        "products/alice/" + UUID.randomUUID(), productId);
+                assertThat(fetchPhoto(request(app, "GET", path + "/thumbnail", null, null, null, 200))).isEqualTo(original);
+            } finally {
+                jdbc.update("delete from catalog_creation_outbox where registration_id=?", registrationId);
+                jdbc.update("delete from catalog_product_image where product_id=?", productId);
+                jdbc.update("delete from catalog_registration where registration_id=?", registrationId);
+                jdbc.update("delete from catalog_product where product_id=?", productId);
+            }
+        }
+    }
+
+    private byte[] fetchPhoto(JsonNode signature) throws Exception {
+        var result = client.send(HttpRequest.newBuilder(URI.create(signature.path("signedUrl").asText()))
+                .timeout(Duration.ofSeconds(10)).GET().build(), HttpResponse.BodyHandlers.ofByteArray());
+        assertThat(result.statusCode()).isEqualTo(200);
+        return result.body();
+    }
+
+    private static byte[] largePhoto() throws Exception {
+        var picture = new BufferedImage(1200, 800, BufferedImage.TYPE_INT_RGB);
+        var random = new Random(390);
+        for (int y = 0; y < picture.getHeight(); y++)
+            for (int x = 0; x < picture.getWidth(); x++) picture.setRGB(x, y, random.nextInt(0x1000000));
+        var bytes = new ByteArrayOutputStream();
+        assertThat(ImageIO.write(picture, "png", bytes)).isTrue();
+        return bytes.toByteArray();
+    }
+
     @Test void internalImagesRequireCreatedPublishedBindingAndKeepImageOrder() throws Exception {
         try (var app = start("127.0.0.1:" + KAFKA.getMappedPort(9092))) {
             var jdbc = app.getBean(JdbcTemplate.class);
@@ -249,10 +321,14 @@ class CatalogHttpOutboxIntegrationTest {
     }
 
     private JsonNode uploadImage(ConfigurableApplicationContext app) throws Exception {
+        return uploadImage(app, new byte[] {1, 2, 3, 4});
+    }
+
+    private JsonNode uploadImage(ConfigurableApplicationContext app, byte[] bytes) throws Exception {
         var upload = request(app, "POST", "/api/v1/uploads/presign", "alice", null,
-                "{\"contentType\":\"image/png\",\"contentLength\":4}", 201);
+                "{\"contentType\":\"image/png\",\"contentLength\":" + bytes.length + "}", 201);
         var put = HttpRequest.newBuilder(URI.create(upload.path("uploadUrl").asText())).timeout(Duration.ofSeconds(10))
-                .PUT(HttpRequest.BodyPublishers.ofByteArray(new byte[] {1, 2, 3, 4}));
+                .PUT(HttpRequest.BodyPublishers.ofByteArray(bytes));
         upload.path("requiredHeaders").properties().forEach(header -> put.header(header.getKey(), header.getValue().asText()));
         assertThat(client.send(put.build(), HttpResponse.BodyHandlers.discarding()).statusCode()).isEqualTo(200);
         return upload;

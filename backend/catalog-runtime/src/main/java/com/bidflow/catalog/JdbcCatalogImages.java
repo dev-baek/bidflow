@@ -35,10 +35,12 @@ final class JdbcCatalogImages {
 
     Optional<String> thumbnail(UUID auctionId) {
         UUID productId = publishedProduct(auctionId);
-        return jdbc.queryForList("""
-                select object_key from catalog_product_image
+        return jdbc.query("""
+                select object_key, thumbnail_object_key from catalog_product_image
                 where product_id=? order by display_order limit 1
-                """, String.class, productId).stream().findFirst().flatMap(this::signAvailableImage);
+                """, (row, index) -> new ThumbnailKeys(row.getString(1), row.getString(2)), productId)
+                .stream().findFirst().flatMap(keys -> Optional.ofNullable(keys.derivative()).flatMap(this::signAvailableImage)
+                        .or(() -> signAvailableImage(keys.original())));
     }
 
     private Optional<String> signAvailableImage(String key) {
@@ -59,6 +61,7 @@ final class JdbcCatalogImages {
     }
 
     private record Binding(UUID productId, String state, String productStatus) { }
+    private record ThumbnailKeys(String original, String derivative) { }
     static final class Unavailable extends RuntimeException {
         private final boolean pending;
         Unavailable(boolean pending) { this.pending = pending; }
