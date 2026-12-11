@@ -2,6 +2,7 @@ package com.bidflow.adapters.persistence;
 
 import com.bidflow.application.bid.BidRequestCommand;
 import com.bidflow.application.bid.BidRequestRepository;
+import com.bidflow.application.bid.OwnAuctionBidForbiddenException;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.Optional;
@@ -32,11 +33,17 @@ public final class JdbcBidRequestRepository implements BidRequestRepository {
             int inserted = jdbc.update("""
                     insert into bid_request (bid_request_id, auction_id, bidder_id, bid_kind, amount, status,
                         requested_at, correlation_id, idempotency_key, payload_hash)
-                    values (?, ?, ?, ?, ?, 'RECEIVED', ?, ?, ?, ?)
+                    select ?, ?, ?, ?, ?, 'RECEIVED', ?, ?, ?, ?
+                    where not exists (select 1 from auction where auction_id = ? and seller_id = ?)
                     on conflict (bidder_id, idempotency_key) where idempotency_key is not null do nothing
                     """, id, command.auctionId(), bidder, command.bidKind(), command.amount(),
-                    Timestamp.from(requestedAt), correlationId, key, hash);
-            if (inserted == 0) return false;
+                    Timestamp.from(requestedAt), correlationId, key, hash, command.auctionId(), bidder);
+            if (inserted == 0) {
+                if (Boolean.TRUE.equals(jdbc.queryForObject("""
+                        select exists (select 1 from auction where auction_id = ? and seller_id = ?)
+                        """, Boolean.class, command.auctionId(), bidder))) throw new OwnAuctionBidForbiddenException();
+                return false;
+            }
 
             jdbc.update("""
                     insert into outbox_event (event_id, aggregate_type, aggregate_id, topic, partition_key, correlation_id,
