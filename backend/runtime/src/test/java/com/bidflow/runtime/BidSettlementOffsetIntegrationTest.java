@@ -1,16 +1,20 @@
 package com.bidflow.runtime;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.awaitility.Awaitility.await;
 
 import com.bidflow.adapters.persistence.JdbcAuctionCloseRepository;
+import com.bidflow.adapters.persistence.JdbcAuctionRecoverySnapshotRepository;
 import com.bidflow.adapters.persistence.JdbcAutoBidMaximumRepository;
 import com.bidflow.adapters.persistence.JdbcBidLedgerRepository;
 import com.bidflow.adapters.persistence.JdbcConsumerEventRepository;
 import com.bidflow.adapters.persistence.RedisAuctionStateRepository;
+import com.bidflow.adapters.persistence.RedisAuctionActiveStateCleaner;
 import com.bidflow.adapters.persistence.RedisAutoBidProcessor;
 import com.bidflow.adapters.persistence.RedisDirectBidProcessor;
 import com.bidflow.application.bid.AuctionRedisState;
+import com.bidflow.application.bid.AuctionStateRecoveryService;
 import com.bidflow.domain.listing.AuctionStatus;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.sql.Timestamp;
@@ -27,10 +31,13 @@ import java.util.concurrent.atomic.AtomicInteger;
 import org.apache.kafka.clients.admin.Admin;
 import org.apache.kafka.clients.admin.NewTopic;
 import org.apache.kafka.clients.admin.OffsetSpec;
+import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.apache.kafka.common.TopicPartition;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.ImportAutoConfiguration;
 import org.springframework.boot.autoconfigure.kafka.KafkaAutoConfiguration;
@@ -74,6 +81,7 @@ class BidSettlementOffsetIntegrationTest {
 
     @Autowired JdbcTemplate jdbc;
     @Autowired RedisAuctionStateRepository redis;
+    @Autowired StringRedisTemplate redisTemplate;
     @Autowired KafkaTemplate<Object, Object> kafka;
     @Autowired KafkaListenerEndpointRegistry listeners;
     @Autowired Fixture fixture;
@@ -94,7 +102,7 @@ class BidSettlementOffsetIntegrationTest {
     void keepsFailedSettlementAtItsOffsetThenResumesBothBidsInOrder() throws Exception {
         seedAuction();
         // The real PostgreSQL transaction fails after Lua, while writing the acceptance event.
-        jdbc.execute("alter table outbox_event add constraint test_block_accepted check (event_type <> 'BidAccepted')");
+        jdbc.execute("alter table outbox_event add constraint test_block_accepted check (event_type <> 'BidAccepted') not valid");
         var listener = listeners.getListenerContainer(GROUP);
 
         try (Admin admin = admin()) {
@@ -112,7 +120,8 @@ class BidSettlementOffsetIntegrationTest {
             assertThat(requestStatuses()).containsExactly("RECEIVED", "RECEIVED");
             assertThat(ledgerRequests()).isEmpty();
             assertThat(acceptanceVersions()).isEmpty();
-            assertThat(jdbc.queryForObject("select count(*) from consumer_event", Integer.class)).isZero();
+            assertThat(jdbc.queryForObject("select count(*) from consumer_event where source_partition = 0 and source_offset in (?, ?)",
+                    Integer.class, blocked, following)).isZero();
             assertThat(auctionVersion()).isEqualTo(1);
             assertThat(redis.findByAuctionId(AUCTION)).get().extracting(AuctionRedisState::version).isEqualTo(2L);
 
@@ -123,7 +132,8 @@ class BidSettlementOffsetIntegrationTest {
             assertThat(requestStatuses()).containsExactly("ACCEPTED", "ACCEPTED");
             assertThat(ledgerRequests()).containsExactly(FIRST, SECOND);
             assertThat(acceptanceVersions()).containsExactly(2, 3);
-            assertThat(jdbc.queryForList("select source_offset from consumer_event order by source_offset", Long.class))
+            assertThat(jdbc.queryForList("select source_offset from consumer_event where source_partition = 0 and source_offset in (?, ?) order by source_offset",
+                    Long.class, blocked, following))
                     .containsExactly(blocked, following);
             assertThat(auctionVersion()).isEqualTo(3);
             var state = redis.findByAuctionId(AUCTION).orElseThrow();
@@ -144,7 +154,73 @@ class BidSettlementOffsetIntegrationTest {
         }
     }
 
+    @ParameterizedTest
+    @CsvSource({"DIRECT,false,0", "DIRECT,true,0", "DIRECT,false,1", "DIRECT,true,1",
+            "AUTO_MAX,false,-300", "AUTO_MAX,true,-300", "AUTO_MAX,false,-299", "AUTO_MAX,true,-299"})
+    void reevaluatesAnUncommittedBidUsingTheCurrentClockWhetherOrNotRedisSurvived(String kind, boolean lost, long secondsFromEnd) {
+        var auction = UUID.randomUUID();
+        var request = UUID.randomUUID();
+        var firstTime = secondsFromEnd >= 0 ? DEADLINE.minusSeconds(1) : DEADLINE.minusSeconds(301);
+        var retryTime = DEADLINE.plusSeconds(secondsFromEnd);
+        seedAuction(auction);
+        seedRequest(auction, request, "retry-bidder", kind, 13_000);
+        var cleaner = new RedisAuctionActiveStateCleaner(redisTemplate);
+        var record = new ConsumerRecord<>(COMMAND.topic(), 1, 0L, auction.toString(), event(request, auction, "retry-bidder", kind, 13_000));
+
+        jdbc.execute("alter table outbox_event add constraint test_fail_bid_retry check (event_type <> 'BidAccepted') not valid");
+        try {
+            var first = settlementAt(firstTime);
+            assertThatThrownBy(() -> first.consume(record)).isInstanceOf(DirectBidCommandKafkaListener.SettlementFailure.class);
+            assertThat(redis.findByAuctionId(auction)).get().extracting(AuctionRedisState::version).isEqualTo(2L);
+        } finally {
+            jdbc.execute("alter table outbox_event drop constraint test_fail_bid_retry");
+        }
+        assertThat(jdbc.queryForObject("select status from bid_request where bid_request_id = ?", String.class, request)).isEqualTo("RECEIVED");
+        if (lost) cleaner.clear(auction);
+
+        var retry = settlementAt(retryTime);
+        retry.consume(record);
+        settlementAt(retryTime.plusSeconds(1)).consume(record);
+
+        boolean accepted = secondsFromEnd < 0;
+        var expectedEnd = secondsFromEnd == -299 ? DEADLINE.plusSeconds(300) : DEADLINE;
+        assertThat(jdbc.queryForList("select decision, rejection_reason from bid_ledger where bid_request_id = ?", request))
+                .singleElement().satisfies(row -> {
+                    assertThat(row.get("decision")).isEqualTo(accepted ? "ACCEPTED" : "REJECTED");
+                    assertThat(row.get("rejection_reason")).isEqualTo(accepted ? null : "AUCTION_ENDED");
+                });
+        assertThat(jdbc.queryForMap("select current_price, version, ends_at, current_winner_id from auction where auction_id = ?", auction))
+                .containsEntry("current_price", accepted ? 13_000L : 12_000L).containsEntry("version", accepted ? 2L : 1L)
+                .containsEntry("ends_at", Timestamp.from(expectedEnd)).containsEntry("current_winner_id", accepted ? "retry-bidder" : null);
+        assertThat(jdbc.queryForList("select event_type from outbox_event where aggregate_id = ? and topic = 'bid-event'", String.class, auction))
+                .containsExactlyInAnyOrder(secondsFromEnd == -299 ? new String[]{"BidAccepted", "AuctionExtended"}
+                        : new String[]{accepted ? "BidAccepted" : "BidRejected"});
+        if (!accepted) assertThat(redis.findByAuctionId(auction)).isEmpty();
+        var closer = new JdbcAuctionCloseRepository(jdbc, Fixture.transaction(jdbc), new ObjectMapper(), UUID::randomUUID);
+        closer.closeExpired(expectedEnd, 10);
+        assertThat(jdbc.queryForMap("select outcome, winner_id, final_price from auction_result where auction_id = ?", auction))
+                .containsEntry("outcome", accepted ? "SOLD" : "UNSOLD")
+                .containsEntry("winner_id", accepted ? "retry-bidder" : null).containsEntry("final_price", accepted ? 13_000L : null);
+    }
+
+    private DirectBidCommandKafkaListener settlementAt(Instant now) {
+        var clock = Clock.fixed(now, ZoneOffset.UTC);
+        var tx = Fixture.transaction(jdbc);
+        var mapper = new ObjectMapper();
+        var recovery = new AuctionStateRecoveryService(new JdbcAuctionRecoverySnapshotRepository(jdbc), redis,
+                new RedisAuctionActiveStateCleaner(redisTemplate));
+        return new DirectBidCommandKafkaListener(mapper, new RedisDirectBidProcessor(redisTemplate), new RedisAutoBidProcessor(redisTemplate),
+                new JdbcBidLedgerRepository(jdbc, tx, mapper, UUID::randomUUID), new JdbcAutoBidMaximumRepository(jdbc, clock), recovery,
+                new TransactionalConsumerEventProcessor(new JdbcConsumerEventRepository(jdbc), tx), clock);
+    }
+
     private void seedAuction() {
+        seedAuction(AUCTION);
+        seedRequest(AUCTION, FIRST, "bidder-a", "DIRECT", 13_000);
+        seedRequest(AUCTION, SECOND, "bidder-b", "AUTO_MAX", 15_000);
+    }
+
+    private void seedAuction(UUID auction) {
         UUID product = UUID.randomUUID();
         jdbc.update("""
                 insert into product (product_id, seller_id, title, description, category_id, condition_grade, status, version, created_at, updated_at)
@@ -153,26 +229,28 @@ class BidSettlementOffsetIntegrationTest {
         jdbc.update("""
                 insert into auction (auction_id, product_id, seller_id, status, starting_price, current_price, starts_at, ends_at, version, created_at, updated_at)
                 values (?, ?, 'seller', 'ACTIVE', 12000, 12000, ?, ?, 1, ?, ?)
-                """, AUCTION, product, Timestamp.from(NOW.minusSeconds(600)), Timestamp.from(DEADLINE), Timestamp.from(NOW), Timestamp.from(NOW));
-        seedRequest(FIRST, "bidder-a", "DIRECT", 13_000);
-        seedRequest(SECOND, "bidder-b", "AUTO_MAX", 15_000);
-        redis.save(new AuctionRedisState(AUCTION, AuctionStatus.ACTIVE, 12_000, "", 12_000,
+                """, auction, product, Timestamp.from(NOW.minusSeconds(600)), Timestamp.from(DEADLINE), Timestamp.from(NOW), Timestamp.from(NOW));
+        redis.save(new AuctionRedisState(auction, AuctionStatus.ACTIVE, 12_000, "", 12_000,
                 NOW.minusSeconds(600), DEADLINE, 1), Duration.ofHours(25));
     }
 
-    private void seedRequest(UUID id, String bidder, String kind, long amount) {
+    private void seedRequest(UUID auction, UUID id, String bidder, String kind, long amount) {
         jdbc.update("""
                 insert into bid_request (bid_request_id, auction_id, bidder_id, bid_kind, amount, status, requested_at, correlation_id)
                 values (?, ?, ?, ?, ?, 'RECEIVED', ?, 'offset-test')
-                """, id, AUCTION, bidder, kind, amount, Timestamp.from(NOW));
+                """, id, auction, bidder, kind, amount, Timestamp.from(NOW));
     }
 
     private long publish(UUID request, String bidder, String kind, long amount) throws Exception {
-        var json = """
+        return kafka.send(COMMAND.topic(), 0, AUCTION.toString(), event(request, AUCTION, bidder, kind, amount))
+                .get(10, TimeUnit.SECONDS).getRecordMetadata().offset();
+    }
+
+    private static String event(UUID request, UUID auction, String bidder, String kind, long amount) {
+        return """
                 {"eventId":"%s","eventType":"BidCommandRequested","schemaVersion":1,"occurredAt":"%s","correlationId":"offset-test",
                  "payload":{"bidRequestId":"%s","auctionId":"%s","bidderId":"%s","bidKind":"%s","amount":%d,"requestedAt":"%s"}}
-                """.formatted(UUID.randomUUID(), NOW, request, AUCTION, bidder, kind, amount, NOW);
-        return kafka.send(COMMAND.topic(), 0, AUCTION.toString(), json).get(10, TimeUnit.SECONDS).getRecordMetadata().offset();
+                """.formatted(UUID.randomUUID(), NOW, request, auction, bidder, kind, amount, NOW);
     }
 
     private List<String> requestStatuses() {
