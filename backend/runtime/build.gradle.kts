@@ -28,6 +28,7 @@ dependencies {
     implementation(project(":domain"))
     implementation(project(":event-contract"))
     implementation(project(":adapters"))
+    implementation(project(":listing-io"))
     implementation(project(":search-query"))
     implementation("org.springframework.boot:spring-boot-starter-web")
     implementation("org.springframework.boot:spring-boot-starter-websocket")
