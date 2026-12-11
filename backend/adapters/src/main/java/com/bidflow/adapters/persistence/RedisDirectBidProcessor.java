@@ -1,6 +1,7 @@
 package com.bidflow.adapters.persistence;
 
 import com.bidflow.application.bid.AuctionRedisKeys;
+import com.bidflow.application.bid.BidKind;
 import com.bidflow.application.bid.DirectBidCommand;
 import com.bidflow.application.bid.DirectBidProcessor;
 import com.bidflow.application.bid.DirectBidResult;
@@ -17,7 +18,7 @@ import org.springframework.data.redis.core.script.DefaultRedisScript;
 
 /** Runs the direct-bid Lua program so validation and all Redis writes share one atomic boundary. */
 public final class RedisDirectBidProcessor implements DirectBidProcessor {
-    private static final DefaultRedisScript<List> DIRECT_BID = loadScript();
+    private static final DefaultRedisScript<List> BID = loadScript();
     private final StringRedisTemplate redis;
 
     public RedisDirectBidProcessor(StringRedisTemplate redis) {
@@ -28,7 +29,7 @@ public final class RedisDirectBidProcessor implements DirectBidProcessor {
     public DirectBidResult execute(DirectBidCommand command) {
         Objects.requireNonNull(command, "command must not be null");
         List<?> values = redis.execute(
-                DIRECT_BID,
+                BID,
                 List.of(
                         AuctionRedisKeys.state(command.auctionId()),
                         AuctionRedisKeys.auto(command.auctionId()),
@@ -37,7 +38,8 @@ public final class RedisDirectBidProcessor implements DirectBidProcessor {
                 command.bidRequestId().toString(),
                 command.bidderId(),
                 Long.toString(command.amount()),
-                Long.toString(command.now().toEpochMilli())
+                Long.toString(command.now().toEpochMilli()),
+                BidKind.DIRECT.name()
         );
         if (values == null || values.size() != 6) {
             throw new IllegalStateException("direct bid script returned an invalid result");
@@ -59,7 +61,7 @@ public final class RedisDirectBidProcessor implements DirectBidProcessor {
     private static DefaultRedisScript<List> loadScript() {
         try {
             DefaultRedisScript<List> script = new DefaultRedisScript<>();
-            script.setScriptText(new ClassPathResource("lua/direct-bid.lua").getContentAsString(StandardCharsets.UTF_8));
+            script.setScriptText(new ClassPathResource("lua/bid.lua").getContentAsString(StandardCharsets.UTF_8));
             script.setResultType(List.class);
             return script;
         } catch (IOException exception) {

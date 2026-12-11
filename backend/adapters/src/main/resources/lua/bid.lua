@@ -2,8 +2,13 @@ local requestId = ARGV[1]
 local bidderId = ARGV[2]
 local amount = tonumber(ARGV[3])
 local now = tonumber(ARGV[4])
+local bidKind = ARGV[5]
 local retentionMillis = 24 * 60 * 60 * 1000
 local extensionThresholdMillis = 5 * 60 * 1000
+
+if bidKind ~= 'DIRECT' and bidKind ~= 'AUTO_MAX' then
+  return redis.error_reply('ERR invalid bid kind')
+end
 
 local replay = redis.call('HGET', KEYS[3], requestId)
 if replay then
@@ -54,7 +59,7 @@ if now >= endsAt or (status ~= 'SCHEDULED' and status ~= 'ACTIVE') then
   return saveResult('AUCTION_ENDED')
 end
 
-if winnerId == bidderId then
+if bidKind == 'DIRECT' and winnerId == bidderId then
   return saveResult('SELF_BID')
 end
 
@@ -69,9 +74,27 @@ if amount < currentPrice + incrementFor(currentPrice) then
   return saveResult('BID_TOO_LOW')
 end
 
-currentPrice = amount
-winnerId = bidderId
-winnerMaximum = amount
+if bidKind == 'DIRECT' then
+  currentPrice = amount
+  winnerId = bidderId
+  winnerMaximum = amount
+else
+  local maximum = amount
+  if winnerId == bidderId and maximum <= winnerMaximum then return saveResult('BID_TOO_LOW') end
+
+  redis.call('ZADD', KEYS[2], maximum, bidderId)
+
+  if winnerId == bidderId then
+    winnerMaximum = maximum
+  elseif maximum > winnerMaximum then
+    currentPrice = math.min(maximum, winnerMaximum + incrementFor(winnerMaximum))
+    winnerId = bidderId
+    winnerMaximum = maximum
+  else
+    currentPrice = math.min(winnerMaximum, maximum + incrementFor(maximum))
+  end
+end
+
 version = version + 1
 if endsAt - now < extensionThresholdMillis then
   endsAt = endsAt + extensionThresholdMillis
