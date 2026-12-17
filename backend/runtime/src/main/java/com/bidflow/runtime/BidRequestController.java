@@ -7,6 +7,7 @@ import java.util.UUID;
 import java.util.Map;
 import java.security.Principal;
 import org.springframework.http.HttpStatus;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.slf4j.MDC;
@@ -17,7 +18,10 @@ import org.springframework.web.bind.annotation.*;
 class BidRequestController {
     private static final Logger log = LoggerFactory.getLogger(BidRequestController.class);
     private final BidRequestIdempotencyService service;
+    private MemberAccounts members;
     BidRequestController(BidRequestIdempotencyService service) { this.service = service; }
+    @Autowired(required = false)
+    void setMemberAccounts(MemberAccounts members) { this.members = members; }
     @PostMapping("/{auctionId}/bid-requests")
     @ResponseStatus(HttpStatus.ACCEPTED)
     Response create(Principal actor, @RequestHeader("Idempotency-Key") String key, @PathVariable UUID auctionId,
@@ -25,13 +29,14 @@ class BidRequestController {
         if (key.isBlank()) throw new IllegalArgumentException("invalid request headers");
         var command = new BidRequestCommand(auctionId, request.bidKind(), WonAmountJson.read(request.amount()));
         String correlationId = MDC.get("correlationId");
-        if (correlationId == null) correlationId = java.util.UUID.randomUUID().toString();
+        String requestCorrelationId = correlationId == null ? UUID.randomUUID().toString() : correlationId;
         String bidder = actor.getName();
         var timing = (BidIngressTiming) servletRequest.getAttribute(BidIngressTiming.ATTRIBUTE);
         UUID bidRequestId = null;
         if (timing != null) timing.beginReceive();
         try {
-            bidRequestId = service.receive(bidder, key, correlationId, command);
+            bidRequestId = members == null ? service.receive(bidder, key, requestCorrelationId, command)
+                    : members.trade(bidder, () -> service.receive(bidder, key, requestCorrelationId, command));
         } finally {
             if (timing != null) timing.endReceive(bidRequestId);
         }

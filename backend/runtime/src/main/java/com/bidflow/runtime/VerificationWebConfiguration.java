@@ -37,7 +37,7 @@ class VerificationWebConfiguration implements WebMvcConfigurer {
     public void addCorsMappings(CorsRegistry registry) {
         registry.addMapping("/api/v1/**")
                 .allowedOrigins(origin)
-                .allowedMethods("GET", "POST")
+                .allowedMethods("GET", "POST", "PATCH")
                 .allowedHeaders("Authorization", "Content-Type", "Idempotency-Key")
                 .allowCredentials(false);
     }

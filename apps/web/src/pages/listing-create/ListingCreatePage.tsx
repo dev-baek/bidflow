@@ -10,7 +10,7 @@ import {
   validateListingDraft,
   validatePhotoSelection,
 } from "../../features/listing-form/listing-form-state";
-import { createApiClient, createProtectedApiClient, type AccessTokenSource, type ApiClient } from "../../shared/api/api-client";
+import { ApiError, createApiClient, createProtectedApiClient, type AccessTokenSource, type ApiClient } from "../../shared/api/api-client";
 import { useListingRegistration } from "../../features/listing-form/use-listing-registration";
 import { MAX_WON_AMOUNT, MIN_WON_AMOUNT, WON_AMOUNT_MESSAGE } from "../../shared/won-amount";
 import { Button } from "../../shared/ui/Button";
@@ -64,6 +64,7 @@ function ListingCreateForm({ now = () => new Date(), apiBaseUrl = "", localActor
   const form = useRef<HTMLFormElement>(null);
   const files = useRef(new Map<string, File>());
   const [selectionError, setSelectionError] = useState<string>();
+  const [uploadDenied, setUploadDenied] = useState<string>();
   const defaultClient = useMemo(() => cognitoAccess ? createProtectedApiClient(apiBaseUrl, fetch, cognitoAccess)
     : createApiClient(apiBaseUrl, fetch), [apiBaseUrl, cognitoAccess]);
   const resolvedClient = client ?? defaultClient;
@@ -115,6 +116,7 @@ function ListingCreateForm({ now = () => new Date(), apiBaseUrl = "", localActor
     dispatch({ type: "IMAGE_UPLOAD_STARTED", localId });
     try {
       const presigned = await resolvedClient.post<PresignedUpload>("/api/v1/uploads/presign", { contentType: file.type, contentLength: file.size }, actorHeaders);
+      setUploadDenied(undefined);
       try {
         if (cognitoAccess && !cognitoAccess.token()) throw new Error("session ended");
         const headers = cognitoAccess ? new Headers(presigned.requiredHeaders) : presigned.requiredHeaders;
@@ -126,7 +128,12 @@ function ListingCreateForm({ now = () => new Date(), apiBaseUrl = "", localActor
         if (!response.ok) throw new Error("upload failed");
         dispatch({ type: "IMAGE_UPLOAD_COMPLETED", localId, uploadId: presigned.uploadId, objectKey: presigned.objectKey });
       } catch { dispatch({ type: "IMAGE_UPLOAD_FAILED", localId, errorCode: "OBJECT_UPLOAD_FAILED" }); }
-    } catch { dispatch({ type: "IMAGE_UPLOAD_FAILED", localId, errorCode: "PRESIGN_FAILED" }); }
+    } catch (error) {
+      if (error instanceof ApiError && (error.code === "PROFILE_REQUIRED" || error.code === "ACCOUNT_INACTIVE")) {
+        setUploadDenied(error.code);
+      }
+      dispatch({ type: "IMAGE_UPLOAD_FAILED", localId, errorCode: "PRESIGN_FAILED" });
+    }
   };
 
   const submit = (event: FormEvent<HTMLFormElement>) => {
@@ -236,6 +243,10 @@ function ListingCreateForm({ now = () => new Date(), apiBaseUrl = "", localActor
         </section>
 
         <div className="listing-create-actions">
+          {(view.notice === "PROFILE_REQUIRED" || uploadDenied === "PROFILE_REQUIRED") &&
+            <p role="alert">상품을 등록하려면 <Link to="/me">마이페이지에서 프로필을 등록</Link>하세요.</p>}
+          {(view.notice === "ACCOUNT_INACTIVE" || uploadDenied === "ACCOUNT_INACTIVE") &&
+            <StatusMessage kind="error">탈퇴 중이거나 탈퇴한 계정은 상품을 등록할 수 없습니다.</StatusMessage>}
           {view.notice === "STORAGE" && <StatusMessage kind="error">등록 키를 저장할 수 없어요. 브라우저 저장 설정을 확인하고 다시 열어주세요.</StatusMessage>}
           {view.notice === "INVALID_INPUT" && <StatusMessage kind="error">상품 정보와 사진을 확인하고 다시 등록하세요.</StatusMessage>}
           {actions.continuing && <StatusMessage kind="warning">

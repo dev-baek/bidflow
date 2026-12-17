@@ -2,7 +2,7 @@ import { readRegistration, sameReceipt, type RegistrationReceipt } from "./regis
 
 type View = Readonly<{
   phase: "EDITING" | "SENDING" | "UNKNOWN" | "PENDING" | "CREATED" | "REJECTED" | "CONFLICT";
-  notice?: "NOT_FOUND" | "UNAVAILABLE" | "INVALID_AMOUNT" | "INVALID_INPUT" | "STORAGE";
+  notice?: "NOT_FOUND" | "UNAVAILABLE" | "INVALID_AMOUNT" | "INVALID_INPUT" | "STORAGE" | "PROFILE_REQUIRED" | "ACCOUNT_INACTIVE";
   auctionId?: string;
   reason?: string;
 }>;
@@ -64,7 +64,7 @@ export function beginRegistrationRequest(state: RegistrationState, method: Regis
   };
 }
 
-function unresolved({ view, attempt }: ActiveRegistration, notice: "NOT_FOUND" | "UNAVAILABLE"): RegistrationState {
+function unresolved({ view, attempt }: ActiveRegistration, notice: NonNullable<View["notice"]>): RegistrationState {
   const phase = view.phase === "PENDING" || view.phase === "CONFLICT" ? view.phase : "UNKNOWN";
   return { view: { phase, notice }, attempt: { ...attempt, uncertain: true } };
 }
@@ -96,6 +96,10 @@ export function receiveRegistration(
   const code = typeof body === "object" && body !== null && "code" in body ? body.code : undefined;
   if (method === "POST" && status === 409 && code === "IDEMPOTENCY_KEY_PAYLOAD_MISMATCH") {
     return { state: { view: { phase: "CONFLICT" }, attempt: key } };
+  }
+  if (method === "POST" && status === 403 && (code === "PROFILE_REQUIRED" || code === "ACCOUNT_INACTIVE")) {
+    if (attempt.uncertain) return { state: unresolved(state, code) };
+    return { state: { view: { phase: "EDITING", notice: code } }, clearStoredKey: true };
   }
   if (method === "POST" && (!attempt.uncertain || attempt.reentered)
     && ((status === 400 && (code === "INVALID_WON_AMOUNT" || code === "INVALID_CATALOG_REQUEST"))

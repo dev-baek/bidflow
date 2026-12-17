@@ -69,6 +69,13 @@
 
 구현 순서는 프로필 테이블 및 API, 마이페이지, 신규 거래 정책, 탈퇴 순이다. 탈퇴 활성화 전에 비활성 토큰 처리, 분리 모드에서의 접수 경합과 기존 거래 이력 보존을 검증한다.
 
+### 구현과 활성화
+
+- V17은 회원 상태, 탈퇴 작업 및 거래 확인 인덱스를 추가한다. 기존 거래 데이터와 식별자를 그대로 둔다.
+- 프로필은 마이페이지(`/me`)에서 등록한다. `BIDFLOW_MEMBERS_REQUIRE_PROFILE=true`를 적용하면 기존 사용자도 프로필 등록을 완료한 뒤 새 입찰·상품 등록을 할 수 있다. 전환 전에는 프로필이 없는 기존 사용자의 거래를 허용하고, 탈퇴 중이거나 탈퇴한 계정은 거래를 거부한다.
+- 단일 런타임의 로컬 탈퇴는 위 설정으로 시험할 수 있다. Cognito 환경에서 탈퇴를 적용하려면 `BIDFLOW_MEMBERS_COGNITO_WITHDRAWAL_ENABLED=true`와 검증에 사용하는 User Pool의 `cognito-idp:AdminDisableUser` 권한이 필요하다. 해당 Pool과 런타임의 적용 여부는 배포 시 확인한다. SDK 호출은 현재 Pool의 로컬 사용자 subject를 사용한다. [Cognito AdminDisableUser 계약](https://docs.aws.amazon.com/cognito-user-identity-pools/latest/APIReference/API_AdminDisableUser.html)
+- 분리 실행에서 공개 업로드·상품 등록은 Auction의 인증된 Catalog 경유 경로에서 회원 상태를 확인한다. Catalog가 수락한 뒤 Kafka에서 대기 중인 신규 경매까지 점검하는 공통 승인 규칙이 마련되기 전에는 해당 모드의 신규 탈퇴 요청에 503 `WITHDRAWAL_UNAVAILABLE`을 반환한다. 별도 DB를 단순 조회하는 방법으로는 요청 경합을 막을 수 없다.
+
 ## T 인수 기준
 
 - 같은 사용자로 동시 프로필 등록을 해도 행이 하나이며, 다른 사용자의 프로필에 접근할 수 없다.
