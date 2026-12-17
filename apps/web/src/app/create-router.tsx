@@ -6,6 +6,7 @@ import { NotFoundPage } from "../pages/not-found/NotFoundPage";
 import { LoginPage } from "../pages/auth/LoginPage";
 import { CognitoCallbackPage } from "../pages/auth/CognitoCallbackPage";
 import { RequireAuthenticated } from "../pages/auth/RequireAuthenticated";
+import { MemberAccountPage } from "../pages/auth/MemberAccountPage";
 import { AuctionDetailPage } from "../pages/auction-detail/AuctionDetailPage";
 import { useAuth } from "../features/auth/auth-context";
 import { SiteLayout } from "./SiteLayout";
@@ -25,6 +26,7 @@ export function createAppRouter(apiBaseUrl: string, wsBaseUrl: string) {
         { path: "/listings", element: <ListingSearchPage apiBaseUrl={apiBaseUrl} returnSlot={searchReturn} /> },
         { path: "/auctions/:auctionId", element: <AuctionDetailRoute apiBaseUrl={apiBaseUrl} wsBaseUrl={wsBaseUrl} /> },
         { element: <RequireAuthenticated />, children: [
+          { path: "/me", element: <MemberAccountPage apiBaseUrl={apiBaseUrl} /> },
           { path: "/listings/new", element: <ListingCreateRoute apiBaseUrl={apiBaseUrl} /> },
         ] },
         { path: "*", element: <NotFoundPage /> },

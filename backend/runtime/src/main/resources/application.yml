@@ -31,6 +31,9 @@ spring:
       host: ${BIDFLOW_REDIS_HOST:localhost}
       port: ${BIDFLOW_REDIS_PORT:6379}
 bidflow:
+  members:
+    require-profile: ${BIDFLOW_MEMBERS_REQUIRE_PROFILE:false}
+    cognito-withdrawal-enabled: ${BIDFLOW_MEMBERS_COGNITO_WITHDRAWAL_ENABLED:false}
   storage:
     endpoint: ${BIDFLOW_STORAGE_ENDPOINT:http://localhost:8333}
     bucket: ${OBJECT_STORAGE_BUCKET:bidflow-images}

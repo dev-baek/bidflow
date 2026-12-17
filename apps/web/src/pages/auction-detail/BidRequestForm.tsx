@@ -34,6 +34,7 @@ export function BidRequestForm({ auctionId, actorId, client, settlement, bidUnav
   const mounted = useRef(false);
   const inFlight = useRef(false);
   const [ownAuctionDenied, setOwnAuctionDenied] = useState(false);
+  const [memberDenied, setMemberDenied] = useState<string>();
   const [storageFailed, setStorageFailed] = useState(false);
   const amountInput = useRef<HTMLInputElement>(null);
   const reviewHeading = useRef<HTMLHeadingElement>(null);
@@ -106,6 +107,7 @@ export function BidRequestForm({ auctionId, actorId, client, settlement, bidUnav
       return;
     }
     setOwnAuctionDenied(false);
+    setMemberDenied(undefined);
     const retry = idempotencyKey.current !== undefined;
     const key = idempotencyKey.current ??= globalThis.crypto.randomUUID();
     const entry = { key };
@@ -133,6 +135,7 @@ export function BidRequestForm({ auctionId, actorId, client, settlement, bidUnav
         if (!mounted.current || receipt.current !== entry) return;
         const code = error instanceof ApiError ? error.code : undefined;
         setOwnAuctionDenied(code === "OWN_AUCTION_BID_FORBIDDEN");
+        if (code === "PROFILE_REQUIRED" || code === "ACCOUNT_INACTIVE") setMemberDenied(code);
         dispatch({ type: code === "INVALID_WON_AMOUNT" ? "INVALID_AMOUNT" : "FAILED" });
         if (retry && error instanceof ApiError && error.status === 409) void checkResult();
       })
@@ -150,7 +153,11 @@ export function BidRequestForm({ auctionId, actorId, client, settlement, bidUnav
           : state.settlement.isHighestBidder === false ? " 이 요청 처리 당시 최고 입찰자가 아니었습니다." : "")}</StatusMessage>}
       {state.mode === "SETTLED" && state.settlement?.decision === "REJECTED" &&
         <StatusMessage kind="error">{`입찰이 거절되었습니다.${rejection ? ` ${rejection}` : ""}`}</StatusMessage>}
-      {(state.mode === "ERROR" || (readOnly && state.mode === "SUBMITTING")) &&
+      {state.mode === "ERROR" && memberDenied === "PROFILE_REQUIRED" &&
+        <p role="alert">입찰하려면 <a href="/me">마이페이지에서 프로필을 등록</a>하세요.</p>}
+      {state.mode === "ERROR" && memberDenied === "ACCOUNT_INACTIVE" &&
+        <StatusMessage kind="error">탈퇴 중이거나 탈퇴한 계정은 입찰할 수 없습니다.</StatusMessage>}
+      {!memberDenied && (state.mode === "ERROR" || (readOnly && state.mode === "SUBMITTING")) &&
         <StatusMessage kind="error">{storageFailed ? "이 탭에 입찰 요청 번호를 보관할 수 없어 요청을 보내지 않았어요."
           : ownAuctionDenied ? "본인이 등록한 경매에는 입찰할 수 없습니다."
             : readOnly ? "입찰 요청의 접수 여부를 확인하지 못했어요."

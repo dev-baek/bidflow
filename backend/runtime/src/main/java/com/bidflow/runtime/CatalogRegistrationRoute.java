@@ -58,6 +58,10 @@ class CatalogRegistrationRoute implements HandlerInterceptor, WebMvcConfigurer, 
     private final ObjectReader json;
     private final Destination destination;
     private final HttpClient client;
+    private MemberAccounts members;
+
+    @Autowired(required = false)
+    void setMemberAccounts(MemberAccounts members) { this.members = members; }
 
     @Autowired
     CatalogRegistrationRoute(JdbcTemplate database, ObjectMapper mapper, Environment env, ObjectProvider<JwtDecoder> decoders) {
@@ -148,6 +152,7 @@ class CatalogRegistrationRoute implements HandlerInterceptor, WebMvcConfigurer, 
                 ? principal instanceof JwtAuthenticationToken jwt && jwt.isAuthenticated() ? jwt.getToken().getSubject() : null
                 : principal == null ? null : principal.getName();
         if (actor == null || !ACTOR.matcher(actor).matches()) return error(response, 401, "UNAUTHORIZED");
+        if (post && members != null) members.checkTrade(actor);
         if (request.getQueryString() != null) return error(response, 400, "INVALID_CATALOG_REQUEST");
         var outgoing = HttpRequest.newBuilder(destination.origin().resolve(path)).timeout(TIMEOUT)
                 .header("Accept", "application/json").header("X-Actor-Id", actor)

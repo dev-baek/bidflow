@@ -21,7 +21,7 @@ export function SiteLayout() {
         {!home && !listingSearch && <MarketplaceSearch key={key} placement="header" />}
         <div className="site-header__actions">
           {state.mode === "AUTHENTICATED"
-            ? <Button variant="ghost" onClick={signOut}>로그아웃</Button>
+            ? <><Link to="/me">마이페이지</Link><Button variant="ghost" onClick={signOut}>로그아웃</Button></>
             : <Link className="site-header__login" to="/login">로그인</Link>}
           <NavLink className="ui-button ui-button--primary" to="/listings/new" end>상품 등록</NavLink>
         </div>
