@@ -74,7 +74,16 @@
 - V17은 회원 상태, 탈퇴 작업 및 거래 확인 인덱스를 추가한다. 기존 거래 데이터와 식별자를 그대로 둔다.
 - 프로필은 마이페이지(`/me`)에서 등록한다. `BIDFLOW_MEMBERS_REQUIRE_PROFILE=true`를 적용하면 기존 사용자도 프로필 등록을 완료한 뒤 새 입찰·상품 등록을 할 수 있다. 전환 전에는 프로필이 없는 기존 사용자의 거래를 허용하고, 탈퇴 중이거나 탈퇴한 계정은 거래를 거부한다.
 - 단일 런타임의 로컬 탈퇴는 위 설정으로 시험할 수 있다. Cognito 환경에서 탈퇴를 적용하려면 `BIDFLOW_MEMBERS_COGNITO_WITHDRAWAL_ENABLED=true`와 검증에 사용하는 User Pool의 `cognito-idp:AdminDisableUser` 권한이 필요하다. 해당 Pool과 런타임의 적용 여부는 배포 시 확인한다. SDK 호출은 현재 Pool의 로컬 사용자 subject를 사용한다. [Cognito AdminDisableUser 계약](https://docs.aws.amazon.com/cognito-user-identity-pools/latest/APIReference/API_AdminDisableUser.html)
-- 분리 실행에서 공개 업로드·상품 등록은 Auction의 인증된 Catalog 경유 경로에서 회원 상태를 확인한다. Catalog가 수락한 뒤 Kafka에서 대기 중인 신규 경매까지 점검하는 공통 승인 규칙이 마련되기 전에는 해당 모드의 신규 탈퇴 요청에 503 `WITHDRAWAL_UNAVAILABLE`을 반환한다. 별도 DB를 단순 조회하는 방법으로는 요청 경합을 막을 수 없다.
+- 분리 실행에서 공개 업로드·상품 등록은 Auction의 인증된 Catalog 경유 경로에서 회원 상태를 확인한다. 두 런타임을 모두 갱신하고 Auction V18과 Catalog V4를 적용한 뒤 `BIDFLOW_MEMBERS_REQUIRE_PROFILE=true` 및 `BIDFLOW_MEMBERS_SPLIT_WITHDRAWAL_ENABLED=true`를 설정하면 분리 모드의 탈퇴가 활성화된다. AWS에서는 추가로 기존 Cognito 설정 및 IAM 권한이 필요하다.
+
+### 분리 실행의 탈퇴와 등록 경합
+
+1. Auction은 회원 행을 잠근 상태에서 본인 입찰·판매 경매를 검사하고 탈퇴 의사를 `WITHDRAWING`으로 먼저 저장한다.
+2. 신뢰된 사설 호출로 Catalog에 회원 식별자와 현재 탈퇴 버전을 전달한다. Catalog는 판매자별 게이트 행의 잠금을 등록 트랜잭션과 공유한다. 미결 등록이 있으면 탈퇴를 거부한다. 미결 등록이 없으면 같은 트랜잭션에서 신규 등록을 동결한다. 이미 수락한 동일 등록 키의 결과와 이전 등록 조회는 유지한다.
+3. 동결 승인 뒤 Auction은 진행 중인 경매와 입찰을 다시 확인한다. Catalog에서 완료된 등록 결과는 Auction의 경매 생성 결정이 이미 커밋됐음을 의미한다. 재검사에서 거래가 발견되면 해제 의사를 영속화한 뒤 Catalog 동결을 해제하고 회원을 `ACTIVE`로 복구한다. 확인된 거부는 409로 반환한다.
+4. 장애 또는 응답 유실 시 Auction은 `WITHDRAWING`을 유지하고 같은 버전으로 요청을 재시도한다. Catalog는 완료된 버전의 동결을 다시 시작하거나 과거 해제가 새 동결을 풀지 못하게 한다. 미결 등록 이벤트가 실패 큐에 남으면 등록을 복구해 최종 상태로 전환해야 탈퇴할 수 있다.
+
+운영에서 설정을 켜기 전에 사설 ALB의 Catalog 동결·해제 POST 경로, 런타임 DB 권한, 실제 인증 연동을 확인한다. 회원 탈퇴가 진행 중인 상태에서 구버전 Catalog를 다시 가동하면 등록 동결을 적용하지 못하므로, 롤백 전에 탈퇴 작업을 정리하고 기존 Catalog 신규 쓰기 보류 절차를 따른다.
 
 ## T 인수 기준
 

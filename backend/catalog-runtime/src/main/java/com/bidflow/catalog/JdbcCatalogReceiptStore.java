@@ -48,6 +48,11 @@ final class JdbcCatalogReceiptStore {
     StoredReceipt accept(String key, String hash, UUID registrationId, ProductDraft product,
                          AuctionDraft draft, Instant acceptedAt, IdentifierGenerator ids, String thumbnail) {
         return transaction.execute(status -> {
+            var gate = lockMemberRegistration(draft.sellerId());
+            var previous = find(draft.sellerId(), key);
+            if (previous.isPresent()) return previous.get();
+            if (gate.frozen()) throw new RegistrationFrozen();
+
             Timestamp when = Timestamp.from(acceptedAt);
             UUID productId = draft.productId();
             int claimed = jdbc.update("""
@@ -75,6 +80,42 @@ final class JdbcCatalogReceiptStore {
                     AuctionCreationEvent.REQUESTED, registrationId.toString(), payload(registrationId, product, draft, acceptedAt), when);
             return new StoredReceipt(new CatalogReceipt(registrationId, productId, CatalogReceipt.State.PENDING, null, null), hash, 2);
         });
+    }
+
+    boolean freezeMemberRegistration(String seller, long version) {
+        return Boolean.TRUE.equals(transaction.execute(status -> {
+            var gate = lockMemberRegistration(seller);
+            if (gate.version() == version) return gate.frozen();
+            if (gate.frozen() || gate.version() > version) throw new WithdrawalVersionConflict();
+            boolean pending = Boolean.TRUE.equals(jdbc.queryForObject("""
+                    select exists (select 1 from catalog_registration where seller_id=? and state='PENDING')
+                    """, Boolean.class, seller));
+            updateGate(seller, version, !pending);
+            return !pending;
+        }));
+    }
+
+    void thawMemberRegistration(String seller, long version) {
+        transaction.executeWithoutResult(status -> {
+            var gate = lockMemberRegistration(seller);
+            if (gate.version() != version) throw new WithdrawalVersionConflict();
+            if (gate.frozen()) updateGate(seller, version, false);
+        });
+    }
+
+    private MemberRegistrationGate lockMemberRegistration(String seller) {
+        jdbc.update("""
+                insert into catalog_member_registration_gate (seller_id) values (?) on conflict do nothing
+                """, seller);
+        return jdbc.queryForObject("""
+                select withdrawal_version, frozen from catalog_member_registration_gate where seller_id=? for update
+                """, (row, index) -> new MemberRegistrationGate(row.getLong(1), row.getBoolean(2)), seller);
+    }
+
+    private void updateGate(String seller, long version, boolean frozen) {
+        jdbc.update("""
+                update catalog_member_registration_gate set withdrawal_version=?, frozen=? where seller_id=?
+                """, version, frozen, seller);
     }
 
     void applyResult(AuctionCreationEvent.Result result) {
@@ -110,5 +151,8 @@ final class JdbcCatalogReceiptStore {
     }
 
     record StoredReceipt(CatalogReceipt receipt, String hash, int hashVersion) { }
+    static final class RegistrationFrozen extends RuntimeException {}
+    static final class WithdrawalVersionConflict extends RuntimeException {}
+    private record MemberRegistrationGate(long version, boolean frozen) {}
     private record FinalState(String state, String reason) { }
 }

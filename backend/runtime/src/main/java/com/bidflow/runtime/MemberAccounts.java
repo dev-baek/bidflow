@@ -28,17 +28,23 @@ class MemberAccounts {
     private final Clock clock;
     private final boolean enforce;
     private final boolean split;
+    private final boolean splitWithdrawalEnabled;
     private final ObjectProvider<MemberIdentityDisabler> disabler;
+    private final ObjectProvider<CatalogRegistrationRoute> catalog;
 
     MemberAccounts(JdbcTemplate db, TransactionTemplate tx, Clock clock,
             @Value("${bidflow.members.require-profile:false}") boolean enforce,
-            Environment environment, ObjectProvider<MemberIdentityDisabler> disabler) {
+            @Value("${bidflow.members.split-withdrawal-enabled:false}") boolean splitWithdrawalEnabled,
+            Environment environment, ObjectProvider<MemberIdentityDisabler> disabler,
+            ObjectProvider<CatalogRegistrationRoute> catalog) {
         this.db = db;
         this.tx = tx;
         this.clock = clock;
         this.enforce = enforce;
         this.split = environment.matchesProfiles("catalog-creation", "catalog-cutover", "catalog-aws", "catalog-aws-events");
+        this.splitWithdrawalEnabled = splitWithdrawalEnabled;
         this.disabler = disabler;
+        this.catalog = catalog;
     }
 
     Profile profile(String subject) {
@@ -92,19 +98,34 @@ class MemberAccounts {
 
     boolean withdraw(String subject) {
         if (!withdrawalsEnabled()) throw failure(HttpStatus.SERVICE_UNAVAILABLE, "WITHDRAWAL_UNAVAILABLE");
-        return Boolean.TRUE.equals(tx.execute(status -> {
+        Long version = tx.execute(status -> {
             Profile current = find(subject, " for update")
                     .orElseThrow(() -> failure(HttpStatus.NOT_FOUND, "PROFILE_NOT_FOUND"));
-            if ("WITHDRAWN".equals(current.status())) return false;
-            if ("WITHDRAWING".equals(current.status())) return true;
+            if ("WITHDRAWN".equals(current.status())) return null;
+            if ("WITHDRAWING".equals(current.status())) return current.version();
             if (hasOpenObligations(subject)) throw failure(HttpStatus.CONFLICT, "ACTIVE_AUCTION_OBLIGATIONS");
             var now = time();
             db.update("""
                     update member_account set status = 'WITHDRAWING', withdrawal_next_attempt_at = ?,
                         version = version + 1, updated_at = ? where subject = ?
                     """, now, now, subject);
-            return true;
-        }));
+            return current.version() + 1;
+        });
+        if (version == null) return false;
+        if (split) {
+            // Persist the withdrawal intent before calling Catalog. A timeout can follow a remote commit.
+            var result = tx.execute(status -> {
+                var current = find(subject, " for update").orElseThrow();
+                if (current.version() != version) {
+                    return "ACTIVE".equals(current.status()) ? Fence.BLOCKED : Fence.READY;
+                }
+                return releasePending(subject) ? Fence.RELEASE : confirmCatalogFence(subject, version);
+            });
+            if (result == Fence.BLOCKED || (result == Fence.RELEASE && releaseCatalogFence(subject, version))) {
+                throw failure(HttpStatus.CONFLICT, "ACTIVE_AUCTION_OBLIGATIONS");
+            }
+        }
+        return true;
     }
 
     private boolean hasOpenObligations(String subject) {
@@ -117,19 +138,89 @@ class MemberAccounts {
     }
 
     boolean withdrawalsEnabled() {
-        return enforce && !split && disabler.getIfAvailable() != null;
+        return enforce && disabler.getIfAvailable() != null
+                && (!split || (splitWithdrawalEnabled && catalog.getIfAvailable() != null));
     }
 
     @Scheduled(fixedDelayString = "${bidflow.members.withdrawal-poll-ms:5000}", scheduler = "memberWithdrawalScheduler")
     void processWithdrawal() {
         if (!withdrawalsEnabled()) return;
-        tx.executeWithoutResult(status -> db.query("""
-                select subject from member_account where status = 'WITHDRAWING' and withdrawal_next_attempt_at <= ?
+        var release = tx.execute(status -> {
+            var next = db.query("""
+                select subject, version, withdrawal_release_pending from member_account
+                where status = 'WITHDRAWING' and withdrawal_next_attempt_at <= ?
                 order by withdrawal_next_attempt_at limit 1 for update skip locked
-                """, rows -> {
-            if (rows.next()) finishWithdrawal(rows.getString(1));
+                """, rows -> rows.next() ? new Withdrawal(rows.getString(1), rows.getLong(2), rows.getBoolean(3)) : null, time());
+            if (next == null) return null;
+            if (next.releasePending()) return split ? next : null;
+            var fence = split ? confirmCatalogFence(next.subject(), next.version()) : Fence.READY;
+            if (fence == Fence.RELEASE) return next;
+            if (fence == Fence.READY) {
+                finishWithdrawal(next.subject());
+            }
             return null;
-        }, time()));
+        });
+        if (release != null) releaseCatalogFence(release.subject(), release.version());
+    }
+
+    private Fence confirmCatalogFence(String subject, long version) {
+        var route = catalog.getObject();
+        final boolean frozen;
+        try {
+            frozen = route.freezeMember(subject, version);
+        } catch (RuntimeException failure) {
+            return retryCatalogFence(subject);
+        }
+        if (frozen) {
+            // Catalog first commits the registration result only after Auction has committed its decision.
+            // Once frozen, registrations that arrive late cannot introduce another auction.
+            if (!hasOpenObligations(subject)) return Fence.READY;
+            // Commit the release intent before sending thaw. A delayed thaw must never follow a disable decision
+            // for the same withdrawal, even if the obligation disappears while the response is in flight.
+            db.update("update member_account set withdrawal_release_pending = true where subject = ?", subject);
+            return Fence.RELEASE;
+        }
+        reactivate(subject);
+        return Fence.BLOCKED;
+    }
+
+    private boolean releaseCatalogFence(String subject, long version) {
+        return Boolean.TRUE.equals(tx.execute(status -> {
+            var current = find(subject, " for update").orElseThrow();
+            if (current.version() != version) return "ACTIVE".equals(current.status());
+            if (!releasePending(subject)) return false;
+            try {
+                catalog.getObject().thawMember(subject, version);
+            } catch (RuntimeException failure) {
+                retryCatalogFence(subject);
+                return false;
+            }
+            reactivate(subject);
+            return true;
+        }));
+    }
+
+    private boolean releasePending(String subject) {
+        return Boolean.TRUE.equals(db.queryForObject("""
+                select withdrawal_release_pending from member_account where subject = ?
+                """, Boolean.class, subject));
+    }
+
+    private void reactivate(String subject) {
+        db.update("""
+                update member_account set status = 'ACTIVE', withdrawal_next_attempt_at = null,
+                    withdrawal_release_pending = false, version = version + 1, updated_at = ? where subject = ?
+                """, time(), subject);
+    }
+
+    private Fence retryCatalogFence(String subject) {
+        log.warn("Catalog withdrawal gate not confirmed; retry scheduled");
+        deferWithdrawal(subject);
+        return Fence.RETRY;
+    }
+
+    private void deferWithdrawal(String subject) {
+        db.update("update member_account set withdrawal_next_attempt_at = ? where subject = ?", time().plusMinutes(1), subject);
     }
 
     private void finishWithdrawal(String subject) {
@@ -138,7 +229,7 @@ class MemberAccounts {
         } catch (RuntimeException failure) {
             log.warn(
                     "Account identity disable failed; retry scheduled ({})", failure.getClass().getSimpleName());
-            db.update("update member_account set withdrawal_next_attempt_at = ? where subject = ?", time().plusMinutes(1), subject);
+            deferWithdrawal(subject);
             return;
         }
         var now = time();
@@ -181,6 +272,8 @@ class MemberAccounts {
 
     record Profile(String nickname, String status, long version, Instant createdAt, Instant updatedAt) {}
     record Registration(boolean created, Profile profile) {}
+    private record Withdrawal(String subject, long version, boolean releasePending) {}
+    private enum Fence { READY, BLOCKED, RETRY, RELEASE }
 
     static final class Failure extends RuntimeException {
         final HttpStatus status;

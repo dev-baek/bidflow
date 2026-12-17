@@ -110,6 +110,10 @@ class CatalogController {
     @ResponseStatus(HttpStatus.CONFLICT)
     ErrorResponse uploadNotReady() { return new ErrorResponse("UPLOAD_NOT_READY"); }
 
+    @ExceptionHandler(JdbcCatalogReceiptStore.RegistrationFrozen.class)
+    @ResponseStatus(HttpStatus.FORBIDDEN)
+    ErrorResponse memberInactive() { return new ErrorResponse("ACCOUNT_INACTIVE"); }
+
     @ExceptionHandler(WonAmount.Invalid.class)
     @ResponseStatus(HttpStatus.BAD_REQUEST)
     ErrorResponse invalidAmount() { return new ErrorResponse("INVALID_WON_AMOUNT"); }
