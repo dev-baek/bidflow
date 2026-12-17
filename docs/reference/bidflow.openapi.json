@@ -1,0 +1,1537 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "BidFlow HTTP API",
+    "version": "1.0.0",
+    "description": "Git 133763e 기준. 인증 방식은 배포 프로필에 따라 하나만 사용합니다. local은 X-Actor-Id, 비로컬은 Cognito Bearer입니다. 로컬 전용 제어 경로는 일반 환경에서 제공되지 않습니다. 예시는 가상 값입니다."
+  },
+  "servers": [
+    {
+      "url": "http://localhost:8080",
+      "description": "로컬"
+    }
+  ],
+  "paths": {
+    "/api/v1/uploads/presign": {
+      "post": {
+        "tags": [
+          "업로드"
+        ],
+        "operationId": "presignUpload",
+        "summary": "BF-API-001 이미지 업로드 URL 발급",
+        "description": "판매자 계정으로 이미지 한 건의 PUT 서명 URL을 발급합니다. 서명은 15분간 유효합니다. actorId는 영문자, 숫자, 밑줄, 하이픈으로 구성한 1~128자입니다. 응답의 requiredHeaders를 적용해 파일 바이트를 uploadUrl로 직접 PUT합니다. 서명 요청에서 크기를 검사하며 서명에는 Content-Type을 반영합니다. 정책 위반 예외의 전용 HTTP 매핑은 없습니다.",
+        "parameters": [
+          {
+            "name": "X-Correlation-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "description": "형식이 잘못되거나 생략되면 서버에서 생성합니다."
+            }
+          }
+        ],
+        "security": [
+          {
+            "LocalActor": []
+          },
+          {
+            "Cognito": []
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "생성 완료",
+            "headers": {
+              "X-Correlation-Id": {
+                "schema": {
+                  "type": "string",
+                  "description": "요청 추적 키"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PresignUploadResponse"
+                },
+                "example": {
+                  "uploadId": "11111111-1111-4111-8111-111111111111",
+                  "objectKey": "products/seller01/11111111-1111-4111-8111-111111111111",
+                  "uploadUrl": "https://storage.example.invalid/upload?signature=example",
+                  "requiredHeaders": {
+                    "Content-Type": "image/jpeg"
+                  },
+                  "expiresAt": "2030-01-01T12:15:00Z"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "인증 필요 또는 인증 실패"
+          },
+          "403": {
+            "description": "접근 거부"
+          },
+          "400": {
+            "description": "요청 변환 또는 필수 입력 오류. 기본 오류 형식은 환경 의존."
+          },
+          "default": {
+            "description": "명시적 매핑 외의 오류는 HTTP 상태와 본문 형식이 고정되지 않습니다."
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PresignUploadRequest"
+              },
+              "example": {
+                "contentType": "image/jpeg",
+                "contentLength": 248000
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/listings": {
+      "post": {
+        "tags": [
+          "상품"
+        ],
+        "operationId": "createListing",
+        "summary": "BF-API-002 상품과 경매 등록",
+        "description": "이미지 존재를 확인한 뒤 상품, 이미지, 경매, 등록 키 및 ListingPublished 이벤트를 함께 저장합니다. 제목과 설명 길이는 앞뒤 공백을 제외합니다. 판매자와 키, 요청 해시가 같으면 기존 ID와 SCHEDULED를 반환합니다. 키 충돌, 미업로드, 상품·기간 오류는 서비스 예외이며 전용 HTTP 상태나 오류 코드는 정의되지 않았습니다.",
+        "parameters": [
+          {
+            "name": "X-Correlation-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "description": "형식이 잘못되거나 생략되면 서버에서 생성합니다."
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "description": "사용자별 재요청 식별 키. 공백 불가",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "\\S"
+            }
+          }
+        ],
+        "security": [
+          {
+            "LocalActor": []
+          },
+          {
+            "Cognito": []
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "생성 완료",
+            "headers": {
+              "X-Correlation-Id": {
+                "schema": {
+                  "type": "string",
+                  "description": "요청 추적 키"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreateListingResponse"
+                },
+                "example": {
+                  "productId": "33333333-3333-4333-8333-333333333333",
+                  "auctionId": "22222222-2222-4222-8222-222222222222",
+                  "status": "SCHEDULED"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "인증 필요 또는 인증 실패"
+          },
+          "403": {
+            "description": "접근 거부"
+          },
+          "400": {
+            "description": "요청 변환 또는 필수 입력 오류. 기본 오류 형식은 환경 의존."
+          },
+          "default": {
+            "description": "명시적 매핑 외의 오류는 HTTP 상태와 본문 형식이 고정되지 않습니다."
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateListingRequest"
+              },
+              "example": {
+                "title": "미러리스 카메라",
+                "description": "정상 작동하며 배터리 두 개를 포함합니다.",
+                "categoryId": "DIGITAL",
+                "conditionGrade": "GOOD",
+                "startingPrice": 10000,
+                "startsAt": "2030-01-01T13:00:00Z",
+                "endsAt": "2030-01-01T15:00:00Z",
+                "images": [
+                  {
+                    "uploadId": "11111111-1111-4111-8111-111111111111"
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/listings/search": {
+      "get": {
+        "tags": [
+          "상품"
+        ],
+        "operationId": "searchListings",
+        "summary": "BF-API-003 판매 상품 검색",
+        "description": "OpenSearch의 searchable=true 문서를 검색합니다. 모든 쿼리 인자는 선택입니다. minPrice는 maxPrice 이하여야 합니다. 동일 검색 조건과 정렬을 유지하고 커서를 URL 인코딩합니다. 결과가 size와 같으면 다음 커서가 생기므로 다음 페이지가 비어 있을 수 있습니다. NEWEST는 시작 시각 내림차순이며 모든 정렬은 productId 오름차순으로 동률을 해소합니다.",
+        "parameters": [
+          {
+            "name": "X-Correlation-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "description": "형식이 잘못되거나 생략되면 서버에서 생성합니다."
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "description": "앞뒤 공백을 제외한 제목 검색어",
+              "maxLength": 100,
+              "default": ""
+            }
+          },
+          {
+            "name": "categoryId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "description": "분류 필터",
+              "enum": [
+                "DIGITAL",
+                "FASHION",
+                "HOBBY",
+                "LIVING"
+              ]
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "description": "경매 상태 필터",
+              "enum": [
+                "SCHEDULED",
+                "ACTIVE"
+              ]
+            }
+          },
+          {
+            "name": "minPrice",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "description": "현재가 하한 포함",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "maxPrice",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "description": "현재가 상한 포함",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "endsBefore",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "description": "이 시각까지 종료하는 경매 (경계 포함)",
+              "format": "date-time"
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "description": "정렬 기준",
+              "enum": [
+                "RELEVANCE",
+                "ENDING_SOON",
+                "PRICE_ASC",
+                "PRICE_DESC",
+                "NEWEST"
+              ],
+              "default": "RELEVANCE"
+            }
+          },
+          {
+            "name": "size",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "description": "한 페이지 건수",
+              "minimum": 1,
+              "maximum": 50,
+              "default": 20
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "description": "직전 응답의 nextCursor"
+            }
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "조회 또는 처리 성공",
+            "headers": {
+              "X-Correlation-Id": {
+                "schema": {
+                  "type": "string",
+                  "description": "요청 추적 키"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SearchListingsResponse"
+                },
+                "example": {
+                  "items": [
+                    {
+                      "productId": "33333333-3333-4333-8333-333333333333",
+                      "auctionId": "22222222-2222-4222-8222-222222222222",
+                      "title": "미러리스 카메라",
+                      "categoryId": "DIGITAL",
+                      "thumbnailObjectKey": "products/seller01/11111111-1111-4111-8111-111111111111",
+                      "currentPrice": 10000,
+                      "status": "SCHEDULED",
+                      "endsAt": "2030-01-01T15:00:00Z"
+                    }
+                  ],
+                  "nextCursor": null
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "INVALID_SEARCH_QUERY · 입력 바인딩 단계의 오류 본문은 다를 수 있습니다.",
+            "headers": {
+              "X-Correlation-Id": {
+                "schema": {
+                  "type": "string",
+                  "description": "요청 추적 키"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "code"
+                  ],
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "description": "업무 오류 코드",
+                      "enum": [
+                        "INVALID_SEARCH_QUERY"
+                      ]
+                    }
+                  }
+                },
+                "example": {
+                  "code": "INVALID_SEARCH_QUERY"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "SEARCH_UNAVAILABLE",
+            "headers": {
+              "X-Correlation-Id": {
+                "schema": {
+                  "type": "string",
+                  "description": "요청 추적 키"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "code"
+                  ],
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "description": "업무 오류 코드",
+                      "enum": [
+                        "SEARCH_UNAVAILABLE"
+                      ]
+                    }
+                  }
+                },
+                "example": {
+                  "code": "SEARCH_UNAVAILABLE"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "명시적 매핑 외의 오류는 HTTP 상태와 본문 형식이 고정되지 않습니다."
+          }
+        }
+      }
+    },
+    "/api/v1/auctions/{auctionId}": {
+      "get": {
+        "tags": [
+          "경매"
+        ],
+        "operationId": "getAuction",
+        "summary": "BF-API-004 공개 경매 상세 조회",
+        "description": "PostgreSQL에서 경매, 상품명, 대표 이미지와 종료 결과를 조회합니다. 선두 및 낙찰자 ID와 자동 상한은 반환하지 않습니다. 검색 목록은 색인 시점 가격을 표시합니다. 일반 승인 이벤트만으로는 재색인하지 않으므로 최신 가격과 마감 시각은 이 응답에서 확인합니다. 실시간 갱신 수신 시와 재연결 시 웹이 상세를 다시 조회합니다.",
+        "parameters": [
+          {
+            "name": "X-Correlation-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "description": "형식이 잘못되거나 생략되면 서버에서 생성합니다."
+            }
+          },
+          {
+            "name": "auctionId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "description": "경매 ID",
+              "format": "uuid"
+            }
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "조회 또는 처리 성공",
+            "headers": {
+              "X-Correlation-Id": {
+                "schema": {
+                  "type": "string",
+                  "description": "요청 추적 키"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GetAuctionResponse"
+                },
+                "example": {
+                  "auctionId": "22222222-2222-4222-8222-222222222222",
+                  "title": "미러리스 카메라",
+                  "thumbnailObjectKey": "products/seller01/11111111-1111-4111-8111-111111111111",
+                  "currentPrice": 11000,
+                  "endsAt": "2030-01-01T15:00:00Z",
+                  "status": "ACTIVE",
+                  "auctionVersion": 2,
+                  "outcome": null,
+                  "finalPrice": null
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "요청 변환 또는 필수 입력 오류. 기본 오류 형식은 환경 의존."
+          },
+          "404": {
+            "description": "AUCTION_NOT_FOUND",
+            "headers": {
+              "X-Correlation-Id": {
+                "schema": {
+                  "type": "string",
+                  "description": "요청 추적 키"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "code"
+                  ],
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "description": "업무 오류 코드",
+                      "enum": [
+                        "AUCTION_NOT_FOUND"
+                      ]
+                    }
+                  }
+                },
+                "example": {
+                  "code": "AUCTION_NOT_FOUND"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "명시적 매핑 외의 오류는 HTTP 상태와 본문 형식이 고정되지 않습니다."
+          }
+        }
+      }
+    },
+    "/api/v1/auctions/{auctionId}/bid-requests": {
+      "post": {
+        "tags": [
+          "입찰"
+        ],
+        "operationId": "createBidRequest",
+        "summary": "BF-API-005 입찰 접수",
+        "description": "요청과 BidCommandRequested 발행 항목을 저장합니다. 202는 접수 성공을 뜻하며 승인 여부는 정산 후 bid.result로 전달합니다. 입찰자와 키가 같으면 auctionId, bidKind, amount 해시를 비교합니다. 일치하면 기존 ID를 반환합니다. 현재가 대비 최소 금액 및 마감 검사는 소비자 처리 시점에 수행합니다. 존재하지 않는 경매에 대한 별도 404 매핑은 없습니다.",
+        "parameters": [
+          {
+            "name": "X-Correlation-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "description": "형식이 잘못되거나 생략되면 서버에서 생성합니다."
+            }
+          },
+          {
+            "name": "auctionId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "description": "경매 ID",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "description": "사용자별 재요청 식별 키. 공백 불가",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "\\S"
+            }
+          }
+        ],
+        "security": [
+          {
+            "LocalActor": []
+          },
+          {
+            "Cognito": []
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "접수 완료",
+            "headers": {
+              "X-Correlation-Id": {
+                "schema": {
+                  "type": "string",
+                  "description": "요청 추적 키"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreateBidRequestResponse"
+                },
+                "example": {
+                  "bidRequestId": "44444444-4444-4444-8444-444444444444",
+                  "status": "RECEIVED"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "인증 필요 또는 인증 실패"
+          },
+          "403": {
+            "description": "접근 거부"
+          },
+          "400": {
+            "description": "INVALID_BID_REQUEST · 입력 바인딩 단계의 오류 본문은 다를 수 있습니다.",
+            "headers": {
+              "X-Correlation-Id": {
+                "schema": {
+                  "type": "string",
+                  "description": "요청 추적 키"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "code"
+                  ],
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "description": "업무 오류 코드",
+                      "enum": [
+                        "INVALID_BID_REQUEST"
+                      ]
+                    }
+                  }
+                },
+                "example": {
+                  "code": "INVALID_BID_REQUEST"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "IDEMPOTENCY_KEY_PAYLOAD_MISMATCH",
+            "headers": {
+              "X-Correlation-Id": {
+                "schema": {
+                  "type": "string",
+                  "description": "요청 추적 키"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "code"
+                  ],
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "description": "업무 오류 코드",
+                      "enum": [
+                        "IDEMPOTENCY_KEY_PAYLOAD_MISMATCH"
+                      ]
+                    }
+                  }
+                },
+                "example": {
+                  "code": "IDEMPOTENCY_KEY_PAYLOAD_MISMATCH"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "명시적 매핑 외의 오류는 HTTP 상태와 본문 형식이 고정되지 않습니다."
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateBidRequestRequest"
+              },
+              "example": {
+                "bidKind": "DIRECT",
+                "amount": 11000
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/me/auctions/{auctionId}/outcome": {
+      "get": {
+        "tags": [
+          "경매"
+        ],
+        "operationId": "getMyOutcome",
+        "summary": "BF-API-006 본인 낙찰 결과 조회",
+        "description": "인증 주체의 승인 원장 유무와 낙찰자 일치 여부를 판정합니다. 성공 및 경매 미존재 응답에 Cache-Control: no-store를 설정합니다. 정산 승인과 최종 낙찰은 별개입니다. 다른 사용자 ID를 입력받지 않습니다. 개인별 판정은 경매 상태, auction_result와 본인의 bid_ledger 기록으로 결정합니다.",
+        "parameters": [
+          {
+            "name": "X-Correlation-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "description": "형식이 잘못되거나 생략되면 서버에서 생성합니다."
+            }
+          },
+          {
+            "name": "auctionId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "description": "경매 ID",
+              "format": "uuid"
+            }
+          }
+        ],
+        "security": [
+          {
+            "LocalActor": []
+          },
+          {
+            "Cognito": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "조회 또는 처리 성공",
+            "headers": {
+              "X-Correlation-Id": {
+                "schema": {
+                  "type": "string",
+                  "description": "요청 추적 키"
+                }
+              },
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "description": "캐시 금지",
+                  "enum": [
+                    "no-store"
+                  ]
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GetMyOutcomeResponse"
+                },
+                "example": {
+                  "auctionId": "22222222-2222-4222-8222-222222222222",
+                  "outcome": "WON"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "인증 필요 또는 인증 실패"
+          },
+          "403": {
+            "description": "접근 거부"
+          },
+          "400": {
+            "description": "요청 변환 또는 필수 입력 오류. 기본 오류 형식은 환경 의존."
+          },
+          "404": {
+            "description": "AUCTION_NOT_FOUND",
+            "headers": {
+              "X-Correlation-Id": {
+                "schema": {
+                  "type": "string",
+                  "description": "요청 추적 키"
+                }
+              },
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "description": "캐시 금지",
+                  "enum": [
+                    "no-store"
+                  ]
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "code"
+                  ],
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "description": "업무 오류 코드",
+                      "enum": [
+                        "AUCTION_NOT_FOUND"
+                      ]
+                    }
+                  }
+                },
+                "example": {
+                  "code": "AUCTION_NOT_FOUND"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "명시적 매핑 외의 오류는 HTTP 상태와 본문 형식이 고정되지 않습니다."
+          }
+        }
+      }
+    },
+    "/api/internal/search/reindex": {
+      "post": {
+        "tags": [
+          "내부"
+        ],
+        "operationId": "reindexSearch",
+        "summary": "BF-API-007 상품 검색 전체 재색인",
+        "description": "상품 ID 순으로 DB를 읽어 최신 경매와 조합한 문서를 동기식으로 upsert합니다. 인덱스 삭제 작업은 수행하지 않습니다. 인증 필요. 별도의 관리자 역할 검사는 없습니다. 1 미만이면 서비스에서 예외가 발생하며 전용 오류 응답 매핑은 없습니다.",
+        "parameters": [
+          {
+            "name": "X-Correlation-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "description": "형식이 잘못되거나 생략되면 서버에서 생성합니다."
+            }
+          },
+          {
+            "name": "pageSize",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 100,
+              "description": "DB 조회 배치 크기"
+            }
+          }
+        ],
+        "security": [
+          {
+            "LocalActor": []
+          },
+          {
+            "Cognito": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "조회 또는 처리 성공",
+            "headers": {
+              "X-Correlation-Id": {
+                "schema": {
+                  "type": "string",
+                  "description": "요청 추적 키"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReindexSearchResponse"
+                },
+                "example": {
+                  "indexedCount": 42
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "인증 필요 또는 인증 실패"
+          },
+          "403": {
+            "description": "접근 거부"
+          },
+          "400": {
+            "description": "요청 변환 또는 필수 입력 오류. 기본 오류 형식은 환경 의존."
+          },
+          "default": {
+            "description": "명시적 매핑 외의 오류는 HTTP 상태와 본문 형식이 고정되지 않습니다."
+          }
+        }
+      }
+    },
+    "/api/internal/e2e/clock": {
+      "post": {
+        "tags": [
+          "E2E"
+        ],
+        "operationId": "setE2eClock",
+        "summary": "BF-API-008 E2E 기준 시각 설정",
+        "description": "e2e 프로필에서 주입한 Clock의 시각을 바꿉니다. 시스템 시계 또는 DB 시계에는 적용되지 않습니다.",
+        "parameters": [
+          {
+            "name": "X-Correlation-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "description": "형식이 잘못되거나 생략되면 서버에서 생성합니다."
+            }
+          }
+        ],
+        "security": [
+          {
+            "LocalActor": []
+          },
+          {
+            "Cognito": []
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "처리 완료, 본문 없음",
+            "headers": {
+              "X-Correlation-Id": {
+                "schema": {
+                  "type": "string",
+                  "description": "요청 추적 키"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "인증 필요 또는 인증 실패"
+          },
+          "403": {
+            "description": "접근 거부"
+          },
+          "400": {
+            "description": "요청 변환 또는 필수 입력 오류. 기본 오류 형식은 환경 의존."
+          },
+          "default": {
+            "description": "명시적 매핑 외의 오류는 HTTP 상태와 본문 형식이 고정되지 않습니다."
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetE2eClockRequest"
+              },
+              "example": {
+                "instant": "2030-01-01T12:00:00Z"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/internal/e2e/bid-settlement/stop": {
+      "post": {
+        "tags": [
+          "E2E"
+        ],
+        "operationId": "stopSettlement",
+        "summary": "BF-API-009 E2E 정산 소비자 중지",
+        "description": "로컬 E2E 전용입니다. bid-settlement 리스너만 제어합니다. local 및 e2e 프로필, 제어 플래그 활성화, 루프백 바인딩과 전달 헤더 차단이 필요합니다.",
+        "parameters": [
+          {
+            "name": "X-Correlation-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "description": "형식이 잘못되거나 생략되면 서버에서 생성합니다."
+            }
+          }
+        ],
+        "security": [
+          {
+            "LocalActor": []
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "처리 완료, 본문 없음",
+            "headers": {
+              "X-Correlation-Id": {
+                "schema": {
+                  "type": "string",
+                  "description": "요청 추적 키"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "인증 필요 또는 인증 실패"
+          },
+          "403": {
+            "description": "루프백 또는 전달 헤더 조건 위반",
+            "headers": {
+              "X-Correlation-Id": {
+                "schema": {
+                  "type": "string",
+                  "description": "요청 추적 키"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "정산 리스너 없음",
+            "headers": {
+              "X-Correlation-Id": {
+                "schema": {
+                  "type": "string",
+                  "description": "요청 추적 키"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "명시적 매핑 외의 오류는 HTTP 상태와 본문 형식이 고정되지 않습니다."
+          }
+        }
+      }
+    },
+    "/api/internal/e2e/bid-settlement/start": {
+      "post": {
+        "tags": [
+          "E2E"
+        ],
+        "operationId": "startSettlement",
+        "summary": "BF-API-010 E2E 정산 소비자 시작",
+        "description": "로컬 E2E 전용입니다. bid-settlement 리스너만 제어합니다. local 및 e2e 프로필, 제어 플래그 활성화, 루프백 바인딩과 전달 헤더 차단이 필요합니다.",
+        "parameters": [
+          {
+            "name": "X-Correlation-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "description": "형식이 잘못되거나 생략되면 서버에서 생성합니다."
+            }
+          }
+        ],
+        "security": [
+          {
+            "LocalActor": []
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "처리 완료, 본문 없음",
+            "headers": {
+              "X-Correlation-Id": {
+                "schema": {
+                  "type": "string",
+                  "description": "요청 추적 키"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "인증 필요 또는 인증 실패"
+          },
+          "403": {
+            "description": "루프백 또는 전달 헤더 조건 위반",
+            "headers": {
+              "X-Correlation-Id": {
+                "schema": {
+                  "type": "string",
+                  "description": "요청 추적 키"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "정산 리스너 없음",
+            "headers": {
+              "X-Correlation-Id": {
+                "schema": {
+                  "type": "string",
+                  "description": "요청 추적 키"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "명시적 매핑 외의 오류는 HTTP 상태와 본문 형식이 고정되지 않습니다."
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "LocalActor": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "X-Actor-Id",
+        "description": "local 전용"
+      },
+      "Cognito": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "JWT",
+        "description": "비로컬 Cognito Access Token"
+      }
+    },
+    "schemas": {
+      "PresignUploadRequest": {
+        "type": "object",
+        "required": [
+          "contentType",
+          "contentLength"
+        ],
+        "properties": {
+          "contentType": {
+            "type": "string",
+            "description": "이미지 MIME 타입",
+            "enum": [
+              "image/jpeg",
+              "image/png",
+              "image/webp"
+            ]
+          },
+          "contentLength": {
+            "type": "integer",
+            "format": "int64",
+            "description": "신고한 파일 크기 (byte)",
+            "minimum": 1,
+            "maximum": 10485760
+          }
+        }
+      },
+      "PresignUploadResponse": {
+        "type": "object",
+        "required": [
+          "uploadId",
+          "objectKey",
+          "uploadUrl",
+          "requiredHeaders",
+          "expiresAt"
+        ],
+        "properties": {
+          "uploadId": {
+            "type": "string",
+            "description": "업로드 서명 발급 ID",
+            "format": "uuid"
+          },
+          "objectKey": {
+            "type": "string",
+            "description": "products/{actorId}/{uploadId}"
+          },
+          "uploadUrl": {
+            "type": "string",
+            "description": "서명된 PUT URL",
+            "format": "uri"
+          },
+          "requiredHeaders": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "업로드 시 전송할 Content-Type 등"
+          },
+          "expiresAt": {
+            "type": "string",
+            "description": "서명 만료 시각",
+            "format": "date-time"
+          }
+        }
+      },
+      "CreateListingRequest": {
+        "type": "object",
+        "required": [
+          "title",
+          "description",
+          "categoryId",
+          "conditionGrade",
+          "startingPrice",
+          "startsAt",
+          "endsAt",
+          "images"
+        ],
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "상품명",
+            "minLength": 2,
+            "maxLength": 100
+          },
+          "description": {
+            "type": "string",
+            "description": "상품 설명",
+            "minLength": 10,
+            "maxLength": 5000
+          },
+          "categoryId": {
+            "type": "string",
+            "description": "공백 불가. DB 길이 한도",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "conditionGrade": {
+            "type": "string",
+            "description": "상품 등급",
+            "enum": [
+              "NEW",
+              "LIKE_NEW",
+              "GOOD",
+              "FAIR",
+              "POOR"
+            ]
+          },
+          "startingPrice": {
+            "type": "integer",
+            "format": "int64",
+            "description": "시작가 (원)",
+            "minimum": 1000
+          },
+          "startsAt": {
+            "type": "string",
+            "description": "서버 기준 10분 이후부터 허용",
+            "format": "date-time"
+          },
+          "endsAt": {
+            "type": "string",
+            "description": "시작부터 10분 이상 14일 이하",
+            "format": "date-time"
+          },
+          "images": {
+            "type": "array",
+            "description": "표시 순서대로 입력",
+            "items": {
+              "type": "object",
+              "required": [
+                "uploadId"
+              ],
+              "properties": {
+                "uploadId": {
+                  "type": "string",
+                  "description": "업로드 서명 발급 ID",
+                  "format": "uuid"
+                }
+              }
+            },
+            "minItems": 1,
+            "maxItems": 10
+          }
+        }
+      },
+      "CreateListingResponse": {
+        "type": "object",
+        "required": [
+          "productId",
+          "auctionId",
+          "status"
+        ],
+        "properties": {
+          "productId": {
+            "type": "string",
+            "description": "상품 ID",
+            "format": "uuid"
+          },
+          "auctionId": {
+            "type": "string",
+            "description": "경매 ID",
+            "format": "uuid"
+          },
+          "status": {
+            "type": "string",
+            "description": "등록 응답 상태",
+            "enum": [
+              "SCHEDULED"
+            ]
+          }
+        }
+      },
+      "SearchListingsResponse": {
+        "type": "object",
+        "required": [
+          "items",
+          "nextCursor"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "description": "검색 결과 목록",
+            "items": {
+              "type": "object",
+              "required": [
+                "productId",
+                "auctionId",
+                "title",
+                "categoryId",
+                "thumbnailObjectKey",
+                "currentPrice",
+                "status",
+                "endsAt"
+              ],
+              "properties": {
+                "productId": {
+                  "type": "string",
+                  "description": "상품 ID",
+                  "format": "uuid"
+                },
+                "auctionId": {
+                  "type": "string",
+                  "description": "경매 ID",
+                  "format": "uuid",
+                  "nullable": true
+                },
+                "title": {
+                  "type": "string",
+                  "description": "상품명"
+                },
+                "categoryId": {
+                  "type": "string",
+                  "description": "분류 코드"
+                },
+                "thumbnailObjectKey": {
+                  "type": "string",
+                  "description": "대표 이미지 객체 키",
+                  "nullable": true
+                },
+                "currentPrice": {
+                  "type": "integer",
+                  "format": "int64",
+                  "description": "공개 현재가 (원)",
+                  "minimum": 1000
+                },
+                "status": {
+                  "type": "string",
+                  "description": "경매 상태",
+                  "enum": [
+                    "SCHEDULED",
+                    "ACTIVE",
+                    "ENDED",
+                    "CANCELLED"
+                  ]
+                },
+                "endsAt": {
+                  "type": "string",
+                  "description": "연장을 반영한 마감 시각",
+                  "format": "date-time"
+                }
+              }
+            }
+          },
+          "nextCursor": {
+            "type": "string",
+            "description": "다음 페이지 커서. 마지막은 null 가능",
+            "nullable": true
+          }
+        }
+      },
+      "GetAuctionResponse": {
+        "type": "object",
+        "required": [
+          "auctionId",
+          "title",
+          "thumbnailObjectKey",
+          "currentPrice",
+          "endsAt",
+          "status",
+          "auctionVersion",
+          "outcome",
+          "finalPrice"
+        ],
+        "properties": {
+          "auctionId": {
+            "type": "string",
+            "description": "경매 ID",
+            "format": "uuid"
+          },
+          "title": {
+            "type": "string",
+            "description": "상품명"
+          },
+          "thumbnailObjectKey": {
+            "type": "string",
+            "description": "대표 이미지 객체 키",
+            "nullable": true
+          },
+          "currentPrice": {
+            "type": "integer",
+            "format": "int64",
+            "description": "공개 현재가 (원)",
+            "minimum": 1000
+          },
+          "endsAt": {
+            "type": "string",
+            "description": "연장을 반영한 마감 시각",
+            "format": "date-time"
+          },
+          "status": {
+            "type": "string",
+            "description": "경매 상태",
+            "enum": [
+              "SCHEDULED",
+              "ACTIVE",
+              "ENDED",
+              "CANCELLED"
+            ]
+          },
+          "auctionVersion": {
+            "type": "integer",
+            "format": "int64",
+            "description": "경매 변경 버전",
+            "minimum": 1
+          },
+          "outcome": {
+            "type": "string",
+            "description": "결과 확정 전 null",
+            "enum": [
+              "SOLD",
+              "UNSOLD",
+              null
+            ],
+            "nullable": true
+          },
+          "finalPrice": {
+            "type": "integer",
+            "format": "int64",
+            "description": "낙찰 시 확정 금액. 그 외 null",
+            "nullable": true
+          }
+        }
+      },
+      "CreateBidRequestRequest": {
+        "type": "object",
+        "required": [
+          "bidKind",
+          "amount"
+        ],
+        "properties": {
+          "bidKind": {
+            "type": "string",
+            "description": "직접 입찰 또는 자동 상한",
+            "enum": [
+              "DIRECT",
+              "AUTO_MAX"
+            ]
+          },
+          "amount": {
+            "type": "integer",
+            "format": "int64",
+            "description": "직접가 또는 상한 (원)",
+            "minimum": 1000
+          }
+        }
+      },
+      "CreateBidRequestResponse": {
+        "type": "object",
+        "required": [
+          "bidRequestId",
+          "status"
+        ],
+        "properties": {
+          "bidRequestId": {
+            "type": "string",
+            "description": "입찰 요청 추적 ID",
+            "format": "uuid"
+          },
+          "status": {
+            "type": "string",
+            "description": "재요청에도 동일한 접수 상태",
+            "enum": [
+              "RECEIVED"
+            ]
+          }
+        }
+      },
+      "GetMyOutcomeResponse": {
+        "type": "object",
+        "required": [
+          "auctionId",
+          "outcome"
+        ],
+        "properties": {
+          "auctionId": {
+            "type": "string",
+            "description": "경매 ID",
+            "format": "uuid"
+          },
+          "outcome": {
+            "type": "string",
+            "description": "본인 기준 결과",
+            "enum": [
+              "NOT_FINALIZED",
+              "NOT_APPLICABLE",
+              "NOT_PARTICIPATED",
+              "WON",
+              "LOST"
+            ]
+          }
+        }
+      },
+      "ReindexSearchResponse": {
+        "type": "object",
+        "required": [
+          "indexedCount"
+        ],
+        "properties": {
+          "indexedCount": {
+            "type": "integer",
+            "description": "처리한 문서 수"
+          }
+        }
+      },
+      "SetE2eClockRequest": {
+        "type": "object",
+        "required": [
+          "instant"
+        ],
+        "properties": {
+          "instant": {
+            "type": "string",
+            "description": "변경할 UTC 기준 시각",
+            "format": "date-time"
+          }
+        }
+      }
+    }
+  }
+}
