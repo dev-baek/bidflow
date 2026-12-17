@@ -55,8 +55,12 @@ final class CatalogCutoverGuard implements AutoCloseable {
 
     boolean aws() { return aws; }
 
+    boolean authenticated(HttpServletRequest request) {
+        return proof.matches(request.getHeaders(CutoverProof.HEADER));
+    }
+
     void require(HttpServletRequest request, boolean write) {
-        if (!proof.matches(request.getHeaders(CutoverProof.HEADER))) {
+        if (!authenticated(request)) {
             throw new ListingRegistrationUnavailableException(null);
         }
         if (!write) return;

@@ -1,5 +1,6 @@
 package com.bidflow.runtime;
 
+import com.bidflow.application.listing.CatalogWithdrawalContract;
 import com.bidflow.application.listing.CutoverProof;
 import com.bidflow.application.storage.ProductImagePolicy;
 import com.fasterxml.jackson.core.JsonParser;
@@ -118,6 +119,38 @@ class CatalogRegistrationRoute implements HandlerInterceptor, WebMvcConfigurer, 
 
     Destination destination() { return destination; }
 
+    boolean freezeMember(String subject, long version) {
+        int status = memberGateRequest(CatalogWithdrawalContract.FREEZE, subject, version);
+        if (status == 204) return true;
+        if (status == 409) return false;
+        throw new IllegalStateException("Catalog did not confirm the member gate");
+    }
+
+    void thawMember(String subject, long version) {
+        if (memberGateRequest(CatalogWithdrawalContract.THAW, subject, version) != 204) {
+            throw new IllegalStateException("Catalog did not confirm release of the member gate");
+        }
+    }
+
+    private int memberGateRequest(String path, String subject, long version) {
+        if (!ACTOR.matcher(subject).matches() || version < 1) throw new IllegalArgumentException("Invalid member gate request");
+        var request = HttpRequest.newBuilder(destination.origin().resolve(path)).timeout(TIMEOUT)
+                .header("X-Actor-Id", subject).header(CatalogWithdrawalContract.VERSION, Long.toString(version))
+                .header(CutoverProof.HEADER, destination.registrationProof().outbound())
+                .POST(HttpRequest.BodyPublishers.noBody()).build();
+        var pending = client.sendAsync(request, HttpResponse.BodyHandlers.discarding());
+        try {
+            return pending.get(TIMEOUT.toMillis(), TimeUnit.MILLISECONDS).statusCode();
+        } catch (InterruptedException failure) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException("Catalog member gate interrupted", failure);
+        } catch (ExecutionException | TimeoutException failure) {
+            throw new IllegalStateException("Catalog member gate unavailable", failure);
+        } finally {
+            pending.cancel(true);
+        }
+    }
+
     private static HttpClient httpClient() {
         return HttpClient.newBuilder().connectTimeout(TIMEOUT).proxy(HttpClient.Builder.NO_PROXY)
                 .followRedirects(HttpClient.Redirect.NEVER).build();
@@ -180,6 +213,9 @@ class CatalogRegistrationRoute implements HandlerInterceptor, WebMvcConfigurer, 
             int status = result.statusCode();
             if (status == 404 && path.equals(RECEIPT)) return send(response, 404, null);
             if (status == 400) return error(response, 400, knownCode(result.body(), 400));
+            if (status == 403 && path.equals(LISTINGS) && "ACCOUNT_INACTIVE".equals(knownCode(result.body(), 403))) {
+                return error(response, 403, "ACCOUNT_INACTIVE");
+            }
             if (status == 409 && path.equals(LISTINGS)) {
                 String code = knownCode(result.body(), 409);
                 return code == null ? error(response, 503, UNAVAILABLE) : error(response, 409, code);
@@ -223,6 +259,7 @@ class CatalogRegistrationRoute implements HandlerInterceptor, WebMvcConfigurer, 
         JsonNode node = json.readValue(body);
         String code = node == null ? "" : node.path("code").asText();
         if (status == 400) return code.equals("INVALID_WON_AMOUNT") ? code : "INVALID_CATALOG_REQUEST";
+        if (status == 403) return code.equals("ACCOUNT_INACTIVE") ? code : null;
         return Set.of("UPLOAD_NOT_READY", "IDEMPOTENCY_KEY_PAYLOAD_MISMATCH").contains(code) ? code : null;
     }
 

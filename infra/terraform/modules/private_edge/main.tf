@@ -55,7 +55,10 @@ locals {
     catalog_write   = { priority = 20, service = "catalog", method = "POST", paths = ["/api/v1/uploads/presign", "/api/v1/listings"] }
     catalog_receipt = { priority = 21, service = "catalog", method = "GET", paths = ["/api/v1/me/listing-registration"] }
     catalog_images  = { priority = 22, service = "catalog", method = "GET", regex = "^/internal/v1/auctions/[0-9a-f-]{36}/images(/(thumbnail|[0-9a-f-]{36}))?$" }
-    search          = { priority = 30, service = "search", method = "GET", paths = ["/api/v1/listings/search"] }
+    catalog_member_withdrawal = { priority = 23, service = "catalog", method = "POST", paths = [
+      "/internal/v1/member-withdrawal/freeze", "/internal/v1/member-withdrawal/thaw"
+    ] }
+    search = { priority = 30, service = "search", method = "GET", paths = ["/api/v1/listings/search"] }
   }
 }
 

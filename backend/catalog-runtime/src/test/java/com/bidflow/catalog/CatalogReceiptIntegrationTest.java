@@ -50,7 +50,10 @@ class CatalogReceiptIntegrationTest {
     }
 
     @BeforeEach void clean() {
-        jdbc.execute("truncate catalog_creation_outbox, catalog_product_image, catalog_registration, catalog_product");
+        jdbc.execute("""
+                truncate catalog_creation_outbox, catalog_product_image, catalog_registration, catalog_product,
+                    catalog_member_registration_gate
+                """);
     }
 
     @Test void concurrentRetriesCommitOneReceiptProductImageAndCommand() throws Exception {
@@ -147,6 +150,53 @@ class CatalogReceiptIntegrationTest {
     }
 
     private static Optional<StoredObject> available(String key) { return Optional.of(new StoredObject(key, "image/jpeg", 150)); }
+
+    @Test void pendingRegistrationsBlockFreezeAndStaleOperationsCannotReleaseANewerFence() {
+        var service = service(CatalogReceiptIntegrationTest::available);
+        var store = new JdbcCatalogReceiptStore(dataSource, new ObjectMapper());
+        var pending = service.accept(command("before", "Camera A"), "alice", NOW, UUID::randomUUID).receipt();
+        assertThat(store.freezeMemberRegistration("alice", 2)).isFalse();
+        UUID auction = jdbc.queryForObject("select auction_id from catalog_registration where registration_id=?",
+                UUID.class, pending.registrationId());
+        store.applyResult(new AuctionCreationEvent.Result(pending.registrationId(), pending.productId(), auction,
+                "START_TIME_PASSED"));
+
+        assertThat(store.freezeMemberRegistration("alice", 2)).isFalse();
+        assertThat(store.freezeMemberRegistration("alice", 4)).isTrue();
+        assertThat(store.freezeMemberRegistration("alice", 4)).isTrue();
+        assertThatThrownBy(() -> store.thawMemberRegistration("alice", 2))
+                .isInstanceOf(JdbcCatalogReceiptStore.WithdrawalVersionConflict.class);
+        assertThatThrownBy(() -> service.accept(command("late", "Camera B"), "alice", NOW, UUID::randomUUID))
+                .isInstanceOf(JdbcCatalogReceiptStore.RegistrationFrozen.class);
+        assertThat(service.find("alice", "before").orElseThrow().state()).isEqualTo(CatalogReceipt.State.REJECTED);
+
+        store.thawMemberRegistration("alice", 4);
+        assertThat(store.freezeMemberRegistration("alice", 4)).isFalse();
+        assertThat(service.accept(command("late", "Camera B"), "alice", NOW, UUID::randomUUID).receipt().state())
+                .isEqualTo(CatalogReceipt.State.PENDING);
+    }
+
+    @Test void concurrentFirstRegistrationAndFreezeCannotBothSucceed() throws Exception {
+        var store = new JdbcCatalogReceiptStore(dataSource, new ObjectMapper());
+        var service = service(CatalogReceiptIntegrationTest::available);
+        var start = new CyclicBarrier(2);
+        try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
+            var frozen = pool.submit(() -> {
+                start.await(5, TimeUnit.SECONDS);
+                return store.freezeMemberRegistration("alice", 2);
+            });
+            var accepted = pool.submit(() -> {
+                start.await(5, TimeUnit.SECONDS);
+                try {
+                    service.accept(command("race", "Camera A"), "alice", NOW, UUID::randomUUID);
+                    return true;
+                } catch (JdbcCatalogReceiptStore.RegistrationFrozen blocked) {
+                    return false;
+                }
+            });
+            assertThat(frozen.get(10, TimeUnit.SECONDS)).isNotEqualTo(accepted.get(10, TimeUnit.SECONDS));
+        }
+    }
 
     @Test void finalizesOnlyTheBoundReceiptAndNeverReversesATerminalResult() {
         var pending = service(CatalogReceiptIntegrationTest::available)
