@@ -15,8 +15,17 @@ run "classic_public_client_has_exact_oauth_contract" {
   }
 
   assert {
-    condition     = aws_cognito_user_pool.verification.user_pool_tier == "LITE" && aws_cognito_user_pool.verification.admin_create_user_config[0].allow_admin_create_user_only && aws_cognito_user_pool.verification.deletion_protection == "INACTIVE"
-    error_message = "The temporary pool must use Lite, restrict public sign-up, and remain eligible for verified teardown."
+    condition = (
+      aws_cognito_user_pool.verification.user_pool_tier == "LITE" &&
+      !aws_cognito_user_pool.verification.admin_create_user_config[0].allow_admin_create_user_only &&
+      aws_cognito_user_pool.verification.username_attributes == toset(["email"]) &&
+      !aws_cognito_user_pool.verification.username_configuration[0].case_sensitive &&
+      aws_cognito_user_pool.verification.auto_verified_attributes == toset(["email"]) &&
+      aws_cognito_user_pool.verification.account_recovery_setting[0].recovery_mechanism == toset([{ name = "verified_email", priority = 1 }]) &&
+      aws_cognito_user_pool.verification.verification_message_template[0].default_email_option == "CONFIRM_WITH_CODE" &&
+      aws_cognito_user_pool.verification.deletion_protection == "INACTIVE"
+    )
+    error_message = "The pool must allow email registration, verify by code and recover via verified email."
   }
 
   assert {

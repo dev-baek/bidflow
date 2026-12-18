@@ -7,7 +7,7 @@ React의 PKCE와 Spring Boot의 JWT 검증은 구현됐다. 검증 환경 Terraf
 
 ## S. 검증용 로그인
 
-기존 CloudFront 앱에서 로그인을 시작하고, Cognito Hosted UI(classic)를 거쳐 같은 CloudFront의 `/auth/callback`으로 돌아온다. 로그아웃 반환 경로는 `/login`이다. 사용자는 테스트 판매자와 구매자만 대상으로 하며 공개 회원가입은 차단한다. 테스트 사용자 생성·초기 비밀번호 전달은 #91의 승인된 운영 단계에서만 하고 Terraform 리소스·state에 넣지 않는다.
+기존 CloudFront 앱에서 로그인을 시작하고, Cognito Hosted UI(classic)를 거쳐 같은 CloudFront의 `/auth/callback`으로 돌아온다. 로그아웃 반환 경로는 `/login`이다. [#587](issue-587-email-signup.md)에서 공개 이메일 가입·검증·복구로 변경한다. 기존 풀의 로그인 속성 변경은 교체 위험이 있으므로 적용 전에 별도 승인한다. 사용자 비밀번호는 Terraform 리소스·state에 넣지 않는다.
 
 ## D. 리소스와 공개 값
 
@@ -32,7 +32,7 @@ React의 PKCE와 Spring Boot의 JWT 검증은 구현됐다. 검증 환경 Terraf
 
 검증 루트에 기본값이 꺼진 명시적 활성화 스위치를 둔다. 비활성화 상태에서는 Cognito 리소스나 공개 설정을 생성하지 않으며, 활성화할 때만 유효한 도메인 prefix를 요구한다. 비밀이나 실제 사용자 데이터는 넣지 않는다. 검증 전용 풀은 전체 삭제가 가능해야 하며, 실제 삭제는 승인된 검증 환경의 리소스 목록을 대조한 뒤 Runbook에 따라 수행한다.
 
-[#88](https://github.com/dev-baek/bidflow/issues/88)에서 공개 출력의 Vite/EC2 주입, ALB의 TLS 호스트명과 CloudFront origin의 REST CORS·STOMP 허용 설정, EC2의 issuer/JWKS 연결을 확인할 과제로 남긴다. 현재 REST CORS 구성은 로컬 전용이므로 CloudFront와 별도 origin의 ALB를 쓰는 경우 실제 브라우저 검증 전 해결해야 한다. [#91](https://github.com/dev-baek/bidflow/issues/91)은 실제 가입 차단·로그인·보호 REST·STOMP·로그아웃 및 삭제를 검증한다.
+[#88](https://github.com/dev-baek/bidflow/issues/88)에서 공개 출력의 Vite/EC2 주입, ALB의 TLS 호스트명과 CloudFront origin의 REST CORS·STOMP 허용 설정, EC2의 issuer/JWKS 연결을 확인할 과제로 남긴다. [#91](https://github.com/dev-baek/bidflow/issues/91)의 실제 인증 검증은 #587의 이메일 가입·인증·복구 사양을 적용한 뒤 수행한다.
 
 이번 사양과 후속 모의 테스트에는 AWS 접속 및 자격 증명이 필요 없다. 실제 `plan`, 리소스 생성 및 배포 전에 검증 계정·리전·실행 시간·10만 원 한도 내 예상 비용·삭제 계획을 보고하고 별도 승인을 받는다.
 

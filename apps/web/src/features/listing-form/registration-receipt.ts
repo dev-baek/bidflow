@@ -31,10 +31,10 @@ export function sameReceipt(previous: RegistrationReceipt | undefined, next: Reg
     && previous.productId === next.productId);
 }
 
-export function registrationSlot(apiBase: string, seller: string, issuer?: string): string {
+export function registrationSlot(apiBase: string, seller: string, issuer: string): string {
   const api = new URL(apiBase || "/", window.location.origin);
   const endpoint = api.origin + api.pathname.replace(/\/+$/, "");
-  return "bidflow:listing:v1:" + JSON.stringify(issuer ? [endpoint, "COGNITO", issuer, seller] : [endpoint, "LOCAL", seller]);
+  return "bidflow:listing:v1:" + JSON.stringify([endpoint, "COGNITO", issuer, seller]);
 }
 
 export const isRegistrationKey = isId;

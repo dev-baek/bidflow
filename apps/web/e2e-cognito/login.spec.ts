@@ -75,7 +75,7 @@ async function fixture(page: Page, mismatch = false) {
 test("Chromium performs PKCE and sends the access token only on protected REST and STOMP", async ({ page }) => {
   const auth = await fixture(page);
   await page.goto("/login");
-  await expect(page.getByLabel("로컬 개발자 ID")).toHaveCount(0);
+  await expect(page.getByLabel("테스트 사용자 ID")).toHaveCount(0);
   await page.getByRole("button", { name: "로그인 계속하기" }).click();
   await expect(page.getByRole("main").getByText("로그인했습니다.", { exact: true })).toBeVisible();
   await expect(page).toHaveURL(app + "/");
@@ -130,3 +130,23 @@ test("Chromium rejects a mismatched callback without exchanging the code", async
   expect(auth.exchanges).toHaveLength(0);
   expect(await page.evaluate(() => sessionStorage.length)).toBe(0);
 });
+
+for (const [label, pathname] of [["이메일 회원가입", "/signup"], ["비밀번호 재설정", "/forgotPassword"]] as const) {
+  test(`Chromium opens ${pathname} with a fresh OAuth transaction`, async ({ page }) => {
+    const auth = await fixture(page);
+    await page.route(login + pathname + "?*", async route => {
+      const params = new URL(route.request().url()).searchParams;
+      expect(params.get("client_id")).toBe("browserTest");
+      expect(params.get("redirect_uri")).toBe(app + "/auth/callback");
+      expect(params.get("response_type")).toBe("code");
+      expect(params.get("code_challenge_method")).toBe("S256");
+      expect(params.get("state")).toMatch(/^[A-Za-z0-9_-]{43}$/);
+      expect(params.get("code_challenge")).toMatch(/^[A-Za-z0-9_-]{43}$/);
+      await route.fulfill({ contentType: "text/html", body: "<h1>Cognito fixture</h1>" });
+    });
+    await page.goto("/login");
+    await page.getByRole("button", { name: label }).click();
+    await expect(page.getByRole("heading", { name: "Cognito fixture" })).toBeVisible();
+    expect(auth.exchanges).toHaveLength(0);
+  });
+}

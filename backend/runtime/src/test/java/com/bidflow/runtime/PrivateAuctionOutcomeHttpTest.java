@@ -19,6 +19,9 @@ import java.time.Instant;
 import java.util.Optional;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
+import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.security.oauth2.jwt.JwtDecoder;
+import org.junit.jupiter.api.BeforeEach;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
 import org.springframework.context.annotation.Import;
@@ -29,7 +32,7 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 
 @WebMvcTest({AuctionDetailController.class, PrivateAuctionOutcomeController.class, PublicAuctionImagesController.class})
-@Import(LocalHttpSecurityConfiguration.class)
+@Import(CognitoHttpSecurityConfiguration.class)
 @ActiveProfiles("local")
 class PrivateAuctionOutcomeHttpTest {
     private static final UUID AUCTION_ID = UUID.randomUUID();
@@ -37,6 +40,13 @@ class PrivateAuctionOutcomeHttpTest {
     private static final String PRIVATE = "/api/v1/me/auctions/" + AUCTION_ID + "/outcome";
 
     @Autowired MockMvc mvc;
+    @MockitoBean JwtDecoder decoder;
+
+    @BeforeEach
+    void authenticatedMembers() {
+        when(decoder.decode("bidder-a-token")).thenReturn(Jwt.withTokenValue("bidder-a-token").header("alg", "RS256").subject("bidder-a").build());
+        when(decoder.decode("bidder-b-token")).thenReturn(Jwt.withTokenValue("bidder-b-token").header("alg", "RS256").subject("bidder-b").build());
+    }
     @MockitoBean AuctionDetailSnapshotReader snapshots;
     @MockitoBean PrivateAuctionOutcomeReader outcomes;
     @MockitoBean PublicAuctionImages images;
@@ -76,11 +86,11 @@ class PrivateAuctionOutcomeHttpTest {
         when(outcomes.findForViewer(AUCTION_ID, "bidder-a")).thenReturn(Optional.of(PrivateAuctionOutcome.WON));
         when(outcomes.findForViewer(AUCTION_ID, "bidder-b")).thenReturn(Optional.of(PrivateAuctionOutcome.LOST));
 
-        mvc.perform(get(PRIVATE).header("X-Actor-Id", "bidder-a"))
+        mvc.perform(get(PRIVATE).header("Authorization", "Bearer bidder-a-token"))
                 .andExpect(status().isOk())
                 .andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-store"))
                 .andExpect(content().json("{\"auctionId\":\"" + AUCTION_ID + "\",\"outcome\":\"WON\"}", JsonCompareMode.STRICT));
-        mvc.perform(get(PRIVATE).header("X-Actor-Id", "bidder-b").queryParam("bidderId", "bidder-a"))
+        mvc.perform(get(PRIVATE).header("Authorization", "Bearer bidder-b-token").queryParam("bidderId", "bidder-a"))
                 .andExpect(status().isOk())
                 .andExpect(content().json("{\"auctionId\":\"" + AUCTION_ID + "\",\"outcome\":\"LOST\"}", JsonCompareMode.STRICT));
     }
@@ -88,7 +98,7 @@ class PrivateAuctionOutcomeHttpTest {
     @Test
     void returnsNotFoundAndDisallowsCachingForAuthenticatedViewer() throws Exception {
         when(outcomes.findForViewer(AUCTION_ID, "bidder-a")).thenReturn(Optional.empty());
-        mvc.perform(get(PRIVATE).header("X-Actor-Id", "bidder-a"))
+        mvc.perform(get(PRIVATE).header("Authorization", "Bearer bidder-a-token"))
                 .andExpect(status().isNotFound())
                 .andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-store"))
                 .andExpect(jsonPath("$.code").value("AUCTION_NOT_FOUND"));

@@ -6,7 +6,7 @@ import { StatusMessage } from "../shared/ui/Feedback";
 const localHint = {
   "api-url": "VITE_API_BASE_URL 설정을 확인하세요.",
   "ws-url": "VITE_WS_BASE_URL 설정을 확인하세요.",
-  "auth-mode": "VITE_AUTH_MODE와 로컬 연결 주소 설정을 확인하세요.",
+  "auth-mode": "VITE_AUTH_MODE를 cognito로 설정하세요.",
   cognito: "공개 인증 설정과 콜백 주소를 확인하세요.",
 } satisfies Record<RuntimeConfigError, string>;
 

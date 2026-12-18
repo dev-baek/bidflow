@@ -130,7 +130,7 @@
 
 ### #470 독립 Catalog 실행과 발행 확인
 
-이 실행 방법은 개발용이다. Catalog는 `local-catalog`에서 루프백 주소로만 기동하고, `bidflow_catalog` 데이터베이스와 `db/catalog` 마이그레이션만 사용한다. `X-Actor-Id`는 **로컬 테스트 전용**이라 외부 프록시나 AWS에 공개하지 않는다. 기존 Auction과 웹의 URL 라우팅은 바뀌지 않는다.
+이 실행 방법은 #587 이전의 검증 증적이다. 현재 Catalog 실행 진입점은 인증된 서비스 간 경계가 구성된 `catalog-aws`만 허용한다. `local-catalog` 환경은 격리된 JVM 통합 테스트에서만 사용하며, 내부 서비스 간 subject 전달과 일반 사용자 인증은 구분한다. 기존 Auction과 웹의 URL 라우팅은 바뀌지 않는다.
 
 ```sh
 # 저장소 루트. 별도 Compose 프로젝트에서만 실행한다.

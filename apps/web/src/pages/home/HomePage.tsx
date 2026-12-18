@@ -38,7 +38,7 @@ export function HomePage() {
         <div>
           <h2 id="home-selling-title">판매할 상품이 있나요?</h2>
           {state.mode === "AUTHENTICATED" && <p>
-            {state.provider === "LOCAL" ? <><strong>{state.subject}</strong>으로 로그인했습니다.</> : "로그인했습니다."}
+            로그인했습니다.
           </p>}
         </div>
         <Link className="ui-button ui-button--secondary ui-button--md" to="/listings/new">상품 등록하기</Link>

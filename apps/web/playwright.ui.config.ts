@@ -1,6 +1,6 @@
 import { defineConfig } from "@playwright/test";
 
-const baseURL = "http://127.0.0.1:4176";
+const baseURL = "http://localhost:4176";
 
 export default defineConfig({
   testDir: "./e2e-ui",
@@ -9,13 +9,17 @@ export default defineConfig({
   reporter: [["list"], ["html", { outputFolder: "playwright-report-ui", open: "never" }]],
   use: { baseURL, screenshot: "only-on-failure", trace: "retain-on-failure", serviceWorkers: "block" },
   webServer: {
-    command: "npm exec -- vite --host 127.0.0.1 --port 4176 --strictPort",
+    command: "npm exec -- vite --host localhost --port 4176 --strictPort",
     url: baseURL,
     reuseExistingServer: false,
     env: {
-      VITE_AUTH_MODE: "local",
-      VITE_API_BASE_URL: baseURL,
-      VITE_WS_BASE_URL: "ws://127.0.0.1:4176",
+      VITE_AUTH_MODE: "cognito",
+      VITE_API_BASE_URL: "https://api.fixture.test",
+      VITE_WS_BASE_URL: "wss://api.fixture.test",
+      VITE_COGNITO_ISSUER: "https://issuer.fixture.test/pool",
+      VITE_COGNITO_ORIGIN: "https://login.fixture.test",
+      VITE_COGNITO_CLIENT_ID: "fixtureclient",
+      VITE_COGNITO_REDIRECT_URI: `${baseURL}/auth/callback`,
     },
   },
 });

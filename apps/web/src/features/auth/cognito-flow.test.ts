@@ -57,6 +57,20 @@ describe("Cognito authorization code flow", () => {
     expect(data.size).toBe(0);
   });
 
+  it.each([["signup", "/signup"], ["reset", "/forgotPassword"]] as const)(
+    "starts %s with a bound PKCE transaction", async (intent, path) => {
+      const { flow, data, request } = setup();
+      const url = new URL(await flow.begin(intent));
+      const [pending] = [...data.values()].map(value => JSON.parse(value));
+      expect(url.origin + url.pathname).toBe(config.origin + path);
+      expect(url.searchParams.get("redirect_uri")).toBe(config.redirectUri);
+      expect(url.searchParams.get("state")).toBe(pending.state);
+      expect(url.searchParams.get("code_challenge")).toBe(await pkceChallenge(pending.verifier, crypto.subtle));
+      expect(url.searchParams.get("code_challenge_method")).toBe("S256");
+      expect(request).not.toHaveBeenCalled();
+    },
+  );
+
   it.each(["wrong-state", "missing", "duplicate", "expired", "cancelled", "issuer", "foreign", "corrupt"])(
     "rejects %s before requesting tokens", async (kind) => {
       const { data, flow, request, advance } = setup();

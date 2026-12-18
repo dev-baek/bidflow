@@ -7,6 +7,11 @@ import org.junit.jupiter.api.Test;
 import org.springframework.mock.env.MockEnvironment;
 
 class CatalogLocalBoundaryTest {
+    @Test void executableRejectsTheIsolatedTestProfile() {
+        assertThatThrownBy(() -> CatalogApplication.requireExecutableProfile(local()))
+                .isInstanceOf(IllegalStateException.class);
+    }
+
     @Test void validatesBeforeAnyRuntimeConnection() {
         var config = local();
         assertThatCode(() -> CatalogApplication.requireLocal(config)).doesNotThrowAnyException();

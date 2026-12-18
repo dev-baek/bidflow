@@ -6,7 +6,6 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
-import org.springframework.context.annotation.Profile;
 import org.springframework.core.env.Environment;
 import org.springframework.http.HttpMethod;
 import org.springframework.security.config.Customizer;
@@ -19,37 +18,8 @@ import org.springframework.security.oauth2.jwt.JwtDecoders;
 import org.springframework.security.oauth2.jwt.JwtValidators;
 import org.springframework.security.oauth2.jwt.NimbusJwtDecoder;
 import org.springframework.security.web.SecurityFilterChain;
-import org.springframework.security.web.authentication.AnonymousAuthenticationFilter;
 
 @Configuration
-@Profile("local")
-class LocalHttpSecurityConfiguration {
-    @Bean
-    LocalActorAuthenticationFilter localActorAuthenticationFilter() {
-        return new LocalActorAuthenticationFilter();
-    }
-
-    @Bean
-    SecurityFilterChain localSecurityFilterChain(HttpSecurity http, LocalActorAuthenticationFilter actorFilter) throws Exception {
-        ApiSecurityErrorHandler errors = new ApiSecurityErrorHandler();
-        return http
-                .csrf(AbstractHttpConfigurer::disable)
-                .cors(Customizer.withDefaults())
-                .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
-                .exceptionHandling(configuration -> configuration.authenticationEntryPoint(errors).accessDeniedHandler(errors))
-                .authorizeHttpRequests(authorize -> authorize
-                        .requestMatchers("/actuator/health/**").permitAll()
-                        .requestMatchers("/ws").permitAll()
-                        .requestMatchers(HttpMethod.GET, CutoverProof.RETIREMENT_PATH).permitAll()
-                        .requestMatchers(HttpMethod.GET, "/api/v1/listings/**", "/api/v1/auctions/**").permitAll()
-                        .anyRequest().authenticated())
-                .addFilterBefore(actorFilter, AnonymousAuthenticationFilter.class)
-                .build();
-    }
-}
-
-@Configuration
-@Profile("!local")
 @ConditionalOnProperty(prefix = "bidflow.cognito", name = "issuer-uri")
 class CognitoJwtDecoderConfiguration {
     @Bean
@@ -63,7 +33,6 @@ class CognitoJwtDecoderConfiguration {
 }
 
 @Configuration
-@Profile("!local")
 class CognitoHttpSecurityConfiguration {
     @Bean
     SecurityFilterChain cognitoSecurityFilterChain(HttpSecurity http, ObjectProvider<JwtDecoder> decoder,

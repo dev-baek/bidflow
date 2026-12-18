@@ -13,16 +13,16 @@ const messages = {
 
 type Outcome = keyof typeof messages;
 type Result = { status: "LOADING" | "AUTH_REQUIRED" | "FORBIDDEN" | "ERROR" } | { status: "READY"; outcome: Outcome };
-type Props = Readonly<{ auctionId: string; actorId?: string; client: ApiClient }>;
+type Props = Readonly<{ auctionId: string; client: ApiClient }>;
 
-export function PrivateAuctionOutcome({ auctionId, actorId, client }: Props) {
+export function PrivateAuctionOutcome({ auctionId, client }: Props) {
   const [result, setResult] = useState<Result>({ status: "LOADING" });
   const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     let active = true;
     client.get<{ auctionId: string; outcome: Outcome }>(`/api/v1/me/auctions/${auctionId}/outcome`,
-      actorId ? { "X-Actor-Id": actorId } : undefined).then(response => {
+      undefined).then(response => {
       if (!active) return;
       setResult(response.auctionId === auctionId && Object.hasOwn(messages, response.outcome)
         ? { status: "READY", outcome: response.outcome }
@@ -33,7 +33,7 @@ export function PrivateAuctionOutcome({ auctionId, actorId, client }: Props) {
         : error instanceof ApiError && error.status === 403 ? "FORBIDDEN" : "ERROR" });
     });
     return () => { active = false; };
-  }, [actorId, attempt, auctionId, client]);
+  }, [attempt, auctionId, client]);
 
   return <section className="auction-result auction-result--private" aria-labelledby="auction-private-result-title">
     <h2 id="auction-private-result-title">본인 입찰 결과</h2>

@@ -8,7 +8,7 @@ import { StatusMessage } from "../../shared/ui/Feedback";
 import { readBidReceipt, saveBidReceipt } from "../../features/bid-request/bid-receipt";
 
 type BidResponse = Readonly<{ bidRequestId: string; status: "RECEIVED" }>;
-export type BidRequestFormProps = Readonly<{ auctionId: string; actorId?: string; client: ApiClient; settlement?: BidSettlement; bidUnavailable?: boolean;
+export type BidRequestFormProps = Readonly<{ auctionId: string; client: ApiClient; settlement?: BidSettlement; bidUnavailable?: boolean;
   reconnecting?: boolean; receiptSlot?: string; readOnly?: boolean }>;
 
 const kinds = { DIRECT: "직접 입찰", AUTO_MAX: "자동 입찰 최대가" } satisfies Record<BidKind, string>;
@@ -20,7 +20,7 @@ const rejectionReasons: Readonly<Record<string, string>> = {
   NOT_ACTIVE: "현재 입찰할 수 없는 경매입니다.",
 };
 
-export function BidRequestForm({ auctionId, actorId, client, settlement, bidUnavailable, reconnecting, receiptSlot, readOnly }: BidRequestFormProps) {
+export function BidRequestForm({ auctionId, client, settlement, bidUnavailable, reconnecting, receiptSlot, readOnly }: BidRequestFormProps) {
   const [initial] = useState(() => readBidReceipt(receiptSlot));
   const [state, dispatch] = useReducer(bidRequestReducer, initial, (saved) => {
     const empty = createBidRequestState();
@@ -54,11 +54,10 @@ export function BidRequestForm({ auctionId, actorId, client, settlement, bidUnav
     lookingUp.current.add(entry.key);
     setFailedLookup(undefined);
     try {
-      const actor = actorId ? { "X-Actor-Id": actorId } : undefined;
       const body = entry.bidRequestId
-        ? await client.get<{ bidRequestId?: string; auctionId?: string; status?: string }>("/api/v1/bid-requests/" + encodeURIComponent(entry.bidRequestId), actor)
+        ? await client.get<{ bidRequestId?: string; auctionId?: string; status?: string }>("/api/v1/bid-requests/" + encodeURIComponent(entry.bidRequestId))
         : await client.get<{ bidRequestId?: string; auctionId?: string; status?: string }>(
-          "/api/v1/me/auctions/" + encodeURIComponent(auctionId) + "/bid-request", { ...actor, "Idempotency-Key": entry.key });
+          "/api/v1/me/auctions/" + encodeURIComponent(auctionId) + "/bid-request", { "Idempotency-Key": entry.key });
       if (!mounted.current || receipt.current !== entry || body?.auctionId !== auctionId || !body.bidRequestId
         || (entry.bidRequestId && body.bidRequestId !== entry.bidRequestId)) return;
       const result = recoveredBidSettlement(body, auctionId, body.bidRequestId);
@@ -75,7 +74,7 @@ export function BidRequestForm({ auctionId, actorId, client, settlement, bidUnav
     } finally {
       lookingUp.current.delete(entry.key);
     }
-  }, [actorId, auctionId, client, receiptSlot]);
+  }, [auctionId, client, receiptSlot]);
   useEffect(() => {
     if (restoring.current || readOnly) {
       restoring.current = false;
@@ -122,7 +121,7 @@ export function BidRequestForm({ auctionId, actorId, client, settlement, bidUnav
     inFlight.current = true;
     dispatch({ type: "SUBMIT_REQUESTED", retry });
     void client.post<BidResponse>(`/api/v1/auctions/${encodeURIComponent(auctionId)}/bid-requests`, { bidKind: state.kind, amount }, {
-      "Idempotency-Key": key, ...(actorId ? { "X-Actor-Id": actorId } : {}),
+      "Idempotency-Key": key,
     }).then((response) => {
       if (!mounted.current || receipt.current !== entry) return;
       idempotencyKey.current = undefined;

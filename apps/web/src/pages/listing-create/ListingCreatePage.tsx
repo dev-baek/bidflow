@@ -21,7 +21,6 @@ import { PageLayout } from "../../shared/ui/PageLayout";
 export type ListingCreatePageProps = Readonly<{
   now?: () => Date;
   apiBaseUrl?: string;
-  localActorId?: string;
   cognitoAccess?: AccessTokenSource;
   client?: ApiClient;
   upload?: typeof fetch;
@@ -52,10 +51,10 @@ const photoStatuses = {
 } satisfies Record<ListingImage["status"], string>;
 
 export function ListingCreatePage(props: ListingCreatePageProps) {
-  return <ListingCreateForm key={JSON.stringify([props.apiBaseUrl, props.localActorId, Boolean(props.cognitoAccess)])} {...props} />;
+  return <ListingCreateForm key={JSON.stringify([props.apiBaseUrl, Boolean(props.cognitoAccess)])} {...props} />;
 }
 
-function ListingCreateForm({ now = () => new Date(), apiBaseUrl = "", localActorId, cognitoAccess, client, upload = fetch }: ListingCreatePageProps) {
+function ListingCreateForm({ now = () => new Date(), apiBaseUrl = "", cognitoAccess, client, upload = fetch }: ListingCreatePageProps) {
   const [state, dispatch] = useReducer(
     listingFormReducer,
     undefined,
@@ -68,8 +67,7 @@ function ListingCreateForm({ now = () => new Date(), apiBaseUrl = "", localActor
   const defaultClient = useMemo(() => cognitoAccess ? createProtectedApiClient(apiBaseUrl, fetch, cognitoAccess)
     : createApiClient(apiBaseUrl, fetch), [apiBaseUrl, cognitoAccess]);
   const resolvedClient = client ?? defaultClient;
-  const actorHeaders: Record<string, string> = !cognitoAccess && localActorId ? { "X-Actor-Id": localActorId } : {};
-  const registration = useListingRegistration(apiBaseUrl, localActorId, cognitoAccess);
+  const registration = useListingRegistration(apiBaseUrl, cognitoAccess);
   const { view, actions } = registration;
 
   const changeField = (field: Exclude<ListingField, "images">) => (event: ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>) => {
@@ -90,7 +88,7 @@ function ListingCreateForm({ now = () => new Date(), apiBaseUrl = "", localActor
       return { localId, fileName: file.name, contentType: file.type, size: file.size, status: "PENDING" };
     });
     dispatch({ type: "IMAGES_SELECTED", images });
-    if (cognitoAccess || localActorId) images.forEach((image) => void uploadImage(image.localId));
+    if (cognitoAccess) images.forEach((image) => void uploadImage(image.localId));
   };
 
   const removePhoto = (localId: string) => {
@@ -115,16 +113,15 @@ function ListingCreateForm({ now = () => new Date(), apiBaseUrl = "", localActor
     if (!file) return;
     dispatch({ type: "IMAGE_UPLOAD_STARTED", localId });
     try {
-      const presigned = await resolvedClient.post<PresignedUpload>("/api/v1/uploads/presign", { contentType: file.type, contentLength: file.size }, actorHeaders);
+      if (!cognitoAccess) throw new Error("Authentication required");
+      const presigned = await resolvedClient.post<PresignedUpload>("/api/v1/uploads/presign", { contentType: file.type, contentLength: file.size });
       setUploadDenied(undefined);
       try {
-        if (cognitoAccess && !cognitoAccess.token()) throw new Error("session ended");
-        const headers = cognitoAccess ? new Headers(presigned.requiredHeaders) : presigned.requiredHeaders;
-        if (headers instanceof Headers) {
-          headers.delete("Authorization");
-          headers.delete("X-Actor-Id");
-        }
-        const response = await upload(presigned.uploadUrl, { method: "PUT", headers, body: file, ...(cognitoAccess ? { credentials: "omit" } : {}) });
+        if (!cognitoAccess.token()) throw new Error("session ended");
+        const headers = new Headers(presigned.requiredHeaders);
+        headers.delete("Authorization");
+        headers.delete("X-Actor-Id");
+        const response = await upload(presigned.uploadUrl, { method: "PUT", headers, body: file, credentials: "omit" });
         if (!response.ok) throw new Error("upload failed");
         dispatch({ type: "IMAGE_UPLOAD_COMPLETED", localId, uploadId: presigned.uploadId, objectKey: presigned.objectKey });
       } catch { dispatch({ type: "IMAGE_UPLOAD_FAILED", localId, errorCode: "OBJECT_UPLOAD_FAILED" }); }
