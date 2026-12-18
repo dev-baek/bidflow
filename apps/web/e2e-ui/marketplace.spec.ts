@@ -153,7 +153,7 @@ for (const width of [320, 390, 768, 1280]) {
       });
     }
     await summary.getByRole("link", { name: "로그인하고 입찰하기" }).press("Enter");
-    const actor = page.getByLabel("로컬 개발자 ID");
+    const actor = page.getByLabel("테스트 사용자 ID");
     await expect(actor).toBeVisible();
     await expect(page.getByRole("banner")).toHaveCSS("border-top-width", width < 768 ? "4px" : "6px");
     await noHorizontalOverflow(page);
@@ -198,7 +198,7 @@ test("입찰 재시도·승인·거절과 공개 종료·개인 낙찰 결과를
   });
 
   await page.goto("/login");
-  const actor = page.getByLabel("로컬 개발자 ID");
+  const actor = page.getByLabel("테스트 사용자 ID");
   await actor.fill("ui-fixture-bidder");
   await actor.press("Enter");
   await expect(page).toHaveURL(/\/$/);
@@ -305,8 +305,8 @@ test.describe("출품 화면", () => {
       });
 
       await page.goto("/login");
-      await page.getByLabel("로컬 개발자 ID").fill("ui-fixture-seller");
-      await page.getByRole("button", { name: "로컬 로그인" }).click();
+      await page.getByLabel("테스트 사용자 ID").fill("ui-fixture-seller");
+      await page.getByRole("button", { name: "테스트 로그인" }).click();
       await page.getByRole("banner").getByRole("link", { name: "상품 등록" }).click();
       const form = page.getByRole("form", { name: "상품 등록" });
       const heading = form.getByRole("heading", { name: "상품 사진" });

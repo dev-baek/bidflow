@@ -47,7 +47,7 @@ function setup(route: string, complete = vi.fn(async () => ({
 
 it("starts managed login and never accepts a local developer ID in Cognito mode", async () => {
   const { begin, redirect } = setup("/login");
-  expect(screen.queryByLabelText("로컬 개발자 ID")).not.toBeInTheDocument();
+  expect(screen.queryByLabelText("테스트 사용자 ID")).not.toBeInTheDocument();
   fireEvent.click(screen.getByText("로컬 요청"));
   expect(screen.getByLabelText("session state")).toHaveTextContent("ANONYMOUS");
   fireEvent.click(screen.getByRole("button", { name: "로그인 계속하기" }));
@@ -56,6 +56,16 @@ it("starts managed login and never accepts a local developer ID in Cognito mode"
   await waitFor(() => expect(redirect).toHaveBeenCalledWith("https://login.example.test/oauth2/authorize"));
   expect(begin).toHaveBeenCalledTimes(1);
 });
+
+it.each([["이메일 회원가입", "signup"], ["비밀번호 재설정", "reset"]] as const)(
+  "offers %s through Cognito without a local session", async (label, intent) => {
+    const { begin, redirect } = setup("/login");
+    fireEvent.click(screen.getByRole("button", { name: label }));
+    await waitFor(() => expect(begin).toHaveBeenCalledWith(intent));
+    expect(redirect).toHaveBeenCalledTimes(1);
+    expect(screen.getByLabelText("session state")).not.toHaveTextContent(/^AUTHENTICATED$/);
+  },
+);
 
 it("completes the callback and signs out without rendering the access token", async () => {
   const { complete, clear, redirect, logoutUrl } = setup("/auth/callback");

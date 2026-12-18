@@ -7,6 +7,7 @@ describe("parseRuntimeConfig", () => {
       parseRuntimeConfig({
         VITE_API_BASE_URL: "http://localhost:8080/",
         VITE_WS_BASE_URL: "ws://localhost:8080/ws",
+        VITE_AUTH_MODE: "local",
       }),
     ).toEqual({
       ok: true,
@@ -26,6 +27,7 @@ describe("parseRuntimeConfig", () => {
       ok: true, value: { cognito: { redirectUri: cognito.VITE_COGNITO_REDIRECT_URI } },
     });
     expect(parseRuntimeConfig(endpoints).ok).toBe(false);
+    expect(parseRuntimeConfig({ VITE_API_BASE_URL: "http://localhost:8080", VITE_WS_BASE_URL: "ws://localhost:8080" }).ok).toBe(false);
     expect(parseRuntimeConfig({ ...endpoints, VITE_AUTH_MODE: "local" }).ok).toBe(false);
     expect(parseRuntimeConfig({ ...endpoints, ...cognito, VITE_COGNITO_CLIENT_ID: "" }).ok).toBe(false);
     expect(parseRuntimeConfig({ ...endpoints, ...cognito, VITE_COGNITO_REDIRECT_URI: "https://app.example.test/other" }).ok).toBe(false);

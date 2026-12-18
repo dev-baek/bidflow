@@ -101,10 +101,10 @@ SPRING_PROFILES_ACTIVE=local ./backend/gradlew -p backend :runtime:bootRun
 ```bash
 cd apps/web
 npm ci
-VITE_API_BASE_URL=http://127.0.0.1:8080 VITE_WS_BASE_URL=ws://127.0.0.1:8080 npm run dev -- --host 127.0.0.1 --port 5173 --strictPort
+VITE_AUTH_MODE=local VITE_API_BASE_URL=http://127.0.0.1:8080 VITE_WS_BASE_URL=ws://127.0.0.1:8080 npm run dev -- --host 127.0.0.1 --port 5173 --strictPort
 ```
 
-[http://127.0.0.1:5173/](http://127.0.0.1:5173/)에서 로컬 ID(예: `local-seller`)로 로그인한다. 등록할 때 UTC 기준 시작은 현재보다 10분 이상 뒤, 마감은 시작보다 10분 이상 뒤로 지정한다. 직접 입찰은 경매가 시작된 뒤 판매자와 다른 로컬 ID로 시도한다. 즉시 시작·종료를 재현하려면 [로컬 E2E 실행 순서](docs/reports/issue-099-playwright-e2e.md)를 사용한다.
+위 명령은 격리된 테스트 입력용이다. 실제 사용자 인증은 Cognito 이메일 회원가입·로그인·계정 복구를 사용하며, 테스트 인증은 기본값이 아니다. 즉시 시작·종료를 재현하는 테스트는 [로컬 E2E 실행 순서](docs/reports/issue-099-playwright-e2e.md)를 사용한다. 실제 로그인에는 승인된 Cognito 공개 설정이 필요하다.
 
 `local`(또는 `local,e2e`)에서는 Outbox 조회 간격이 100ms다. `local`이 없으면 공통 fallback은 1,000ms로 유지된다. [로컬 대조 실험](docs/reports/issue-019-outbox-delay-aba.md)에서 화면 관측 지연이 줄었지만 유휴 조회와 DB CPU 사용은 늘었다. DEBUG 로그는 기본으로 켜지지 않으며, 이 설정을 위해 AWS에서 로컬 인증 프로필을 사용하지 않는다.
 

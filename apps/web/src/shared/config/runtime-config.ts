@@ -25,7 +25,7 @@ export function parseRuntimeConfig(
     return { ok: false, reason: "ws-url" };
   }
 
-  const mode = env.VITE_AUTH_MODE ?? "local";
+  const mode = env.VITE_AUTH_MODE ?? "cognito";
   let cognito: CognitoConfig | undefined;
   if (mode === "cognito") {
     try {

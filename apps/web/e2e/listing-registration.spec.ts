@@ -714,8 +714,8 @@ async function openBidderPage(browser: Browser, auctionId: string, actorId: stri
 
 async function signInLocal(page: Page, actorId: string) {
   await page.goto("/login");
-  await page.getByLabel("로컬 개발자 ID").fill(actorId);
-  await page.getByRole("button", { name: "로컬 로그인" }).click();
+  await page.getByLabel("테스트 사용자 ID").fill(actorId);
+  await page.getByRole("button", { name: "테스트 로그인" }).click();
   await page.waitForURL("/");
 }
 

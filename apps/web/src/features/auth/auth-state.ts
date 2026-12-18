@@ -28,7 +28,7 @@ export function authReducer(state: AuthState, action: AuthAction): AuthState {
     case "LOCAL_SIGN_IN_REQUESTED":
       return action.actorId.trim().length > 0
         ? { mode: "AUTHENTICATING", provider: "LOCAL" }
-        : { mode: "FAILED", message: "로컬 개발자 ID를 입력하세요." };
+        : { mode: "FAILED", message: "테스트 사용자 ID를 입력하세요." };
     case "COGNITO_SIGN_IN_REQUESTED":
       return { mode: "AUTHENTICATING", provider: "COGNITO" };
     case "AUTHENTICATED":

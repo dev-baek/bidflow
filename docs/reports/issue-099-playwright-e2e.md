@@ -20,7 +20,7 @@ SPRING_PROFILES_ACTIVE=local,e2e ./backend/gradlew --no-daemon -p backend :runti
 
 # 터미널 2: Vite
 cd apps/web
-VITE_API_BASE_URL=http://localhost:8080 VITE_WS_BASE_URL=ws://localhost:8080 npm run dev -- --host 127.0.0.1
+VITE_AUTH_MODE=local VITE_API_BASE_URL=http://localhost:8080 VITE_WS_BASE_URL=ws://localhost:8080 npm run dev -- --host 127.0.0.1
 
 # 터미널 3: Playwright
 cd apps/web

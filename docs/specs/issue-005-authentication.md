@@ -9,7 +9,7 @@
 
 BidFlow의 사용자 인증 원본은 AWS Cognito이며, Spring Boot는 Cognito **Access Token**을 검증하는 OAuth2 Resource Server다. 애플리케이션은 비밀번호, Refresh Token, Cognito Client Secret을 저장하거나 Browser에 전달하지 않는다.
 
-로컬 개발은 Cognito 계정을 만들지 않아도 기능을 검증할 수 있도록 `local` profile의 `X-Actor-Id` Adapter를 허용한다. 이 Adapter는 `production`/`verification` profile에서 등록되지 않으며, ALB 뒤 AWS Runtime에서는 Header로 사용자를 위조할 수 없어야 한다.
+사용자는 [#587 이메일 가입·인증](issue-587-email-signup.md)을 사용한다. `local` profile의 `X-Actor-Id` Adapter는 격리된 자동 테스트 전용이며 사용자 인증 기능이 아니다. `production`/`verification` profile에서 등록되지 않아야 한다.
 
 ## 2. S. 화면·사용자 흐름
 

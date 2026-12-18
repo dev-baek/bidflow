@@ -36,17 +36,23 @@ export function LoginPage() {
       <Button size="lg" pendingLabel={pending ? "연결 중" : undefined} onClick={() => void signInCognito()}>
         로그인 계속하기
       </Button>
+      <Button size="lg" variant="secondary" disabled={pending} onClick={() => void signInCognito("signup")}>
+        이메일 회원가입
+      </Button>
+      <Button variant="ghost" disabled={pending} onClick={() => void signInCognito("reset")}>
+        비밀번호 재설정
+      </Button>
     </> : <form className="auth-form" onSubmit={submit} noValidate>
       <div className="auth-form__intro">
-        <Badge tone="info">로컬 데모</Badge>
+        <Badge tone="info">격리 테스트</Badge>
         <p>테스트용 ID를 입력하세요. 회원가입이나 비밀번호는 필요 없어요.</p>
       </div>
-      <Field id="local-actor-id" label="로컬 개발자 ID" description="예: local-seller"
+      <Field id="local-actor-id" label="테스트 사용자 ID" description="예: local-seller"
         error={state.mode === "FAILED" && !actorId.trim() ? state.message : undefined}>
         {control => <input {...control} ref={actorInput} value={actorId}
           onChange={event => setActorId(event.target.value)} autoComplete="username" autoCapitalize="none" spellCheck={false} />}
       </Field>
-      <Button size="lg" type="submit">로컬 로그인</Button>
+      <Button size="lg" type="submit">테스트 로그인</Button>
     </form>}
   </AuthLayout>;
 }

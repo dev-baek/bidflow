@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useReducer, useRef, type ReactNode } from "react";
 import type { AccessTokenSource } from "../../shared/api/api-client";
 import { authReducer, createAuthState, type AuthState } from "./auth-state";
-import type { createCognitoFlow } from "./cognito-flow";
+import type { CognitoIntent, createCognitoFlow } from "./cognito-flow";
 
 export type CognitoBrowser = Readonly<{
   flow: ReturnType<typeof createCognitoFlow>;
@@ -14,7 +14,7 @@ type AuthContextValue = Readonly<{
   cognitoEnabled: boolean;
   cognitoAccess?: AccessTokenSource & { id: number };
   signInLocal(actorId: string): void;
-  signInCognito(): Promise<void>;
+  signInCognito(intent?: CognitoIntent): Promise<void>;
   completeCognito(url: string): Promise<void>;
   signOut(): void;
   expire(): void;
@@ -78,12 +78,12 @@ export function AuthProvider({ children, cognito }: Readonly<{ children: ReactNo
         dispatch({ type: "AUTHENTICATED", subject: actorId.trim() });
       }
     },
-    async signInCognito() {
+    async signInCognito(intent: CognitoIntent = "login") {
       if (!cognito) return;
       const attempt = ++generation.current;
       dispatch({ type: "COGNITO_SIGN_IN_REQUESTED" });
       try {
-        const url = await cognito.flow.begin();
+        const url = await cognito.flow.begin(intent);
         if (attempt === generation.current) cognito.redirect(url);
       } catch { fail(attempt); }
     },

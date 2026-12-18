@@ -130,7 +130,7 @@ describe("App", () => {
     }} />);
     expect(screen.getByText(/공개 인증 설정과 콜백 주소/)).toBeVisible();
     expect(screen.queryByRole("navigation")).not.toBeInTheDocument();
-    expect(screen.queryByText("로컬 로그인")).not.toBeInTheDocument();
+    expect(screen.queryByText("테스트 로그인")).not.toBeInTheDocument();
     expect(createRouter).not.toHaveBeenCalled();
   });
 });

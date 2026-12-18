@@ -12,12 +12,29 @@ locals {
 }
 
 resource "aws_cognito_user_pool" "verification" {
-  name                = var.name
-  user_pool_tier      = "LITE"
-  deletion_protection = "INACTIVE"
+  name                     = var.name
+  user_pool_tier           = "LITE"
+  deletion_protection      = "INACTIVE"
+  username_attributes      = ["email"]
+  auto_verified_attributes = ["email"]
+
+  username_configuration {
+    case_sensitive = false
+  }
 
   admin_create_user_config {
-    allow_admin_create_user_only = true
+    allow_admin_create_user_only = false
+  }
+
+  verification_message_template {
+    default_email_option = "CONFIRM_WITH_CODE"
+  }
+
+  account_recovery_setting {
+    recovery_mechanism {
+      name     = "verified_email"
+      priority = 1
+    }
   }
 }
 

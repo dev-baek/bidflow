@@ -36,8 +36,8 @@ export function createBrowserObserver(web,now) {
         });
         const page=await context.newPage();
         await page.goto(web+'/login',{timeout:timeout()});
-        await page.getByLabel('로컬 개발자 ID').fill(`${fixture.runId}-observer-${role}`,{timeout:timeout()});
-        await page.getByRole('button',{name:'로컬 로그인'}).click({timeout:timeout()});
+        await page.getByLabel('테스트 사용자 ID').fill(`${fixture.runId}-observer-${role}`,{timeout:timeout()});
+        await page.getByRole('button',{name:'테스트 로그인'}).click({timeout:timeout()});
         await page.waitForURL(web+'/',{timeout:timeout()});
         const locator=page.locator('.auction-summary dd').first();
         const detailUrl=web+'/auctions/'+fixture.auctionId;

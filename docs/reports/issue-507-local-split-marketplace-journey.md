@@ -29,7 +29,7 @@
 4. 세 서비스 readiness가 `UP`인지 확인하고 루트에서 다음 두 명령을 각 터미널에서 실행한다. 브라우저는 공개 Auction API와 WebSocket만 사용한다.
 
    ```sh
-   VITE_API_BASE_URL=http://127.0.0.1:28084 VITE_WS_BASE_URL=ws://127.0.0.1:28084 \
+   VITE_AUTH_MODE=local VITE_API_BASE_URL=http://127.0.0.1:28084 VITE_WS_BASE_URL=ws://127.0.0.1:28084 \
      npm --prefix apps/web run dev -- --host 127.0.0.1 --port 5173 --strictPort
 
    BIDFLOW_E2E_BASE_URL=http://127.0.0.1:5173 BIDFLOW_E2E_API_BASE_URL=http://127.0.0.1:28084 \

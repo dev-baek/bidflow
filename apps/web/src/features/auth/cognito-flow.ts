@@ -7,6 +7,10 @@ type FlowDependencies = Readonly<{
   storage: Pick<Storage, "getItem" | "setItem" | "removeItem">;
 }>;
 export type CognitoGrant = Readonly<{ accessToken: string; expiresAt: number }>;
+export type CognitoIntent = "login" | "signup" | "reset";
+const entryPaths: Record<CognitoIntent, string> = {
+  login: "/oauth2/authorize", signup: "/signup", reset: "/forgotPassword",
+};
 
 const storageKey = "bidflow.cognito.pending";
 const transactionMs = 5 * 60_000;
@@ -43,7 +47,7 @@ export function createCognitoFlow(config: CognitoConfig, deps: FlowDependencies)
   const randomValue = () => urlSafe(deps.random.getRandomValues(new Uint8Array(32)));
 
   return {
-    async begin(): Promise<string> {
+    async begin(intent: CognitoIntent = "login"): Promise<string> {
       try {
         clear();
         const attempt = generation;
@@ -52,7 +56,7 @@ export function createCognitoFlow(config: CognitoConfig, deps: FlowDependencies)
         const startedAt = deps.now();
         if (attempt !== generation || !Number.isSafeInteger(startedAt)
           || !Number.isSafeInteger(startedAt + transactionMs)) throw failed();
-        const url = new URL("/oauth2/authorize", origin);
+        const url = new URL(entryPaths[intent], origin);
         url.search = new URLSearchParams({
           response_type: "code", client_id: clientId, redirect_uri: redirectUri, scope: "openid",
           state, code_challenge_method: "S256", code_challenge: challenge,
