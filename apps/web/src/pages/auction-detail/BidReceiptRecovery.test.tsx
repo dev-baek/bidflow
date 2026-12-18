@@ -1,3 +1,4 @@
+import { fixtureAccess } from "../../features/auth/test-member.fixture";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { ApiError } from "../../shared/api/api-client";
@@ -31,8 +32,8 @@ it.each(["live close", "editing when close", "reload after close"])("keeps the i
   let snapshot: typeof detail | typeof ended = detail;
   const get = vi.fn((path: string) => Promise.resolve(path === detailPath ? snapshot : rejected));
   const post = vi.fn().mockResolvedValue(received);
-  const page = (owner = "bidder") => <AuctionDetailPage auctionId={auctionId} apiBaseUrl="http://api" wsBaseUrl="ws://api"
-    localActorId={owner} client={{ get, post } as unknown as import("../../shared/api/api-client").ApiClient} />;
+  const page = (owner = "bidder") => <AuctionDetailPage auctionId={auctionId} apiBaseUrl="https://api" wsBaseUrl="wss://api"
+    cognitoAccess={owner ? fixtureAccess(owner) : undefined} client={{ get, post } as unknown as import("../../shared/api/api-client").ApiClient} />;
   const first = render(page());
   await screen.findByLabelText("입찰 금액");
   submitBid();
@@ -49,7 +50,7 @@ it.each(["live close", "editing when close", "reload after close"])("keeps the i
   expect(await screen.findByText(/입찰이 거절되었습니다.*이미 마감된 경매/)).toBeVisible();
   expect(screen.queryByText("패찰했습니다")).not.toBeInTheDocument();
   expect(screen.queryByRole("form", { name: "입찰 요청" })).not.toBeInTheDocument();
-  expect(get).toHaveBeenCalledWith(privatePath, { "X-Actor-Id": "bidder" });
+  expect(get).toHaveBeenCalledWith(privatePath);
   expect(post).toHaveBeenCalledTimes(1);
 
   cleanup();
@@ -63,7 +64,7 @@ it("looks up an unknown receipt after refresh and never sends a new key on expli
   const get = vi.fn((path: string) => path === detailPath ? Promise.resolve(detail) : Promise.reject(new ApiError(404)));
   const post = vi.fn().mockRejectedValueOnce(new TypeError("response lost")).mockResolvedValueOnce(received);
   const client = { get, post } as unknown as import("../../shared/api/api-client").ApiClient;
-  const page = <AuctionDetailPage auctionId={auctionId} apiBaseUrl="http://api" wsBaseUrl="ws://api" localActorId="bidder" client={client} />;
+  const page = <AuctionDetailPage auctionId={auctionId} apiBaseUrl="https://api" wsBaseUrl="wss://api" cognitoAccess={fixtureAccess("bidder")} client={client} />;
   const first = render(page);
   await screen.findByLabelText("입찰 금액");
   submitBid();
@@ -72,7 +73,7 @@ it("looks up an unknown receipt after refresh and never sends a new key on expli
   first.unmount();
 
   render(page);
-  await waitFor(() => expect(get).toHaveBeenCalledWith(keyPath, { "X-Actor-Id": "bidder", "Idempotency-Key": key }));
+  await waitFor(() => expect(get).toHaveBeenCalledWith(keyPath, { "Idempotency-Key": key }));
   expect(post).toHaveBeenCalledTimes(1);
   submitBid();
   await screen.findByText(/요청 번호/);

@@ -12,7 +12,7 @@ import { remainingTime } from "../../shared/auction-time";
 import { exceedsBidCeiling } from "../../shared/won-amount";
 import { bidReceiptSlot } from "../../features/bid-request/bid-receipt";
 
-export type AuctionDetailPageProps = Readonly<{ auctionId: string; apiBaseUrl: string; wsBaseUrl: string; client?: ApiClient; localActorId?: string; cognitoAccess?: AccessTokenSource }>;
+export type AuctionDetailPageProps = Readonly<{ auctionId: string; apiBaseUrl: string; wsBaseUrl: string; client?: ApiClient; cognitoAccess?: AccessTokenSource }>;
 
 const auctionStatus = {
   SCHEDULED: { text: "시작 전", tone: "info" },
@@ -27,7 +27,7 @@ export function AuctionDetailPage(props: AuctionDetailPageProps) {
   return <AuctionDetailContent key={props.auctionId} {...props} />;
 }
 
-function AuctionDetailContent({ auctionId, apiBaseUrl, wsBaseUrl, client, localActorId, cognitoAccess }: AuctionDetailPageProps) {
+function AuctionDetailContent({ auctionId, apiBaseUrl, wsBaseUrl, client, cognitoAccess }: AuctionDetailPageProps) {
   const [state, dispatch] = useReducer(auctionDetailReducer, undefined, createAuctionDetailState);
   const [bidResult, setBidResult] = useState<BidResultMessage>();
   const [reconnecting, setReconnecting] = useState(false);
@@ -35,10 +35,9 @@ function AuctionDetailContent({ auctionId, apiBaseUrl, wsBaseUrl, client, localA
   const requests = useRef<{ confirmedVersion?: number; pending?: { version?: number } }>({});
   const defaultClient = useMemo(() => createApiClient(apiBaseUrl, fetch), [apiBaseUrl]);
   const resolvedClient = client ?? defaultClient;
-  const protectedClient = useMemo(() => cognitoAccess ? createProtectedApiClient(apiBaseUrl, fetch, cognitoAccess)
-    : resolvedClient, [apiBaseUrl, cognitoAccess, resolvedClient]);
-  const credential = cognitoAccess?.token ?? localActorId;
-  const actorId = cognitoAccess ? undefined : localActorId;
+  const protectedClient = useMemo(() => client ?? (cognitoAccess ? createProtectedApiClient(apiBaseUrl, fetch, cognitoAccess)
+    : resolvedClient), [apiBaseUrl, client, cognitoAccess, resolvedClient]);
+  const credential = cognitoAccess?.token;
 
   const refreshSnapshot = useCallback((version?: number) => {
     const current = requests.current;
@@ -110,7 +109,7 @@ function AuctionDetailContent({ auctionId, apiBaseUrl, wsBaseUrl, client, localA
   const { detail } = state;
   const closed = detail.status === "ENDED" || detail.status === "CANCELLED";
   const beforeStart = detail.status === "SCHEDULED" && !hasOpened;
-  const receiptSlot = bidReceiptSlot(apiBaseUrl, auctionId, actorId, cognitoAccess?.token());
+  const receiptSlot = bidReceiptSlot(apiBaseUrl, auctionId, cognitoAccess?.token());
   const displayedStatus = hasOpened ? "ACTIVE" : detail.status;
   const status = auctionStatus[displayedStatus];
   const outcome = detail.outcome === "SOLD" && detail.finalPrice !== null
@@ -148,12 +147,12 @@ function AuctionDetailContent({ auctionId, apiBaseUrl, wsBaseUrl, client, localA
                 {detail.status === "CANCELLED" ? "취소된 경매입니다." : outcome}
               </StatusMessage>
             </section>}
-          {credential ? <BidRequestForm key={receiptSlot ?? actorId} auctionId={auctionId} actorId={actorId} client={protectedClient}
+          {credential ? <BidRequestForm key={receiptSlot} auctionId={auctionId} client={protectedClient}
             receiptSlot={receiptSlot} readOnly={closed || beforeStart} settlement={bidResult} bidUnavailable={exceedsBidCeiling(detail.currentPrice)} reconnecting={reconnecting} />
             : !closed && !beforeStart && <a className="ui-button ui-button--primary ui-button--md" href="/login">로그인하고 입찰하기</a>}
         </div>
         {credential && detail.status === "ENDED" && detail.outcome === "SOLD" &&
-          <PrivateAuctionOutcome key={actorId} auctionId={auctionId} actorId={actorId} client={protectedClient} />}
+          <PrivateAuctionOutcome key={receiptSlot} auctionId={auctionId} client={protectedClient} />}
       </section>
     </div>
   </section></PageLayout>;

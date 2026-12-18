@@ -43,10 +43,10 @@ it("does not activate Cognito STOMP on insecure brokers", () => {
 it("preserves the local STOMP header and ignores frames after disconnect", async () => {
   clients.mockClear();
   const refresh = vi.fn(), privateResult = vi.fn();
-  const stop = subscribeAuctionUpdates("ws://localhost:8080", "auction-1", "local-user", refresh, privateResult);
+  const stop = subscribeAuctionUpdates("wss://api.example.test", "auction-1", () => "test-jwt", refresh, privateResult);
   const [client, config] = clients.mock.calls[0]!;
   await config.beforeConnect(client);
-  expect(client.connectHeaders).toEqual({ Authorization: "Bearer local-user" });
+  expect(client.connectHeaders).toEqual({ Authorization: "Bearer test-jwt" });
   config.onConnect();
   const [, receive] = client.subscribe.mock.calls[1];
   const frame = { body: '{"type":"bid.result","bidRequestId":"request-1","auctionId":"auction-1","auctionVersion":2,"decision":"ACCEPTED","reason":null,"currentPrice":21000,"endsAt":"2030-01-01T12:00:00Z","isHighestBidder":false}' };
@@ -59,7 +59,7 @@ it("preserves the local STOMP header and ignores frames after disconnect", async
 it("signals socket loss and clears it after reconnect while refreshing the snapshot", async () => {
   clients.mockClear();
   const refresh = vi.fn(), reconnecting = vi.fn();
-  const stop = subscribeAuctionUpdates("ws://localhost:8080", "auction-1", "local-user", refresh, vi.fn(), reconnecting);
+  const stop = subscribeAuctionUpdates("wss://api.example.test", "auction-1", () => "test-jwt", refresh, vi.fn(), reconnecting);
   const [, config] = clients.mock.calls[0]!;
   config.onConnect();
   config.onWebSocketClose();
@@ -74,7 +74,7 @@ it("signals socket loss and clears it after reconnect while refreshing the snaps
 it("passes the version of each matching public notification but not for a reconnect", () => {
   clients.mockClear();
   const refresh = vi.fn();
-  const stop = subscribeAuctionUpdates("ws://localhost:8080", "auction-1", "local-user", refresh, vi.fn());
+  const stop = subscribeAuctionUpdates("wss://api.example.test", "auction-1", () => "test-jwt", refresh, vi.fn());
   const [client, config] = clients.mock.calls[0]!;
   config.onConnect();
   const [, receive] = client.subscribe.mock.calls[0];

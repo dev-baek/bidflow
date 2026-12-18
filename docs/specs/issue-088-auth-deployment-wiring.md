@@ -25,7 +25,7 @@ Terraform이 가진 Cognito 공개 값과 확인용 API FQDN·CloudFront 도메�
 
 ## B. Spring의 정확한 origin 경계
 
-- `verification` 프로필에서 검증한 단일 HTTPS CloudFront origin을 REST와 WebSocket에 함께 사용한다. 누락·경로 포함·와일드카드·루프백·다중 origin은 거부한다. 로컬 프로필의 기존 origin과 개발자 ID 동작은 유지한다.
+- `verification` 프로필에서 검증한 단일 HTTPS CloudFront origin을 REST와 WebSocket에 함께 사용한다. 누락·경로 포함·와일드카드·루프백·다중 origin은 거부한다. 사용자 인증은 모든 실행 profile에서 Cognito JWT만 허용한다(#587).
 - `verification`에 `local` 또는 `e2e`를 함께 지정하면 시작을 중단한다. WebSocket 업그레이드는 `Origin`이 없거나 중복되어도 거부한다.
 - REST는 `/api/v1/**`의 현재 화면 요청 `GET`·`POST`와 preflight만 이 origin에 허용한다. `Authorization`, `Content-Type`, `Idempotency-Key`를 허용하고 쿠키 기반 CORS 및 `X-Actor-Id`는 허용하지 않는다. `/api/internal/**`과 Actuator에 새 허용 규칙을 만들지 않는다.
 - CORS preflight는 JWT 필터보다 먼저 평가해 토큰 없이 성공할 수 있다. 실제 보호 요청에 대한 JWT 검증과 소유권 인가는 그대로다. STOMP는 `/ws` 업그레이드의 origin을 검사하고, CONNECT에서 기존 토큰 검증을 계속한다. [Spring Security의 CORS 처리](https://docs.spring.io/spring-security/reference/servlet/integrations/cors.html).

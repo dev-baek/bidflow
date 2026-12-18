@@ -1,3 +1,4 @@
+import { fixtureAccess } from "../../features/auth/test-member.fixture";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -44,7 +45,7 @@ describe("ListingCreatePage", () => {
       .mockResolvedValueOnce(new Response(null, { status: 200 }))
       .mockResolvedValueOnce(new Response(null, { status: 503 }))
       .mockResolvedValueOnce(new Response(null, { status: 200 }));
-    render(<ListingCreatePage apiBaseUrl="https://api.example.test" localActorId="seller" upload={upload} />);
+    render(<ListingCreatePage apiBaseUrl="https://api.example.test" cognitoAccess={fixtureAccess("seller")} upload={upload} />);
     fireEvent.change(screen.getByLabelText("사진 추가"), { target: { files: [
       new File(["front"], "camera.png", { type: "image/png" }),
       new File(["back"], "camera.png", { type: "image/png" }),
@@ -64,7 +65,7 @@ describe("ListingCreatePage", () => {
   it("rejects invalid files and an over-limit batch before making upload requests", () => {
     const request = vi.fn<typeof fetch>();
     vi.stubGlobal("fetch", request);
-    render(<ListingCreatePage localActorId="seller" />);
+    render(<ListingCreatePage cognitoAccess={fixtureAccess("seller")} />);
     const input = screen.getByLabelText("사진 추가");
     fireEvent.change(input, { target: { files: [new File(["test"], "not-photo.txt", { type: "text/plain" })] } });
     expect(screen.getByRole("alert")).toHaveTextContent("JPEG·PNG·WebP");
@@ -74,7 +75,7 @@ describe("ListingCreatePage", () => {
   });
 
   it("shows accessible field errors instead of submitting an incomplete form", () => {
-    render(<ListingCreatePage now={() => new Date("2026-11-12T00:00:00Z")} />);
+    render(<ListingCreatePage cognitoAccess={fixtureAccess("seller")} now={() => new Date("2026-11-12T00:00:00Z")} />);
 
     fireEvent.click(screen.getByRole("button", { name: "상품 등록" }));
 
@@ -137,7 +138,7 @@ describe("ListingCreatePage", () => {
       .mockResolvedValueOnce(legacyReply());
     vi.stubGlobal("fetch", request);
     const upload = vi.fn<typeof fetch>().mockResolvedValue(new Response(null, { status: 200 }));
-    render(<MemoryRouter><ListingCreatePage apiBaseUrl="https://api.example.test" localActorId="seller"
+    render(<MemoryRouter><ListingCreatePage apiBaseUrl="https://api.example.test" cognitoAccess={fixtureAccess("seller")}
       now={() => new Date("2030-01-01T00:00:00Z")} upload={upload} /></MemoryRouter>);
     await fillValidListing();
     const form = screen.getByRole("form", { name: "상품 등록" });
@@ -173,7 +174,7 @@ describe("ListingCreatePage", () => {
     vi.stubGlobal("fetch", request);
     const upload = vi.fn<typeof fetch>().mockResolvedValue(new Response(null, { status: 200 }));
     const page = (actor = "seller") => <MemoryRouter><ListingCreatePage apiBaseUrl="https://api.example.test"
-      localActorId={actor} upload={upload} now={() => new Date("2030-01-01T00:00:00Z")} /></MemoryRouter>;
+      cognitoAccess={actor ? fixtureAccess(actor) : undefined} upload={upload} now={() => new Date("2030-01-01T00:00:00Z")} /></MemoryRouter>;
     const first = render(page());
     await fillValidListing();
     fireEvent.click(screen.getByRole("button", { name: "상품 등록" }));
@@ -216,7 +217,7 @@ describe("ListingCreatePage", () => {
     vi.stubGlobal("fetch", request);
     const upload = vi.fn<typeof fetch>().mockResolvedValue(new Response(null, { status: 200 }));
     const page = <MemoryRouter><ListingCreatePage apiBaseUrl="https://api.example.test"
-      localActorId="seller" upload={upload} now={() => new Date("2030-01-01T00:00:00Z")} /></MemoryRouter>;
+      cognitoAccess={fixtureAccess("seller")} upload={upload} now={() => new Date("2030-01-01T00:00:00Z")} /></MemoryRouter>;
     const first = render(page);
     await fillValidListing();
     fireEvent.click(screen.getByRole("button", { name: "상품 등록" }));

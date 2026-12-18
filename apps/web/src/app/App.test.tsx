@@ -8,6 +8,7 @@ const validConfig = {
   value: {
     apiBaseUrl: "https://api.bidflow.example",
     wsBaseUrl: "wss://api.bidflow.example/ws",
+    cognito: { issuer: "https://issuer.example.test/pool", origin: "https://login.example.test", clientId: "publicclient", redirectUri: `${window.location.origin}/auth/callback` },
   },
 };
 

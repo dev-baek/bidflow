@@ -6,7 +6,6 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
-import org.springframework.context.annotation.Profile;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler;
 import software.amazon.awssdk.regions.Region;
 import software.amazon.awssdk.services.cognitoidentityprovider.CognitoIdentityProviderClient;
@@ -30,13 +29,6 @@ class MemberIdentityConfiguration {
     }
 
     @Bean
-    @Profile("local")
-    MemberIdentityDisabler localIdentityDisabler() {
-        return subject -> { };
-    }
-
-    @Bean
-    @Profile("!local")
     @ConditionalOnProperty(name = "bidflow.members.cognito-withdrawal-enabled", havingValue = "true")
     CognitoIdentityProviderClient memberCognitoClient(@Value("${bidflow.cognito.issuer-uri}") String issuer) {
         var match = pool(issuer);
@@ -47,7 +39,6 @@ class MemberIdentityConfiguration {
     }
 
     @Bean
-    @Profile("!local")
     @ConditionalOnProperty(name = "bidflow.members.cognito-withdrawal-enabled", havingValue = "true")
     MemberIdentityDisabler cognitoIdentityDisabler(CognitoIdentityProviderClient client,
             @Value("${bidflow.cognito.issuer-uri}") String issuer) {

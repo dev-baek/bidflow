@@ -2,20 +2,10 @@ import { describe, expect, it } from "vitest";
 import { parseRuntimeConfig } from "./runtime-config";
 
 describe("parseRuntimeConfig", () => {
-  it("returns normalized public endpoints", () => {
-    expect(
-      parseRuntimeConfig({
-        VITE_API_BASE_URL: "http://localhost:8080/",
-        VITE_WS_BASE_URL: "ws://localhost:8080/ws",
-        VITE_AUTH_MODE: "local",
-      }),
-    ).toEqual({
-      ok: true,
-      value: {
-        apiBaseUrl: "http://localhost:8080",
-        wsBaseUrl: "ws://localhost:8080/ws",
-      },
-    });
+  it("rejects developer ID mode even on loopback", () => {
+    expect(parseRuntimeConfig({ VITE_API_BASE_URL: "http://localhost:8080/",
+      VITE_WS_BASE_URL: "ws://localhost:8080/ws", VITE_AUTH_MODE: "local" }))
+      .toEqual({ ok: false, reason: "auth-mode" });
   });
 
   it("requires complete Cognito configuration for deployed endpoints", () => {

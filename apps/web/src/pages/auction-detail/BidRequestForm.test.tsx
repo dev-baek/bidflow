@@ -16,13 +16,13 @@ describe("BidRequestForm", () => {
     const get = vi.fn().mockResolvedValue({
       bidRequestId: "pending-1", auctionId: "auction-1", status: "REJECTED", reason: "BID_TOO_LOW",
     });
-    render(<BidRequestForm auctionId="auction-1" actorId="local-bidder" client={{ get, post }} />);
+    render(<BidRequestForm auctionId="auction-1" client={{ get, post }} />);
     fireEvent.change(screen.getByLabelText("입찰 금액"), { target: { value: "12000" } });
     submitBid(screen);
     await screen.findByText(/요청 번호: pending-1/);
     fireEvent.click(screen.getByRole("button", { name: "내 입찰 결과 확인" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("입찰이 거절되었습니다. 입찰 금액이 낮습니다.");
-    expect(get).toHaveBeenCalledExactlyOnceWith("/api/v1/bid-requests/pending-1", { "X-Actor-Id": "local-bidder" });
+    expect(get).toHaveBeenCalledExactlyOnceWith("/api/v1/bid-requests/pending-1");
     expect(post).toHaveBeenCalledOnce();
   });
 
@@ -57,12 +57,12 @@ describe("BidRequestForm", () => {
   it.each([true, false])("labels an approved result as a past processing-time fact (highest=%s)", async (isHighestBidder) => {
     const client: ApiClient = { get: async <T,>() => ({} as T),
       post: async <T,>() => ({ bidRequestId: "request-1", status: "RECEIVED" } as T) };
-    const { container, rerender } = render(<BidRequestForm auctionId="auction-1" actorId="bidder" client={client} />);
+    const { container, rerender } = render(<BidRequestForm auctionId="auction-1" client={client} />);
     const form = within(container);
     fireEvent.change(form.getByLabelText("입찰 금액"), { target: { value: "12000" } });
     submitBid(form);
     await form.findByText(/요청 번호: request-1/);
-    rerender(<BidRequestForm auctionId="auction-1" actorId="bidder" client={client} bidUnavailable
+    rerender(<BidRequestForm auctionId="auction-1" client={client} bidUnavailable
       settlement={{ bidRequestId: "request-1", decision: "ACCEPTED", isHighestBidder }} />);
     await waitFor(() => expect(form.getByRole("status")).toHaveTextContent(isHighestBidder
       ? "입찰이 승인되었습니다. 이 요청 처리 당시 최고 입찰자였습니다."
@@ -74,12 +74,12 @@ describe("BidRequestForm", () => {
   it("never describes a rejected request as an approval even if the flag is true", async () => {
     const client: ApiClient = { get: async <T,>() => ({} as T),
       post: async <T,>() => ({ bidRequestId: "rejected", status: "RECEIVED" } as T) };
-    const { container, rerender } = render(<BidRequestForm auctionId="auction-1" actorId="bidder" client={client} />);
+    const { container, rerender } = render(<BidRequestForm auctionId="auction-1" client={client} />);
     const form = within(container);
     fireEvent.change(form.getByLabelText("입찰 금액"), { target: { value: "12000" } });
     submitBid(form);
     await form.findByText(/요청 번호: rejected/);
-    rerender(<BidRequestForm auctionId="auction-1" actorId="bidder" client={client}
+    rerender(<BidRequestForm auctionId="auction-1" client={client}
       settlement={{ bidRequestId: "rejected", decision: "REJECTED", isHighestBidder: true, reason: "BID_TOO_LOW" }} />);
     const feedback = within(await form.findByRole("region", { name: "내 입찰 요청 상태" }));
     expect(feedback.getByRole("alert")).toHaveTextContent("입찰이 거절되었습니다. 입찰 금액이 낮습니다.");
@@ -90,9 +90,9 @@ describe("BidRequestForm", () => {
     const post = vi.fn().mockResolvedValueOnce({ bidRequestId: "old", status: "RECEIVED" })
       .mockResolvedValueOnce({ bidRequestId: "new", status: "RECEIVED" });
     const client: ApiClient = { get: async <T,>() => ({} as T), post };
-    const { container, rerender } = render(<BidRequestForm auctionId="auction-1" actorId="bidder" client={client} />);
+    const { container, rerender } = render(<BidRequestForm auctionId="auction-1" client={client} />);
     const form = within(container);
-    const result = (id: string) => <BidRequestForm auctionId="auction-1" actorId="bidder" client={client}
+    const result = (id: string) => <BidRequestForm auctionId="auction-1" client={client}
       settlement={{ bidRequestId: id, decision: "ACCEPTED", isHighestBidder: true }} />;
     fireEvent.change(form.getByLabelText("입찰 금액"), { target: { value: "11000" } });
     submitBid(form);
@@ -115,7 +115,7 @@ describe("BidRequestForm", () => {
       return { bidRequestId: "request-1", status: "RECEIVED" } as T;
     };
     const client: ApiClient = { get: async <T,>() => ({} as T), post };
-    render(<BidRequestForm auctionId="auction-1" actorId="local-bidder" client={client} />);
+    render(<BidRequestForm auctionId="auction-1" client={client} />);
 
     fireEvent.change(screen.getByLabelText("입찰 금액"), { target: { value: "21000" } });
     submitBid(screen);
@@ -123,7 +123,7 @@ describe("BidRequestForm", () => {
     await waitFor(() => expect(receivedRequest).not.toEqual([]));
     expect(receivedRequest[0]).toBe("/api/v1/auctions/auction-1/bid-requests");
     expect(receivedRequest[1]).toEqual({ bidKind: "DIRECT", amount: 21000 });
-    expect(receivedRequest[2]).toMatchObject({ "X-Actor-Id": "local-bidder" });
+    expect(receivedRequest[2]).not.toHaveProperty("X-Actor-Id");
     expect(await screen.findByRole("status")).toHaveTextContent("요청 번호: request-1");
   });
 
@@ -132,13 +132,13 @@ describe("BidRequestForm", () => {
       get: async <T,>() => ({} as T),
       post: async <T,>() => ({ bidRequestId: "request-1", status: "RECEIVED" } as T),
     };
-    const { rerender, container } = render(<BidRequestForm auctionId="auction-1" actorId="local-bidder" client={client} />);
+    const { rerender, container } = render(<BidRequestForm auctionId="auction-1" client={client} />);
     const form = within(container);
 
     fireEvent.change(form.getByLabelText("입찰 금액"), { target: { value: "21000" } });
     submitBid(form);
     await waitFor(() => expect(form.getByRole("status")).toHaveTextContent("요청 번호: request-1"));
-    rerender(<BidRequestForm auctionId="auction-1" actorId="local-bidder" client={client}
+    rerender(<BidRequestForm auctionId="auction-1" client={client}
       settlement={{ bidRequestId: "request-1", decision: "ACCEPTED", isHighestBidder: false }} />);
 
     expect(await form.findByText("입찰이 승인되었습니다. 이 요청 처리 당시 최고 입찰자가 아니었습니다.")).toBeVisible();
@@ -150,7 +150,7 @@ describe("BidRequestForm", () => {
       .mockResolvedValueOnce({ bidRequestId: "request-1", status: "RECEIVED" })
       .mockResolvedValueOnce({ bidRequestId: "request-2", status: "RECEIVED" });
     const client: ApiClient = { get: async <T,>() => ({} as T), post };
-    const { container, rerender } = render(<BidRequestForm auctionId="auction-1" actorId="local-bidder" client={client} />);
+    const { container, rerender } = render(<BidRequestForm auctionId="auction-1" client={client} />);
     const form = within(container);
     const submit = () => submitBid(form);
     const key = (index: number) => post.mock.calls[index]?.[2]["Idempotency-Key"];
@@ -158,7 +158,7 @@ describe("BidRequestForm", () => {
     fireEvent.change(form.getByLabelText("입찰 금액"), { target: { value: "12000" } });
     submit();
     expect(await form.findByRole("alert")).toBeVisible();
-    rerender(<BidRequestForm auctionId="auction-1" actorId="local-bidder" client={client}
+    rerender(<BidRequestForm auctionId="auction-1" client={client}
       settlement={{ bidRequestId: "request-1", decision: "ACCEPTED", isHighestBidder: true }} />);
     submit();
     expect(await form.findByText(/입찰이 승인되었습니다/)).toBeVisible();
@@ -173,7 +173,7 @@ describe("BidRequestForm", () => {
 
   it("reviews the private automatic limit without posting, then posts only once after confirmation", async () => {
     const post = vi.fn().mockImplementationOnce(() => new Promise(() => {}));
-    render(<BidRequestForm auctionId="auction-1" actorId="bidder" client={{ get: vi.fn(), post }} />);
+    render(<BidRequestForm auctionId="auction-1" client={{ get: vi.fn(), post }} />);
     const amount = screen.getByLabelText("입찰 금액");
     fireEvent.change(amount, { target: { value: "9" } });
     fireEvent.click(screen.getByRole("button", { name: "입찰 내용 확인" }));

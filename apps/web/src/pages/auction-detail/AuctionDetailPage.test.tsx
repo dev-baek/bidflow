@@ -1,3 +1,4 @@
+import { fixtureAccess } from "../../features/auth/test-member.fixture";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiError, type ApiClient } from "../../shared/api/api-client";
@@ -7,7 +8,7 @@ const detail = { auctionId: "auction-1", title: "카메라", hasThumbnail: false
 const updated = { ...detail, currentPrice: 22_000, auctionVersion: 3 };
 const sold = { ...detail, status: "ENDED", outcome: "SOLD", finalPrice: 21_000 } as const;
 const outcomePath = "/api/v1/me/auctions/auction-1/outcome";
-const baseProps = { auctionId: detail.auctionId, apiBaseUrl: "http://api", wsBaseUrl: "ws://api" };
+const baseProps = { auctionId: detail.auctionId, apiBaseUrl: "https://api", wsBaseUrl: "wss://api" };
 
 const { subscribe } = vi.hoisted(() => ({
   subscribe: vi.fn<typeof import("../../features/auction-realtime/auction-realtime-client").subscribeAuctionUpdates>(() => () => {}),
@@ -24,7 +25,7 @@ describe("AuctionDetailPage", () => {
     const start = Date.parse("2030-01-01T11:58:20Z");
     const get = vi.fn().mockResolvedValue({ ...detail, status: "SCHEDULED", startsAt: new Date(start).toISOString(),
       serverTime: new Date(start + offset).toISOString() });
-    render(<AuctionDetailPage {...baseProps} localActorId="opening-bidder" client={{ get, post: vi.fn() }} />);
+    render(<AuctionDetailPage {...baseProps} cognitoAccess={fixtureAccess("opening-bidder")} client={{ get, post: vi.fn() }} />);
     await act(async () => {});
     expect(screen.getByText(offset < 0 ? "시작 전" : "진행 중")).toBeVisible();
     if (offset < 0) expect(screen.queryByRole("form", { name: "입찰 요청" })).not.toBeInTheDocument();
@@ -36,7 +37,7 @@ describe("AuctionDetailPage", () => {
     vi.setSystemTime(new Date("2040-01-01"));
     const get = vi.fn().mockResolvedValue({ ...detail, status: "SCHEDULED",
       startsAt: "2030-01-01T11:58:20Z", serverTime: "2030-01-01T11:58:19.999Z" });
-    render(<AuctionDetailPage {...baseProps} localActorId="opening-bidder" client={{ get, post: vi.fn() }} />);
+    render(<AuctionDetailPage {...baseProps} cognitoAccess={fixtureAccess("opening-bidder")} client={{ get, post: vi.fn() }} />);
     await act(async () => {});
     expect(screen.getByText("시작 전")).toBeVisible();
     expect(screen.queryByRole("form", { name: "입찰 요청" })).not.toBeInTheDocument();
@@ -83,7 +84,7 @@ describe("AuctionDetailPage", () => {
     const get = vi.fn().mockResolvedValueOnce(first)
       .mockReturnValueOnce(new Promise(resolve => { resolveDelayed = resolve; })).mockResolvedValueOnce(extended)
       .mockRejectedValueOnce(new ApiError(503));
-    render(<AuctionDetailPage {...baseProps} localActorId="bidder-a" client={{ get, post: vi.fn() }} />);
+    render(<AuctionDetailPage {...baseProps} cognitoAccess={fixtureAccess("bidder-a")} client={{ get, post: vi.fn() }} />);
     expect(await screen.findByText("남은 시간 1분")).toBeVisible();
     expect(screen.getByText("시작 전")).toBeVisible();
     const reloadFromSocket = subscribe.mock.calls[0]![3];
@@ -106,7 +107,7 @@ describe("AuctionDetailPage", () => {
     let finish!: (value: typeof updated) => void;
     const get = vi.fn().mockResolvedValueOnce(detail)
       .mockReturnValueOnce(new Promise(resolve => { finish = resolve; })).mockResolvedValue(updated);
-    render(<AuctionDetailPage {...baseProps} localActorId="bidder-a" client={{ get, post: vi.fn() }} />);
+    render(<AuctionDetailPage {...baseProps} cognitoAccess={fixtureAccess("bidder-a")} client={{ get, post: vi.fn() }} />);
     await screen.findByText("21,000원");
     get.mockClear();
     const notify: (version: number) => void = subscribe.mock.calls[0]![3];
@@ -125,7 +126,7 @@ describe("AuctionDetailPage", () => {
     const get = vi.fn().mockResolvedValueOnce(detail)
       .mockReturnValueOnce(new Promise((_, reject) => { failOlder = reject; }))
       .mockReturnValueOnce(new Promise(resolve => { finishNewer = resolve; })).mockResolvedValue(updated);
-    render(<AuctionDetailPage {...baseProps} localActorId="bidder-a" client={{ get, post: vi.fn() }} />);
+    render(<AuctionDetailPage {...baseProps} cognitoAccess={fixtureAccess("bidder-a")} client={{ get, post: vi.fn() }} />);
     await screen.findByText("21,000원");
     const notify: (version: number) => void = subscribe.mock.calls[0]![3];
 
@@ -145,7 +146,7 @@ describe("AuctionDetailPage", () => {
     ["an older snapshot", () => Promise.resolve(detail)],
   ] as const)("allows the same public version to retry after %s", async (_name, lookup) => {
     const get = vi.fn().mockResolvedValueOnce(detail).mockImplementationOnce(lookup).mockResolvedValueOnce(updated);
-    render(<AuctionDetailPage {...baseProps} localActorId="bidder-a" client={{ get, post: vi.fn() }} />);
+    render(<AuctionDetailPage {...baseProps} cognitoAccess={fixtureAccess("bidder-a")} client={{ get, post: vi.fn() }} />);
     await screen.findByText("21,000원");
     const notify: (version: number) => void = subscribe.mock.calls[0]![3];
 
@@ -159,7 +160,7 @@ describe("AuctionDetailPage", () => {
   it("still lets reconnect and the manual retry load a confirmed version", async () => {
     const get = vi.fn().mockResolvedValueOnce(detail).mockResolvedValueOnce(updated)
       .mockRejectedValueOnce(new ApiError(503)).mockResolvedValueOnce(updated);
-    render(<AuctionDetailPage {...baseProps} localActorId="bidder-a" client={{ get, post: vi.fn() }} />);
+    render(<AuctionDetailPage {...baseProps} cognitoAccess={fixtureAccess("bidder-a")} client={{ get, post: vi.fn() }} />);
     await screen.findByText("21,000원");
     const refresh: (version?: number) => void = subscribe.mock.calls[0]![3];
     await act(async () => { refresh(3); });
@@ -176,7 +177,7 @@ describe("AuctionDetailPage", () => {
     let finishReconnect!: (value: typeof updated) => void;
     const get = vi.fn().mockResolvedValueOnce(detail).mockReturnValueOnce(new Promise(() => {}))
       .mockReturnValueOnce(new Promise(resolve => { finishReconnect = resolve; })).mockResolvedValue(updated);
-    render(<AuctionDetailPage {...baseProps} localActorId="bidder-a" client={{ get, post: vi.fn() }} />);
+    render(<AuctionDetailPage {...baseProps} cognitoAccess={fixtureAccess("bidder-a")} client={{ get, post: vi.fn() }} />);
     await screen.findByText("21,000원");
     const refresh = subscribe.mock.calls[0]![3];
 
@@ -192,7 +193,7 @@ describe("AuctionDetailPage", () => {
       .mockResolvedValueOnce({ imageIds: ["front", "back"] });
     render(<AuctionDetailPage {...baseProps} client={{ get, post: vi.fn() }} />);
     const first = await screen.findByRole("img", { name: "카메라 사진 1" });
-    expect(first).toHaveAttribute("src", "http://api/api/v1/auctions/auction-1/images/front");
+    expect(first).toHaveAttribute("src", "https://api/api/v1/auctions/auction-1/images/front");
     expect(get).toHaveBeenLastCalledWith("/api/v1/auctions/auction-1/images");
     fireEvent.error(first);
     expect(screen.getByText("사진을 불러오지 못했어요.")).toBeVisible();
@@ -206,7 +207,7 @@ describe("AuctionDetailPage", () => {
   it("does not show a bid form for cancelled auctions or guess an unpublished outcome", async () => {
     for (const [status, message] of [["CANCELLED", "취소된 경매입니다."], ["ENDED", "경매 결과를 확인 중입니다."]] as const) {
       const client = { get: vi.fn().mockResolvedValue({ ...detail, status }), post: vi.fn() };
-      const view = render(<AuctionDetailPage {...baseProps} localActorId="bidder-a" client={client} />);
+      const view = render(<AuctionDetailPage {...baseProps} cognitoAccess={fixtureAccess("bidder-a")} client={client} />);
       expect(await screen.findByText(message)).toBeVisible();
       expect(screen.queryByRole("form", { name: "입찰 요청" })).not.toBeInTheDocument();
       expect(screen.queryByText("유찰", { exact: true })).not.toBeInTheDocument();
@@ -262,7 +263,7 @@ describe("AuctionDetailPage", () => {
 
   it("renders the PostgreSQL snapshot after its loading state", async () => {
     const client: ApiClient = { get: async <T,>() => detail as T, post: async <T,>() => detail as T };
-    render(<AuctionDetailPage auctionId="auction-1" apiBaseUrl="http://api" wsBaseUrl="ws://api" client={client} />);
+    render(<AuctionDetailPage auctionId="auction-1" apiBaseUrl="https://api" wsBaseUrl="wss://api" client={client} />);
     expect(screen.getByRole("status")).toHaveTextContent("불러오는 중");
     expect(await screen.findByRole("heading", { name: "카메라" })).toBeInTheDocument();
     const info = within(screen.getByRole("region", { name: "경매 정보" }));
@@ -275,14 +276,14 @@ describe("AuctionDetailPage", () => {
 
   it("shows a distinct not-found state", async () => {
     const client: ApiClient = { get: async () => { throw new ApiError(404); }, post: async () => { throw new ApiError(404); } };
-    render(<AuctionDetailPage auctionId="missing" apiBaseUrl="http://api" wsBaseUrl="ws://api" client={client} />);
+    render(<AuctionDetailPage auctionId="missing" apiBaseUrl="https://api" wsBaseUrl="wss://api" client={client} />);
     await waitFor(() => expect(screen.getByRole("heading", { name: "경매를 찾을 수 없습니다" })).toBeInTheDocument());
   });
 
   it("does not load private results for anonymous viewers or auctions that are not sold", async () => {
     for (const [snapshot, actorId] of [[sold, undefined], [detail, "bidder-a"], [{ ...sold, outcome: "UNSOLD" }, "bidder-a"]] as const) {
       const get = vi.fn().mockResolvedValue(snapshot);
-      const view = render(<AuctionDetailPage {...baseProps} client={{ get, post: vi.fn() }} localActorId={actorId} />);
+      const view = render(<AuctionDetailPage {...baseProps} client={{ get, post: vi.fn() }} cognitoAccess={actorId ? fixtureAccess(actorId) : undefined} />);
       const page = within(view.container);
       expect(await page.findByRole("heading", { name: "카메라" })).toBeVisible();
       expect(page.queryByRole("region", { name: "본인 입찰 결과" })).not.toBeInTheDocument();
@@ -298,7 +299,7 @@ describe("AuctionDetailPage", () => {
     const get = vi.fn((path: string, headers?: Record<string, string>) => path === outcomePath
       ? outcome(headers)
       : Promise.resolve(sold));
-    const { container } = render(<AuctionDetailPage {...baseProps} client={{ get, post: vi.fn() }} localActorId="bidder-a" />);
+    const { container } = render(<AuctionDetailPage {...baseProps} client={{ get, post: vi.fn() }} cognitoAccess={fixtureAccess("bidder-a")} />);
     const page = within(container);
 
     // Loading can render before the effect subscribes to the request promise.
@@ -312,17 +313,18 @@ describe("AuctionDetailPage", () => {
     fireEvent.click(page.getByRole("button", { name: "본인 결과 재조회" }));
     expect(await page.findByRole("link", { name: "다시 로그인" })).toHaveAttribute("href", "/login");
     expect(outcome.mock.calls).toEqual([
-      [{ "X-Actor-Id": "bidder-a" }],
-      [{ "X-Actor-Id": "bidder-a" }],
+      [undefined],
+      [undefined],
     ]);
   });
 
   it("ignores a private result from a previous actor or auction", async () => {
     let resolveOld: (value: unknown) => void = () => {};
     const oldResult = new Promise(resolve => { resolveOld = resolve; });
-    const get = vi.fn((path: string, headers?: Record<string, string>) => {
+    let privateReads = 0;
+    const get = vi.fn((path: string) => {
       if (path === outcomePath) {
-        return headers?.["X-Actor-Id"] === "bidder-a" ? oldResult
+        return privateReads++ === 0 ? oldResult
           : Promise.resolve({ auctionId: "auction-1", outcome: "LOST" });
       }
       if (path === "/api/v1/me/auctions/auction-2/outcome") {
@@ -330,17 +332,17 @@ describe("AuctionDetailPage", () => {
       }
       return Promise.resolve(path.endsWith("auction-2") ? { ...sold, auctionId: "auction-2" } : sold);
     });
-    const client: ApiClient = { get: <T,>(path: string, headers?: Record<string, string>) => get(path, headers) as Promise<T>, post: vi.fn() };
-    const { container, rerender } = render(<AuctionDetailPage {...baseProps} client={client} localActorId="bidder-a" />);
+    const client: ApiClient = { get: <T,>(path: string) => get(path) as Promise<T>, post: vi.fn() };
+    const { container, rerender } = render(<AuctionDetailPage {...baseProps} client={client} cognitoAccess={fixtureAccess("bidder-a")} />);
     const page = within(container);
 
     expect(await page.findByText("본인 결과를 조회하고 있습니다.")).toBeVisible();
-    rerender(<AuctionDetailPage {...baseProps} client={client} localActorId="bidder-b" />);
+    rerender(<AuctionDetailPage {...baseProps} client={client} cognitoAccess={fixtureAccess("bidder-b")} />);
     expect(await page.findByText("패찰했습니다.")).toBeVisible();
     await act(async () => { resolveOld({ auctionId: "auction-1", outcome: "WON" }); });
     expect(page.queryByText("내가 낙찰받았습니다.")).not.toBeInTheDocument();
 
-    rerender(<AuctionDetailPage {...baseProps} auctionId="auction-2" client={client} localActorId="bidder-b" />);
+    rerender(<AuctionDetailPage {...baseProps} auctionId="auction-2" client={client} cognitoAccess={fixtureAccess("bidder-b")} />);
     expect(page.queryByText("패찰했습니다.")).not.toBeInTheDocument();
     expect(await page.findByText("승인된 입찰 내역이 없습니다.")).toBeVisible();
   });

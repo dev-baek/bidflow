@@ -6,6 +6,7 @@ describe("bootstrapReducer", () => {
     const config = {
       apiBaseUrl: "https://api.bidflow.example",
       wsBaseUrl: "wss://api.bidflow.example/ws",
+      cognito: { issuer: "https://issuer.example.test/pool", origin: "https://login.example.test", clientId: "publicclient", redirectUri: "https://app.example.test/auth/callback" },
     };
 
     expect(bootstrapReducer(initialBootstrapState, { type: "configLoaded", config })).toEqual({

@@ -24,24 +24,23 @@ async function errorCode(response: Response) {
 }
 
 export function MemberAccountPage({ apiBaseUrl }: { apiBaseUrl: string }) {
-  const { state, cognitoAccess, signOut } = useAuth();
+  const { cognitoAccess, signOut } = useAuth();
   const [view, setView] = useState<View>({ mode: "loading" });
   const [nickname, setNickname] = useState("");
   const [feedback, setFeedback] = useState<{ text: string; error: boolean }>();
   const [busy, setBusy] = useState(false);
   const [confirmWithdrawal, setConfirmWithdrawal] = useState(false);
   const [revision, reload] = useState(0);
-  const localActor = state.mode === "AUTHENTICATED" && state.provider === "LOCAL" ? state.subject : undefined;
   const profilePath = "/api/v1/me/profile";
 
   function request(path: string, method: string, body?: object, signal?: AbortSignal) {
-    const send = cognitoAccess ? protectApiRequest(apiBaseUrl, fetch, cognitoAccess) : fetch;
+    if (!cognitoAccess) return Promise.reject(new Error("Authentication required"));
+    const send = protectApiRequest(apiBaseUrl, fetch, cognitoAccess);
     return send(joinApiUrl(apiBaseUrl, path), {
       method, signal,
       headers: {
         Accept: "application/json",
         ...(body ? { "Content-Type": "application/json" } : {}),
-        ...(localActor ? { "X-Actor-Id": localActor } : {}),
       },
       ...(body ? { body: JSON.stringify(body) } : {}),
     });
@@ -74,7 +73,7 @@ export function MemberAccountPage({ apiBaseUrl }: { apiBaseUrl: string }) {
       }
     })();
     return () => controller.abort();
-  }, [apiBaseUrl, cognitoAccess, localActor, revision]);
+  }, [apiBaseUrl, cognitoAccess, revision]);
 
   async function save(profile: Profile | null) {
     setBusy(true);

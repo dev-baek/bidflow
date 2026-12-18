@@ -5,14 +5,14 @@ import { StatusMessage } from "../../shared/ui/Feedback";
 import { AuthLayout } from "./AuthLayout";
 
 export function CognitoCallbackPage() {
-  const { cognitoEnabled, completeCognito, state } = useAuth();
+  const { completeCognito, state } = useAuth();
   const started = useRef(false);
   useEffect(() => {
-    if (!cognitoEnabled || started.current) return;
+    if (started.current) return;
     started.current = true;
     void completeCognito(window.location.href);
-  }, [cognitoEnabled, completeCognito]);
-  if (!cognitoEnabled || state.mode === "FAILED" || state.mode === "EXPIRED") {
+  }, [completeCognito]);
+  if (state.mode === "FAILED" || state.mode === "EXPIRED") {
     return <Navigate to="/login" replace />;
   }
   if (state.mode === "AUTHENTICATED") return <Navigate to="/" replace />;

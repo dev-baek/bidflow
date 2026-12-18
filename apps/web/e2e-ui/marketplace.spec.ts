@@ -1,4 +1,4 @@
-import { expect, test, type Locator, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page, type Route } from "@playwright/test";
 import { auctionPhoto, auctionPhotoWidth } from "../e2e-fixtures/auction-photo";
 
 const title = "회귀 테스트 카메라";
@@ -9,7 +9,32 @@ const auction = {
   auctionVersion: 3, hasThumbnail: true, outcome: null, finalPrice: null,
 };
 
+const token = "header." + Buffer.from(JSON.stringify({
+  sub: "10000000-0000-4000-8000-000000000001", iss: "https://issuer.fixture.test/pool",
+})).toString("base64url") + ".fixture";
+const authorization = `Bearer ${token}`;
+const cors = { "access-control-allow-origin": "*", "access-control-allow-methods": "GET, POST, PUT, OPTIONS",
+  "access-control-allow-headers": "authorization, content-type, idempotency-key" };
+
+async function fulfill(route: Route, options: Parameters<Route["fulfill"]>[0]) {
+  return route.fulfill({ ...options, headers: { ...cors, ...options?.headers } });
+}
+
+async function mockRoute(page: Page, pattern: string, handler: (route: Route) => void | Promise<void>) {
+  await page.route(pattern, route => route.request().method() === "OPTIONS"
+    ? fulfill(route, { status: 204 }) : handler(route));
+}
+
 async function fixture(page: Page) {
+  await mockRoute(page, "https://login.fixture.test/oauth2/authorize?*", route => {
+    const url = new URL(route.request().url());
+    const callback = new URL(url.searchParams.get("redirect_uri")!);
+    callback.searchParams.set("code", "fixture-code");
+    callback.searchParams.set("state", url.searchParams.get("state")!);
+    return route.fulfill({ status: 302, headers: { location: callback.href } });
+  });
+  await mockRoute(page, "https://login.fixture.test/oauth2/token", route =>
+    fulfill(route, { json: { access_token: token, token_type: "Bearer", expires_in: 3600 } }));
   await page.clock.setFixedTime(new Date("2026-12-01T12:12:00Z"));
   const comparisonAuctions = Array.from({ length: 100 }, (_, index) => ({
     ...auction,
@@ -35,7 +60,7 @@ async function fixture(page: Page) {
       }
     });
   });
-  await page.route("**/api/v1/**", async route => {
+  await mockRoute(page, "**/api/v1/**", async route => {
     const url = new URL(route.request().url());
     if (url.pathname === "/api/v1/listings/search") {
       const q = url.searchParams.get("q");
@@ -43,29 +68,29 @@ async function fixture(page: Page) {
         const cursor = url.searchParams.get("cursor");
         comparisonCursors.push(cursor);
         const offset = cursor ? Number(cursor) : 0;
-        return route.fulfill({ json: {
+        return fulfill(route, { json: {
           items: comparisonAuctions.slice(offset, offset + 20),
           nextCursor: offset + 20 < comparisonAuctions.length ? String(offset + 20) : null,
         } });
       }
       if (q === "재시도" && searchUnavailable) {
-        return route.fulfill({ status: 503, json: {} });
+        return fulfill(route, { status: 503, json: {} });
       }
-      return route.fulfill({ json: { items: q === "빈 결과" ? [] : [auction], nextCursor: null } });
+      return fulfill(route, { json: { items: q === "빈 결과" ? [] : [auction], nextCursor: null } });
     }
     const matchedAuction = comparisonAuctions.find(item => url.pathname === `/api/v1/auctions/${item.auctionId}`);
-    if (matchedAuction) return route.fulfill({ json: { ...matchedAuction, serverTime: "2026-12-01T12:11:30Z" } });
+    if (matchedAuction) return fulfill(route, { json: { ...matchedAuction, serverTime: "2026-12-01T12:11:30Z" } });
     if (/^\/api\/v1\/auctions\/camera-\d+\/images\/thumbnail$/.test(url.pathname)) {
-      return route.fulfill({ contentType: auctionPhoto.mimeType, body: auctionPhoto.buffer });
+      return fulfill(route, { contentType: auctionPhoto.mimeType, body: auctionPhoto.buffer });
     }
     if (url.pathname === "/api/v1/auctions/test-camera") {
-      return route.fulfill({ json: { ...auction, serverTime: "2026-12-01T12:11:30Z" } });
+      return fulfill(route, { json: { ...auction, serverTime: "2026-12-01T12:11:30Z" } });
     }
-    if (url.pathname === "/api/v1/auctions/test-camera/images") return route.fulfill({ json: { imageIds: ["front", "back"] } });
+    if (url.pathname === "/api/v1/auctions/test-camera/images") return fulfill(route, { json: { imageIds: ["front", "back"] } });
     if (/^\/api\/v1\/auctions\/test-camera\/images\/(thumbnail|front|back)$/.test(url.pathname)) {
-      return route.fulfill({ contentType: auctionPhoto.mimeType, body: auctionPhoto.buffer });
+      return fulfill(route, { contentType: auctionPhoto.mimeType, body: auctionPhoto.buffer });
     }
-    return route.fulfill({ status: url.pathname.endsWith("/failed") ? 503 : 404, json: {} });
+    return fulfill(route, { status: url.pathname.endsWith("/failed") ? 503 : 404, json: {} });
   });
   return { recoverSearch: () => { searchUnavailable = false; }, comparisonCursors, subscriptions };
 }
@@ -153,12 +178,12 @@ for (const width of [320, 390, 768, 1280]) {
       });
     }
     await summary.getByRole("link", { name: "로그인하고 입찰하기" }).press("Enter");
-    const actor = page.getByLabel("테스트 사용자 ID");
-    await expect(actor).toBeVisible();
+    const login = page.getByRole("button", { name: "로그인 계속하기" });
+    await expect(login).toBeVisible();
     await expect(page.getByRole("banner")).toHaveCSS("border-top-width", width < 768 ? "4px" : "6px");
     await noHorizontalOverflow(page);
-    await actor.fill("ui-fixture-seller");
-    await actor.press("Enter");
+    await login.click();
+    await expect(page.getByRole("button", { name: "로그아웃" })).toBeVisible();
     await page.getByRole("banner").getByRole("link", { name: "상품 등록" }).click();
     await expect(page.getByRole("heading", { name: "상품 등록" })).toBeVisible();
     await noHorizontalOverflow(page);
@@ -179,28 +204,26 @@ test("입찰 재시도·승인·거절과 공개 종료·개인 낙찰 결과를
   const { subscriptions } = await fixture(page);
   let snapshot = { ...auction, outcome: null as string | null, finalPrice: null as number | null };
   const bidRequests: Array<{ key: string | null; actor: string | null; body: unknown }> = [];
-  await page.route("**/api/v1/auctions/test-camera", route => route.fulfill({ json: snapshot }));
-  await page.route("**/api/v1/auctions/test-camera/bid-requests", async route => {
+  await mockRoute(page, "**/api/v1/auctions/test-camera", route => fulfill(route, { json: snapshot }));
+  await mockRoute(page, "**/api/v1/auctions/test-camera/bid-requests", async route => {
     const request = route.request();
     bidRequests.push({
       key: await request.headerValue("Idempotency-Key"),
-      actor: await request.headerValue("X-Actor-Id"),
+      actor: await request.headerValue("Authorization"),
       body: request.postDataJSON(),
     });
-    return bidRequests.length === 1 ? route.fulfill({ status: 503, json: {} })
-      : route.fulfill({ status: 202, json: { bidRequestId: `bid-${bidRequests.length}`, status: "RECEIVED" } });
+    return bidRequests.length === 1 ? fulfill(route, { status: 503, json: {} })
+      : fulfill(route, { status: 202, json: { bidRequestId: `bid-${bidRequests.length}`, status: "RECEIVED" } });
   });
   let outcomeAvailable = false;
-  await page.route("**/api/v1/me/auctions/test-camera/outcome", async route => {
-    expect(await route.request().headerValue("X-Actor-Id")).toBe("ui-fixture-bidder");
-    return outcomeAvailable ? route.fulfill({ json: { auctionId: auction.auctionId, outcome: "WON" } })
-      : route.fulfill({ status: 503, json: {} });
+  await mockRoute(page, "**/api/v1/me/auctions/test-camera/outcome", async route => {
+    expect(await route.request().headerValue("Authorization")).toBe(authorization);
+    return outcomeAvailable ? fulfill(route, { json: { auctionId: auction.auctionId, outcome: "WON" } })
+      : fulfill(route, { status: 503, json: {} });
   });
 
   await page.goto("/login");
-  const actor = page.getByLabel("테스트 사용자 ID");
-  await actor.fill("ui-fixture-bidder");
-  await actor.press("Enter");
+  await page.getByRole("button", { name: "로그인 계속하기" }).click();
   await expect(page).toHaveURL(/\/$/);
   await page.getByRole("search", { name: "홈 상품 검색" }).getByRole("searchbox").press("Enter");
   await page.getByRole("link", { name: title }).click();
@@ -230,7 +253,7 @@ test("입찰 재시도·승인·거절과 공개 종료·개인 낙찰 결과를
   await submit();
   await expect(feedback.getByRole("status")).toContainText("요청 번호: bid-2");
   expect(bidRequests[0]).toEqual(bidRequests[1]);
-  expect(bidRequests[1]).toMatchObject({ actor: "ui-fixture-bidder", body: { bidKind: "DIRECT", amount: 35000 } });
+  expect(bidRequests[1]).toMatchObject({ actor: authorization, body: { bidKind: "DIRECT", amount: 35000 } });
   expect(bidRequests[1].key).toBeTruthy();
   publishBid("bid-2", "ACCEPTED", null);
   await expect(feedback.getByRole("status")).toContainText("이 요청 처리 당시 최고 입찰자였습니다.");
@@ -277,36 +300,36 @@ test.describe("출품 화면", () => {
       await fixture(page);
       const uploaded: string[] = [];
       let detailPresigns = 0;
-      await page.route("**/api/v1/uploads/presign", route => {
+      await mockRoute(page, "**/api/v1/uploads/presign", route => {
         const { contentLength } = route.request().postDataJSON();
         const uploadId = contentLength === auctionPhoto.buffer.length ? "cover" : `detail-${++detailPresigns}`;
-        return route.fulfill({ json: {
+        return fulfill(route, { json: {
           uploadId, objectKey: uploadId, uploadUrl: new URL(`/fixture-uploads/${uploadId}`, route.request().url()).href,
           requiredHeaders: { "Content-Type": auctionPhoto.mimeType },
         } });
       });
-      await page.route("**/fixture-uploads/*", route => {
+      await mockRoute(page, "**/fixture-uploads/*", route => {
         const uploadId = new URL(route.request().url()).pathname.split("/").at(-1)!;
         uploaded.push(uploadId);
-        return route.fulfill({ status: uploadId === "detail-1" ? 503 : 200 });
+        return fulfill(route, { status: uploadId === "detail-1" ? 503 : 200 });
       });
       const submissions: Array<{ body: unknown; key: string | null; actor: string | null }> = [];
       const registeredAuction = {
         ...auction, auctionId: "3d777e5e-e42a-4663-93b6-3ea67309c847", productId: "0b081481-9229-4f3a-9d88-6e77f3c83607",
       };
-      await page.route(`**/api/v1/auctions/${registeredAuction.auctionId}`, route => route.fulfill({ json: registeredAuction }));
-      await page.route("**/api/v1/listings", async route => {
+      await mockRoute(page, `**/api/v1/auctions/${registeredAuction.auctionId}`, route => fulfill(route, { json: registeredAuction }));
+      await mockRoute(page, "**/api/v1/listings", async route => {
         const request = route.request();
-        submissions.push({ body: request.postDataJSON(), key: await request.headerValue("Idempotency-Key"), actor: await request.headerValue("X-Actor-Id") });
-        return submissions.length === 1 ? route.fulfill({ status: 503, json: {} })
-          : route.fulfill({ status: 201, json: {
+        submissions.push({ body: request.postDataJSON(), key: await request.headerValue("Idempotency-Key"), actor: await request.headerValue("Authorization") });
+        return submissions.length === 1 ? fulfill(route, { status: 503, json: {} })
+          : fulfill(route, { status: 201, json: {
             auctionId: registeredAuction.auctionId, productId: registeredAuction.productId, status: "SCHEDULED",
           } });
       });
 
       await page.goto("/login");
-      await page.getByLabel("테스트 사용자 ID").fill("ui-fixture-seller");
-      await page.getByRole("button", { name: "테스트 로그인" }).click();
+      await page.getByRole("button", { name: "로그인 계속하기" }).click();
+      await expect(page.getByRole("button", { name: "로그아웃" })).toBeVisible();
       await page.getByRole("banner").getByRole("link", { name: "상품 등록" }).click();
       const form = page.getByRole("form", { name: "상품 등록" });
       const heading = form.getByRole("heading", { name: "상품 사진" });
@@ -360,7 +383,7 @@ test.describe("출품 화면", () => {
       expect(submissions).toHaveLength(2);
       expect(submissions[0]).toEqual(submissions[1]);
       expect(submissions[0].key).toBeTruthy();
-      expect(submissions[0]).toMatchObject({ actor: "ui-fixture-seller", body: {
+      expect(submissions[0]).toMatchObject({ actor: authorization, body: {
         startsAt: "2026-12-02T03:17:00Z", endsAt: "2026-12-02T09:41:00Z",
         images: [{ uploadId: "cover" }, { uploadId: "detail-2" }],
       } });

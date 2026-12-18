@@ -90,27 +90,13 @@ make local-up-search
 # make local-up
 ```
 
-저장소 루트에서 백엔드를 실행한다.
+사용자 인증은 [Cognito 이메일 회원가입·로그인·계정 복구](docs/specs/issue-587-email-signup.md)로 단일화한다. 실행 환경에는 승인된 Cognito 공개 설정 및 HTTPS/WSS API 주소가 필요하다. 개발자 ID 입력이나 테스트 전용 로그인은 제공하지 않는다. 자동 검증은 테스트 JWT와 격리 DB의 회원 행을 사용한다.
 
-```bash
-SPRING_PROFILES_ACTIVE=local ./backend/gradlew -p backend :runtime:bootRun
-```
-
-다른 터미널에서 프런트엔드를 실행한다. Vite는 시작할 때 API와 WebSocket 주소가 필요하다.
-
-```bash
-cd apps/web
-npm ci
-VITE_AUTH_MODE=local VITE_API_BASE_URL=http://127.0.0.1:8080 VITE_WS_BASE_URL=ws://127.0.0.1:8080 npm run dev -- --host 127.0.0.1 --port 5173 --strictPort
-```
-
-위 명령은 격리된 테스트 입력용이다. 실제 사용자 인증은 Cognito 이메일 회원가입·로그인·계정 복구를 사용하며, 테스트 인증은 기본값이 아니다. 즉시 시작·종료를 재현하는 테스트는 [로컬 E2E 실행 순서](docs/reports/issue-099-playwright-e2e.md)를 사용한다. 실제 로그인에는 승인된 Cognito 공개 설정이 필요하다.
-
-`local`(또는 `local,e2e`)에서는 Outbox 조회 간격이 100ms다. `local`이 없으면 공통 fallback은 1,000ms로 유지된다. [로컬 대조 실험](docs/reports/issue-019-outbox-delay-aba.md)에서 화면 관측 지연이 줄었지만 유휴 조회와 DB CPU 사용은 늘었다. DEBUG 로그는 기본으로 켜지지 않으며, 이 설정을 위해 AWS에서 로컬 인증 프로필을 사용하지 않는다.
+`local`(또는 `local,e2e`)에서는 Outbox 조회 간격이 100ms다. `local`이 없으면 공통 fallback은 1,000ms로 유지된다. [로컬 대조 실험](docs/reports/issue-019-outbox-delay-aba.md)에서 화면 관측 지연이 줄었지만 유휴 조회와 DB CPU 사용은 늘었다. DEBUG 로그는 기본으로 켜지지 않으며, 이 설정은 인증 방식과 무관하다.
 
 로컬에서도 이전 1,000ms 간격을 쓰려면 기존 API를 종료한 뒤 명시적으로 지정한다. 설정 파일 변경만으로 실행 중 프로세스가 바뀌지는 않는다.
 
-Catalog·Auction·Search를 별도 실행해 출품·검색·입찰·낙찰과 Auction 중단 후 동일 등록 복구를 검증하려면 [분리 서비스 브라우저 실행 절차 및 결과](docs/reports/issue-507-local-split-marketplace-journey.md)를 참고한다. 이 절차에는 별도 로컬 Compose 프로젝트가 필요하며, 기본 개발 데이터와 AWS는 사용하지 않는다.
+Catalog·Auction·Search를 별도 실행해 출품·검색·입찰·낙찰과 Auction 중단 후 동일 등록 복구를 검증하려면 [분리 서비스 브라우저 실행 절차 및 결과](docs/reports/issue-507-local-split-marketplace-journey.md)를 참고한다. 이 문서는 ID 기반 인증 제거 전의 검증 증적이며 실행 절차는 현재 인증 계약에 맞춰 재검증해야 한다.
 
 ```bash
 SPRING_PROFILES_ACTIVE=local ./backend/gradlew -p backend :runtime:bootRun \
@@ -159,7 +145,7 @@ make load-distributed
 
 PR과 main push의 GitHub Actions는 `make verify` 뒤에 합성 데이터 기반 브라우저 스모크 테스트(`test:e2e:ui`)를 실행한다. CI는 Java 21·Node 24와 읽기 전용 권한을 사용하며 배포하지 않는다. CI의 whitespace 검사는 기준 SHA부터 변경분을 검사하고, 로컬 기본 실행은 작업 트리와 staged diff를 검사한다. [공통 검증 사양](docs/specs/issue-003-verification-ci.md) · [UI 회귀 검증](docs/reports/issue-376-marketplace-ui-regression.md)
 
-k6 입력과 실행 방법은 [k6 부하 시나리오](docs/reports/issue-095-k6-bid-load.md), 기존 JSON·SQL·Lag 증적은 [결과·회고](docs/reports/issue-102-portfolio-retrospective.md)에서 확인할 수 있다. 화면만 확인할 때는 `apps/web`에서 `npx playwright install chromium` 후 `npm run test:e2e:ui`를 실행한다(Docker 불필요). 실제 로컬 서비스를 사용하는 Playwright는 [별도 실행 절차](docs/reports/issue-099-playwright-e2e.md)에 따라 테스트 전용 Clock을 사용한다.
+k6 입력과 실행 방법은 [k6 부하 시나리오](docs/reports/issue-095-k6-bid-load.md), 기존 JSON·SQL·Lag 증적은 [결과·회고](docs/reports/issue-102-portfolio-retrospective.md)에서 확인할 수 있다. 화면만 확인할 때는 `apps/web`에서 `npx playwright install chromium` 후 `npm run test:e2e:ui`를 실행한다(Docker 불필요). 기존 [실서비스 연결 E2E 증적](docs/reports/issue-099-playwright-e2e.md)은 ID 인증 제거 전 결과다. 이후 실제 사용자 여정은 Cognito 테스트 계정 준비 후 재검증한다.
 
 ## 문서 지도
 

@@ -22,7 +22,17 @@ import org.springframework.scheduling.annotation.EnableScheduling;
 public class CatalogApplication {
     private static final String LOOPBACK = "127\\.0\\.0\\.1:([0-9]{1,5})";
 
-    public static void main(String[] args) { application().run(args); }
+    public static void main(String[] args) {
+        var app = application();
+        app.addInitializers(context -> requireExecutableProfile(context.getEnvironment()));
+        app.run(args);
+    }
+
+    static void requireExecutableProfile(Environment env) {
+        if (!env.matchesProfiles("catalog-aws")) {
+            throw new IllegalStateException("Catalog executable requires the authenticated private service profile");
+        }
+    }
 
     static SpringApplication application() {
         var app = new SpringApplication(CatalogApplication.class);

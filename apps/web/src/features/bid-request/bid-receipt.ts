@@ -2,9 +2,9 @@ import { cognitoReceiptScope, isUuid } from "../../shared/cognito-storage-scope"
 
 export type BidReceipt = Readonly<{ key: string; bidRequestId?: string }>;
 
-export function bidReceiptSlot(api: string, auctionId: string, actorId?: string, token?: string) {
+export function bidReceiptSlot(api: string, auctionId: string, token?: string) {
   const cognito = token ? cognitoReceiptScope(token) : undefined;
-  const owner = cognito ? ["COGNITO", cognito.issuer, cognito.seller] : actorId ? ["LOCAL", actorId] : undefined;
+  const owner = cognito ? ["COGNITO", cognito.issuer, cognito.seller] : undefined;
   if (!owner) return undefined;
   const endpoint = new URL(api || "/", window.location.origin);
   return "bidflow:bid:v1:" + JSON.stringify([endpoint.origin + endpoint.pathname.replace(/\/+$/, ""), ...owner, auctionId]);

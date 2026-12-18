@@ -36,17 +36,14 @@ export function parseBidResultMessage(raw: string): BidResultMessage | null {
 export function subscribeAuctionUpdates(
   wsBaseUrl: string,
   auctionId: string,
-  credential: string | (() => string | undefined),
+  getToken: () => string | undefined,
   refreshSnapshot: (auctionVersion?: number) => void,
   onBidResult: (result: BidResultMessage) => void,
   onReconnecting?: (reconnecting: boolean) => void,
 ): () => void {
   const brokerURL = `${wsBaseUrl.replace(/\/$/, "")}/ws`;
-  if (typeof credential === "function") {
-    const broker = URL.parse(wsBaseUrl);
-    if (!broker || broker.protocol !== "wss:" || broker.username || broker.password || broker.search || broker.hash) return () => {};
-  }
-  const getToken = typeof credential === "string" ? () => credential : credential;
+  const broker = URL.parse(wsBaseUrl);
+  if (!broker || broker.protocol !== "wss:" || broker.username || broker.password || broker.search || broker.hash) return () => {};
   let stopped = false;
   let connectedBefore = false;
   const stop = () => {

@@ -7,7 +7,7 @@ import {
 } from "./listing-registration-state";
 import { cognitoReceiptScope, isRegistrationKey, registrationSlot } from "./registration-receipt";
 
-function restore(api: string, seller?: string, issuer?: string) {
+function restore(api: string, seller: string, issuer: string) {
   if (!seller) return {};
   try {
     const slot = registrationSlot(api, seller, issuer);
@@ -17,10 +17,9 @@ function restore(api: string, seller?: string, issuer?: string) {
   } catch { return { blocked: true }; }
 }
 
-export function useListingRegistration(api: string, seller?: string, access?: AccessTokenSource) {
+export function useListingRegistration(api: string, access?: AccessTokenSource) {
   const [initial] = useState(() => {
-    if (!access) return restore(api, seller);
-    const owner = cognitoReceiptScope(access.token());
+    const owner = cognitoReceiptScope(access?.token());
     return owner ? restore(api, owner.seller, owner.issuer) : { blocked: true };
   });
   const [state, setState] = useState(() => initialRegistration(initial.key, initial.blocked));
@@ -46,7 +45,7 @@ export function useListingRegistration(api: string, seller?: string, access?: Ac
   }, [initial]);
 
   const run = useCallback(async (method: RegistrationMethod) => {
-    if (active.current || (!seller && !access)) return;
+    if (active.current || !access) return;
     const current = beginRegistrationRequest(latest.current, method);
     if (!current) return;
     const abort = new AbortController();
@@ -61,12 +60,11 @@ export function useListingRegistration(api: string, seller?: string, access?: Ac
     update(current);
     if (method === "GET") setChecking(true);
     try {
-      const request = access ? protectApiRequest(api, fetch, access) : fetch;
+      const request = protectApiRequest(api, fetch, access);
       const response = await request(joinApiUrl(api, method === "POST" ? "/api/v1/listings" : "/api/v1/me/listing-registration"), {
         method, signal: abort.signal, redirect: "error", cache: "no-store",
         headers: {
           Accept: "application/json", "Idempotency-Key": key,
-          ...(!access && seller ? { "X-Actor-Id": seller } : {}),
           ...(method === "POST" ? { "Content-Type": "application/json" } : {}),
         },
         body: method === "POST" ? requestBody : undefined,
@@ -82,7 +80,7 @@ export function useListingRegistration(api: string, seller?: string, access?: Ac
         setChecking(false);
       }
     }
-  }, [api, seller, access, forget, update]);
+  }, [api, access, forget, update]);
 
   useEffect(() => {
     if (!canCheck) return;
@@ -115,7 +113,7 @@ export function useListingRegistration(api: string, seller?: string, access?: Ac
 
   function start(body: unknown) {
     const current = latest.current;
-    if (active.current || (!seller && !access) || !registrationActions(current).canSubmit) return;
+    if (active.current || !access || !registrationActions(current).canSubmit) return;
     const key = current.attempt?.key ?? crypto.randomUUID();
     if (!current.attempt) {
       try {

@@ -3,7 +3,7 @@ import { validateCognitoConfig, type CognitoConfig } from "../../features/auth/c
 export type RuntimeConfig = Readonly<{
   apiBaseUrl: string;
   wsBaseUrl: string;
-  cognito?: CognitoConfig;
+  cognito: CognitoConfig;
 }>;
 
 export type RuntimeConfigError = "api-url" | "ws-url" | "auth-mode" | "cognito";
@@ -26,25 +26,21 @@ export function parseRuntimeConfig(
   }
 
   const mode = env.VITE_AUTH_MODE ?? "cognito";
-  let cognito: CognitoConfig | undefined;
-  if (mode === "cognito") {
-    try {
-      cognito = validateCognitoConfig({
-        issuer: env.VITE_COGNITO_ISSUER ?? "",
-        origin: env.VITE_COGNITO_ORIGIN ?? "",
-        clientId: env.VITE_COGNITO_CLIENT_ID ?? "",
-        redirectUri: env.VITE_COGNITO_REDIRECT_URI ?? "",
-      });
-      if (new URL(cognito.redirectUri).pathname !== "/auth/callback"
-        || new URL(apiBaseUrl).protocol !== "https:" || new URL(wsBaseUrl).protocol !== "wss:") {
-        throw new Error("invalid Cognito configuration");
-      }
-    } catch {
-      return { ok: false, reason: "cognito" };
+  if (mode !== "cognito") return { ok: false, reason: "auth-mode" };
+  let cognito: CognitoConfig;
+  try {
+    cognito = validateCognitoConfig({
+      issuer: env.VITE_COGNITO_ISSUER ?? "",
+      origin: env.VITE_COGNITO_ORIGIN ?? "",
+      clientId: env.VITE_COGNITO_CLIENT_ID ?? "",
+      redirectUri: env.VITE_COGNITO_REDIRECT_URI ?? "",
+    });
+    if (new URL(cognito.redirectUri).pathname !== "/auth/callback"
+      || new URL(apiBaseUrl).protocol !== "https:" || new URL(wsBaseUrl).protocol !== "wss:") {
+      throw new Error("invalid Cognito configuration");
     }
-  } else if (mode !== "local" || ![apiBaseUrl, wsBaseUrl].every(loopback)
-    || Object.keys(env).some(key => key.startsWith("VITE_COGNITO_") && env[key])) {
-    return { ok: false, reason: "auth-mode" };
+  } catch {
+    return { ok: false, reason: "cognito" };
   }
 
   return {
@@ -52,13 +48,9 @@ export function parseRuntimeConfig(
     value: {
       apiBaseUrl: removeTrailingSlash(apiBaseUrl),
       wsBaseUrl: removeTrailingSlash(wsBaseUrl),
-      ...(cognito ? { cognito } : {}),
+      cognito,
     },
   };
-}
-
-function loopback(value: string): boolean {
-  return ["localhost", "127.0.0.1", "[::1]"].includes(new URL(value).hostname);
 }
 
 function validUrl(raw: string | undefined, protocols: readonly string[]): string | null {

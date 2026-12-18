@@ -11,9 +11,7 @@ export type CognitoBrowser = Readonly<{
 
 type AuthContextValue = Readonly<{
   state: AuthState;
-  cognitoEnabled: boolean;
   cognitoAccess?: AccessTokenSource & { id: number };
-  signInLocal(actorId: string): void;
   signInCognito(intent?: CognitoIntent): Promise<void>;
   completeCognito(url: string): Promise<void>;
   signOut(): void;
@@ -22,19 +20,18 @@ type AuthContextValue = Readonly<{
 
 const AuthContext = createContext<AuthContextValue | undefined>(undefined);
 
-export function AuthProvider({ children, cognito }: Readonly<{ children: ReactNode; cognito?: CognitoBrowser }>) {
+export function AuthProvider({ children, cognito }: Readonly<{ children: ReactNode; cognito: CognitoBrowser }>) {
   const [state, dispatch] = useReducer(authReducer, undefined, createAuthState);
   const generation = useRef(0);
   const reset = useCallback((type: "SIGNED_OUT" | "SESSION_EXPIRED") => {
     generation.current++;
-    try { cognito?.flow.clear(); } catch { /* Memory still has to be cleared when storage is unavailable. */ }
+    try { cognito.flow.clear(); } catch { /* Memory still has to be cleared when storage is unavailable. */ }
     dispatch({ type });
   }, [cognito]);
   const fail = (attempt: number) => {
     if (attempt === generation.current) dispatch({ type: "AUTHENTICATION_FAILED", message: "로그인에 실패했습니다. 다시 시도하세요." });
   };
   const completeCognito = useCallback(async (url: string) => {
-    if (!cognito) return;
     const attempt = ++generation.current;
     dispatch({ type: "COGNITO_SIGN_IN_REQUESTED" });
     try {
@@ -69,17 +66,8 @@ export function AuthProvider({ children, cognito }: Readonly<{ children: ReactNo
   }, [session, reset]);
   const value: AuthContextValue = {
     state,
-    cognitoEnabled: !!cognito,
     cognitoAccess,
-    signInLocal(actorId) {
-      if (cognito) return;
-      dispatch({ type: "LOCAL_SIGN_IN_REQUESTED", actorId });
-      if (actorId.trim().length > 0) {
-        dispatch({ type: "AUTHENTICATED", subject: actorId.trim() });
-      }
-    },
     async signInCognito(intent: CognitoIntent = "login") {
-      if (!cognito) return;
       const attempt = ++generation.current;
       dispatch({ type: "COGNITO_SIGN_IN_REQUESTED" });
       try {
@@ -90,7 +78,7 @@ export function AuthProvider({ children, cognito }: Readonly<{ children: ReactNo
     completeCognito,
     signOut() {
       reset("SIGNED_OUT");
-      cognito?.redirect(cognito.logoutUrl);
+      cognito.redirect(cognito.logoutUrl);
     },
     expire() {
       reset("SESSION_EXPIRED");

@@ -18,12 +18,11 @@ function setup(route: string, complete = vi.fn(async () => ({
   const logoutUrl = "https://login.example.test/logout";
   let access: AccessTokenSource | undefined;
   function Controls() {
-    const { signOut, signInLocal, state, cognitoAccess, completeCognito } = useAuth();
+    const { signOut, state, cognitoAccess, completeCognito } = useAuth();
     access = cognitoAccess;
     return <>
       <output aria-label="session state">{state.mode}</output>
       <button onClick={signOut}>세션 지우기</button>
-      <button onClick={() => signInLocal("not-a-cognito-user")}>로컬 요청</button>
       <button onClick={() => void completeCognito("https://example.test/auth/callback")}>다시 인증</button>
     </>;
   }
@@ -48,7 +47,6 @@ function setup(route: string, complete = vi.fn(async () => ({
 it("starts managed login and never accepts a local developer ID in Cognito mode", async () => {
   const { begin, redirect } = setup("/login");
   expect(screen.queryByLabelText("테스트 사용자 ID")).not.toBeInTheDocument();
-  fireEvent.click(screen.getByText("로컬 요청"));
   expect(screen.getByLabelText("session state")).toHaveTextContent("ANONYMOUS");
   fireEvent.click(screen.getByRole("button", { name: "로그인 계속하기" }));
   expect(screen.getByRole("button", { name: "연결 중" })).toBeDisabled();

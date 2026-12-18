@@ -13,7 +13,7 @@ class LocalCorsConfiguration implements WebMvcConfigurer {
         registry.addMapping("/api/**")
                 .allowedOrigins("http://127.0.0.1:5173", "http://localhost:5173")
                 .allowedMethods("GET", "POST", "PUT", "PATCH", "OPTIONS")
-                .allowedHeaders("Content-Type", "Idempotency-Key", "X-Actor-Id")
+                .allowedHeaders("Content-Type", "Idempotency-Key", "Authorization")
                 .exposedHeaders("X-Correlation-Id")
                 .maxAge(3600);
     }

@@ -1,3 +1,4 @@
+import { fixtureAccess, fixtureSubject, fixtureIssuer } from "../auth/test-member.fixture";
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { readRegistration, registrationSlot, sameReceipt } from "./registration-receipt";
@@ -31,7 +32,7 @@ it("does not submit local registration when it cannot save the recovery key", ()
   vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw Error("storage is disabled"); });
   const request = vi.fn<typeof fetch>();
   vi.stubGlobal("fetch", request);
-  const { result } = renderHook(() => useListingRegistration(api, "seller"));
+  const { result } = renderHook(() => useListingRegistration(api, fixtureAccess("seller")));
   act(() => result.current.start({ title: "camera" }));
   expect(result.current.view).toEqual({ phase: "EDITING", notice: "STORAGE" });
   expect(request).not.toHaveBeenCalled();
@@ -45,9 +46,9 @@ it("keeps the restored key when the seller corrects a rejected re-entry", async 
     .mockResolvedValueOnce(Response.json({ code: "UPLOAD_NOT_READY" }, { status: 409 }))
     .mockResolvedValueOnce(Response.json(pending, { status: 202 }));
   vi.stubGlobal("fetch", request);
-  const slot = registrationSlot(api, "seller");
+  const slot = registrationSlot(api, fixtureSubject("seller"), fixtureIssuer);
   sessionStorage.setItem(slot, id);
-  const { result } = renderHook(() => useListingRegistration(api, "seller"));
+  const { result } = renderHook(() => useListingRegistration(api, fixtureAccess("seller")));
   const flush = () => act(async () => { await vi.advanceTimersByTimeAsync(0); });
   await flush();
   expect(result.current.actions.canResume).toBe(true);
@@ -74,7 +75,7 @@ it("does not reopen editing or retransmission if an acknowledged receipt is temp
     .mockResolvedValueOnce(Response.json({}, { status: 404 }))
     .mockResolvedValueOnce(Response.json({ ...pending, state: "CREATED", auctionId: id }));
   vi.stubGlobal("fetch", request);
-  const { result } = renderHook(() => useListingRegistration(api, "seller"));
+  const { result } = renderHook(() => useListingRegistration(api, fixtureAccess("seller")));
   act(() => result.current.start({ title: "camera" }));
   await waitFor(() => expect(result.current.view).toEqual({ phase: "PENDING" }));
   act(() => result.current.check());
@@ -91,8 +92,8 @@ it("pauses hidden-tab polling, backs off, marks delay and stops upon rejection",
   const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
   const request = vi.fn<typeof fetch>().mockImplementation(async () => Response.json(pending));
   vi.stubGlobal("fetch", request);
-  sessionStorage.setItem(registrationSlot(api, "seller"), id);
-  const { result } = renderHook(() => useListingRegistration(api, "seller"));
+  sessionStorage.setItem(registrationSlot(api, fixtureSubject("seller"), fixtureIssuer), id);
+  const { result } = renderHook(() => useListingRegistration(api, fixtureAccess("seller")));
   const advance = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
   await advance(0);
   expect(request).toHaveBeenCalledTimes(1);
@@ -124,19 +125,19 @@ it("aborts one in-flight lookup on exit and ignores its late result for another 
   let finish!: (response: Response) => void;
   const request = vi.fn<typeof fetch>().mockImplementation(() => new Promise((resolve) => { finish = resolve; }));
   vi.stubGlobal("fetch", request);
-  sessionStorage.setItem(registrationSlot(api, "seller"), id);
-  const original = renderHook(() => useListingRegistration(api, "seller"));
+  sessionStorage.setItem(registrationSlot(api, fixtureSubject("seller"), fixtureIssuer), id);
+  const original = renderHook(() => useListingRegistration(api, fixtureAccess("seller")));
   act(() => original.result.current.check());
   expect(request).toHaveBeenCalledTimes(1);
   const signal = request.mock.calls[0]?.[1]?.signal;
   original.unmount();
   expect(signal?.aborted).toBe(true);
 
-  const other = renderHook(() => useListingRegistration(api, "other-seller"));
+  const other = renderHook(() => useListingRegistration(api, fixtureAccess("other-seller")));
   await act(async () => finish(Response.json({ ...pending, state: "CREATED", auctionId: id })));
   expect(other.result.current.view.phase).toBe("EDITING");
   expect(request).toHaveBeenCalledTimes(1);
-  expect(sessionStorage.getItem(registrationSlot(api, "seller"))).toBe(id);
+  expect(sessionStorage.getItem(registrationSlot(api, fixtureSubject("seller"), fixtureIssuer))).toBe(id);
 });
 
 it("recovers the same Cognito receipt after a lost response without resubmitting or sharing keys", async () => {
@@ -151,7 +152,7 @@ it("recovers the same Cognito receipt after a lost response without resubmitting
     token: () => "header." + btoa(JSON.stringify({ sub, iss })).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "") + "." + suffix,
     unauthorized: vi.fn(),
   });
-  const original = renderHook(() => useListingRegistration(api, undefined, access(owner)));
+  const original = renderHook(() => useListingRegistration(api, access(owner)));
   act(() => original.result.current.start({ title: "camera" }));
   await waitFor(() => expect(original.result.current.view.phase).toBe("UNKNOWN"));
   const key = new Headers(request.mock.calls[0]![1]?.headers).get("Idempotency-Key");
@@ -164,14 +165,14 @@ it("recovers the same Cognito receipt after a lost response without resubmitting
     [api, access(other)], [api, access(owner, "https://another.example.test/pool")],
     ["https://another-api.example.test", access(owner)],
   ] as const) {
-    const foreign = renderHook(() => useListingRegistration(address, undefined, credential));
+    const foreign = renderHook(() => useListingRegistration(address, credential));
     expect(foreign.result.current.view.phase).toBe("EDITING");
     foreign.unmount();
   }
   expect(request).toHaveBeenCalledTimes(1);
 
   const replacement = access(owner, undefined, "replacement");
-  const restored = renderHook(() => useListingRegistration(api, undefined, replacement));
+  const restored = renderHook(() => useListingRegistration(api, replacement));
   await waitFor(() => expect(restored.result.current.view).toEqual({ phase: "CREATED", auctionId: id }));
   expect(request).toHaveBeenCalledTimes(2);
   const [url, init] = request.mock.calls[1]!;

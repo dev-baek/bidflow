@@ -2,13 +2,13 @@ import { describe, expect, it } from "vitest";
 import { createAuthState, authReducer } from "./auth-state";
 
 describe("authReducer", () => {
-  it("moves a local user through sign-in and sign-out without retaining a token", () => {
-    const signingIn = authReducer(createAuthState(), { type: "LOCAL_SIGN_IN_REQUESTED", actorId: "local-seller" });
-    const authenticated = authReducer(signingIn, { type: "AUTHENTICATED", subject: "local-seller" });
+  it("moves a Cognito user through sign-in and sign-out without retaining a token", () => {
+    const signingIn = authReducer(createAuthState(), { type: "COGNITO_SIGN_IN_REQUESTED" });
+    const authenticated = authReducer(signingIn, { type: "COGNITO_AUTHENTICATED", session: { accessToken: "test", expiresAt: 100 } });
     const signedOut = authReducer(authenticated, { type: "SIGNED_OUT" });
 
-    expect(signingIn).toEqual({ mode: "AUTHENTICATING", provider: "LOCAL" });
-    expect(authenticated).toEqual({ mode: "AUTHENTICATED", subject: "local-seller", provider: "LOCAL" });
+    expect(signingIn).toEqual({ mode: "AUTHENTICATING", provider: "COGNITO" });
+    expect(authenticated).toEqual({ mode: "AUTHENTICATED", session: { accessToken: "test", expiresAt: 100 }, provider: "COGNITO" });
     expect(signedOut).toEqual({ mode: "ANONYMOUS" });
   });
 

@@ -16,8 +16,8 @@ export function App({ configResult }: AppProps) {
 
 function ConfiguredApp({ config }: Readonly<{ config: RuntimeConfig }>) {
   const { apiBaseUrl, wsBaseUrl } = config;
-  const cognito = useMemo<CognitoBrowser | null | undefined>(() => {
-    if (!config.cognito) return undefined;
+  const cognito = useMemo<CognitoBrowser | null>(() => {
+    if (!config.cognito) return null;
     const settings = config.cognito;
     try {
       if (new URL(settings.redirectUri).origin !== window.location.origin || !window.crypto.subtle) return null;
