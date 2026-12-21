@@ -241,7 +241,7 @@ function ListingCreateForm({ now = () => new Date(), apiBaseUrl = "", cognitoAcc
 
         <div className="listing-create-actions">
           {(view.notice === "PROFILE_REQUIRED" || uploadDenied === "PROFILE_REQUIRED") &&
-            <p role="alert">상품을 등록하려면 <Link to="/me">마이페이지에서 프로필을 등록</Link>하세요.</p>}
+            <p role="alert">상품을 등록하려면 <Link to="/me/settings?returnTo=%2Flistings%2Fnew">마이페이지에서 프로필을 등록</Link>하세요.</p>}
           {(view.notice === "ACCOUNT_INACTIVE" || uploadDenied === "ACCOUNT_INACTIVE") &&
             <StatusMessage kind="error">탈퇴 중이거나 탈퇴한 계정은 상품을 등록할 수 없습니다.</StatusMessage>}
           {view.notice === "STORAGE" && <StatusMessage kind="error">등록 키를 저장할 수 없어요. 브라우저 저장 설정을 확인하고 다시 열어주세요.</StatusMessage>}
