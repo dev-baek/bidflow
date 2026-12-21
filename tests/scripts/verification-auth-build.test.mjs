@@ -10,8 +10,6 @@ const configuration = {
   VITE_AUTH_MODE: 'cognito',
   VITE_COGNITO_ISSUER: 'https://cognito-idp.ap-northeast-1.amazonaws.com/ap-northeast-1_mock',
   VITE_COGNITO_CLIENT_ID: 'mockclient',
-  VITE_COGNITO_ORIGIN: 'https://mock-login.auth.ap-northeast-1.amazoncognito.com',
-  VITE_COGNITO_REDIRECT_URI: 'https://dexample.cloudfront.net/auth/callback',
   VITE_API_BASE_URL: 'https://api.example.test',
   VITE_WS_BASE_URL: 'wss://api.example.test',
 };

@@ -15,7 +15,7 @@ BidFlow는 단순한 CRUD 경매 서비스가 아니라 **동시 입찰의 정�
 | 입찰 엔진 | 구현됨 | Redis Lua 직접/자동 입찰, 요청 재실행, Redis 복구 |
 | 자동 연장·종료 | 구현됨 | 마감까지 5분 미만일 때 입찰 승인 시 기존 종료 시각 +5분. 낙찰·유찰 확정, 본인 결과 조회 |
 | Kafka·Outbox | 구현됨 | 경매별 Key, Consumer 멱등성, DLT 계약 |
-| Cognito 인증 | 구현·로컬 대역 검증 | 자체 이메일 로그인(SRP), 임시 가입·복구 PKCE, 보호 REST·STOMP 연동. 실제 SRP 로그인은 미검증 |
+| Cognito 인증 | 구현·로컬 대역 검증 | 자체 이메일 가입·인증·복구·SRP 로그인, 보호 REST·STOMP 연동. 실제 Cognito 계정 검증은 대기 |
 | Browser E2E | 로컬 검증 | 실제 로컬 경매 흐름 5개, 반응형 UI 5개, 모의 Cognito 2개 통과 |
 | k6·장애 실험 | 로컬 실측 | 단일 경매 20 VU 누적 1,000건, 분산 입찰과 정산 Consumer·Redis·OpenSearch 중단 후 복구 |
 | AWS 배포 | 설계·정적 검증 | Terraform과 검증 Runbook 준비. 실제 배포·청구·Destroy 검증은 미실행 |
@@ -43,7 +43,7 @@ BidFlow는 단순한 CRUD 경매 서비스가 아니라 **동시 입찰의 정�
 - **단일 경매 누적 1,000건:** 20 VU × 50회, 요청·원장·결과 각각 1,000개. 승인 207건·정상 거절 793건·미처리 0건, 접수 P95 **290.48ms**·P99 **713.15ms**, HTTP 오류율 0%였다. 공유 로컬 환경 한 번의 결과이며 P95 기준 여유는 약 9.52ms뿐이다. [실행·복원 증적](docs/reports/issue-019-instrumented-rerun.md)
 - **별도 정산 대기 관측:** 20 VU 누적 1,000건을 모두 접수했고 P95는 **165.66ms**였다. 같은 실행에서 검증용 정산 SELECT가 서버의 4초 제한에 걸려 원장·화면 대조를 끝내지 못했다. 기준 실행 대비 성능 개선이나 정산 자체의 실패로 해석하지 않는다. [대기 관측 결과](docs/reports/issue-019-settlement-wait-live.md)
 - **기능 E2E:** [최신 로컬 회귀 5개](docs/reports/issue-376-marketplace-ui-regression.md)는 사진부터 낙찰까지, 유찰, 자동 입찰·연장, 직접 입찰 멱등성, 재연결을 확인했다. 새 경매 8개의 원장·이벤트를 대조한 SQL은 [이전 별도 실행](docs/reports/issue-020-local-functional-regression.md)의 증적이다.
-- **UI·인증 브라우저 테스트:** 320·390·768·1280px에서 가로 넘침과 키보드 포커스를 확인했다. 정상 PKCE 로그인·잘못된 콜백 차단은 합성 로그인·API·STOMP로 검증했다. [재현 방법](docs/reports/issue-376-marketplace-ui-regression.md#다시-실행하기)
+- **UI·인증 브라우저 테스트:** 320·390·768·1280px에서 가로 넘침과 키보드 포커스를 확인한다. 자체 가입·인증·복구·로그인과 보호 REST·STOMP는 실제 SDK 요청의 로컬 네트워크 대역으로 검증한다. [인증 사양](docs/specs/issue-589-custom-authentication.md)
 - **장애 복구:** 정산 Consumer만 멈춰도 입찰 접수는 유지됐고, 재시작 후 대기 3건이 중복 없이 정산됐다. 반면 검색 그룹 Lag가 0이어도 DLT로 이동한 이벤트의 문서는 검색에서 빠졌다. [장애 사례와 회고](docs/reports/issue-102-portfolio-retrospective.md)
 
 ## 핵심 흐름
@@ -90,7 +90,7 @@ make local-up-search
 # make local-up
 ```
 
-사용자 인증은 [Cognito 이메일 회원가입·로그인·계정 복구](docs/specs/issue-587-email-signup.md)로 단일화한다. [#589 자체 화면 전환](docs/specs/issue-589-custom-authentication.md)의 첫 단계에서는 BidFlow에서 이메일과 비밀번호로 로그인하고, 가입·인증·복구는 #591 완료 전까지 관리형 화면을 사용한다. 실행 환경에는 승인된 Cognito 공개 설정, SRP를 허용하는 공개 앱 클라이언트 및 HTTPS/WSS API 주소가 필요하다. 개발자 ID 입력이나 테스트 전용 로그인은 제공하지 않는다. 자동 검증은 테스트 JWT와 격리 DB의 회원 행을 사용한다.
+사용자 인증은 [#589 자체 인증 화면](docs/specs/issue-589-custom-authentication.md)에서 이메일 가입·인증번호 확인/재전송·로그인·복구를 처리한다. Cognito는 인증 원본이다. 실행 환경에는 승인된 User Pool issuer, SRP를 허용하는 공개 App Client ID 및 HTTPS/WSS API 주소가 필요하다. Hosted UI 도메인과 콜백 URL은 웹 실행 설정에서 필요하지 않으며 이전 콜백은 로그인 화면으로 돌아간다. 개발자 ID 입력이나 테스트 전용 로그인은 제공하지 않는다. 자동 검증은 테스트 JWT와 격리 DB의 회원 행을 사용한다.
 
 `local`(또는 `local,e2e`)에서는 Outbox 조회 간격이 100ms다. `local`이 없으면 공통 fallback은 1,000ms로 유지된다. [로컬 대조 실험](docs/reports/issue-019-outbox-delay-aba.md)에서 화면 관측 지연이 줄었지만 유휴 조회와 DB CPU 사용은 늘었다. DEBUG 로그는 기본으로 켜지지 않으며, 이 설정은 인증 방식과 무관하다.
 
@@ -143,7 +143,7 @@ make load-distributed
 
 [최신 백엔드 통합 검증](docs/reports/issue-020-integration-completeness.md#405-병합-이후-로컬-재검증)에서는 250개(통합 태그 47개 포함)가 실패·오류·skip 없이 통과했다. [이전 실행의 Docker 소켓 문제](docs/reports/issue-020-backend-full-check.md)에서는 Gradle 성공에도 45개가 skip됐다. 이 Mac에서는 `TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE=/var/run/docker.sock`을 실행할 때만 지정했으며 전역 설정은 바꾸지 않았다.
 
-PR과 main push의 GitHub Actions는 `make verify` 뒤에 합성 데이터 기반 브라우저 스모크 테스트(`test:e2e:ui`)를 실행한다. CI는 Java 21·Node 24와 읽기 전용 권한을 사용하며 배포하지 않는다. CI의 whitespace 검사는 기준 SHA부터 변경분을 검사하고, 로컬 기본 실행은 작업 트리와 staged diff를 검사한다. [공통 검증 사양](docs/specs/issue-003-verification-ci.md) · [UI 회귀 검증](docs/reports/issue-376-marketplace-ui-regression.md)
+PR과 main push의 GitHub Actions는 `make verify` 뒤에 합성 데이터 기반 거래 UI(`test:e2e:ui`)와 Cognito 인증(`test:e2e -- --config playwright.cognito.config.ts`) 스모크 테스트를 실행한다. CI는 Java 21·Node 24와 읽기 전용 권한을 사용하며 배포하지 않는다. CI의 whitespace 검사는 기준 SHA부터 변경분을 검사하고, 로컬 기본 실행은 작업 트리와 staged diff를 검사한다. [공통 검증 사양](docs/specs/issue-003-verification-ci.md) · [UI 회귀 검증](docs/reports/issue-376-marketplace-ui-regression.md)
 
 k6 입력과 실행 방법은 [k6 부하 시나리오](docs/reports/issue-095-k6-bid-load.md), 기존 JSON·SQL·Lag 증적은 [결과·회고](docs/reports/issue-102-portfolio-retrospective.md)에서 확인할 수 있다. 화면만 확인할 때는 `apps/web`에서 `npx playwright install chromium` 후 `npm run test:e2e:ui`를 실행한다(Docker 불필요). 기존 [실서비스 연결 E2E 증적](docs/reports/issue-099-playwright-e2e.md)은 ID 인증 제거 전 결과다. 이후 실제 사용자 여정은 Cognito 테스트 계정 준비 후 재검증한다.
 

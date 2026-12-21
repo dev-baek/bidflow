@@ -1,19 +1,41 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { createNativeCognito } from "./native-cognito";
-import { cognitoPoolId } from "./cognito-flow";
+import { cognitoPoolId } from "./cognito-config";
 
 const sdk = vi.hoisted(() => ({
   configure: vi.fn(), setStorage: vi.fn(), signIn: vi.fn(), fetchAuthSession: vi.fn(),
   signOut: vi.fn(), clear: vi.fn(),
+  signUp: vi.fn(), confirmSignUp: vi.fn(), resendSignUpCode: vi.fn(), resetPassword: vi.fn(), confirmResetPassword: vi.fn(),
 }));
 vi.mock("aws-amplify", () => ({ Amplify: { configure: sdk.configure } }));
-vi.mock("aws-amplify/auth", () => ({ signIn: sdk.signIn, fetchAuthSession: sdk.fetchAuthSession, signOut: sdk.signOut }));
+vi.mock("aws-amplify/auth", () => ({ signIn: sdk.signIn, fetchAuthSession: sdk.fetchAuthSession, signOut: sdk.signOut,
+  signUp: sdk.signUp, confirmSignUp: sdk.confirmSignUp, resendSignUpCode: sdk.resendSignUpCode,
+  resetPassword: sdk.resetPassword, confirmResetPassword: sdk.confirmResetPassword }));
 vi.mock("aws-amplify/auth/cognito", () => ({ cognitoUserPoolsTokenProvider: { setKeyValueStorage: sdk.setStorage } }));
 vi.mock("aws-amplify/utils", () => ({ sharedInMemoryStorage: { clear: sdk.clear } }));
 
 const issuer = "https://cognito-idp.ap-northeast-2.amazonaws.com/ap-northeast-2_Fixture";
 const config = { issuer, clientId: "publicclient" };
 afterEach(() => vi.resetAllMocks());
+
+it("uses public signup, confirmation, resend and recovery operations without auto sign-in", async () => {
+  const native = createNativeCognito(config), email = "user@example.test";
+  sdk.signUp.mockResolvedValue({ isSignUpComplete: false, nextStep: { signUpStep: "CONFIRM_SIGN_UP" } });
+  sdk.confirmSignUp.mockResolvedValue({ isSignUpComplete: true, nextStep: { signUpStep: "DONE" } });
+  sdk.resetPassword.mockResolvedValue({ nextStep: { resetPasswordStep: "CONFIRM_RESET_PASSWORD_WITH_CODE" } });
+  expect(await native.account({ kind: "signup", email, password: " pass " })).toEqual({ kind: "verify" });
+  expect(sdk.signUp).toHaveBeenCalledWith({ username: email, password: " pass ", options: { userAttributes: { email } } });
+  expect(await native.account({ kind: "resend", email })).toEqual({ kind: "code-sent" });
+  expect(sdk.resendSignUpCode).toHaveBeenCalledWith({ username: email });
+  expect(await native.account({ kind: "verify", email, code: "123456" })).toEqual({ kind: "complete" });
+  expect(sdk.confirmSignUp).toHaveBeenCalledWith({ username: email, confirmationCode: "123456" });
+  expect(await native.account({ kind: "request-reset", email })).toEqual({ kind: "code-sent" });
+  expect(sdk.resetPassword).toHaveBeenCalledWith({ username: email });
+  expect(await native.account({ kind: "confirm-reset", email, code: "123456", password: "new pass" })).toEqual({ kind: "complete" });
+  expect(sdk.confirmResetPassword).toHaveBeenCalledWith({ username: email, confirmationCode: "123456", newPassword: "new pass" });
+  expect(sdk.signIn).not.toHaveBeenCalled();
+  expect(sdk.fetchAuthSession).not.toHaveBeenCalled();
+});
 
 it("derives the pool from an exact AWS regional issuer, not an arbitrary URL", () => {
   expect(cognitoPoolId(issuer)).toBe("ap-northeast-2_Fixture");

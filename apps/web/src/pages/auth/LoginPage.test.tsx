@@ -17,8 +17,7 @@ it.each([
 
 it("requires authentication and validates accessible login fields before submitting", async () => {
   const cognito = {
-    flow: { begin: vi.fn(async () => "https://login.example.test/authorize"), complete: vi.fn(), clear: vi.fn() },
-    logoutUrl: "https://login.example.test/logout", redirect: vi.fn(), native: { signIn: vi.fn(), clear: vi.fn() },
+    native: { signIn: vi.fn(), clear: vi.fn(), account: vi.fn() },
   };
   render(<MemoryRouter initialEntries={["/listings/new"]}><AuthProvider cognito={cognito}><Routes>
     <Route path="/login" element={<LoginPage />} />
@@ -35,4 +34,5 @@ it("requires authentication and validates accessible login fields before submitt
   expect(screen.getByLabelText("이메일")).toHaveAttribute("aria-invalid", "true");
   expect(cognito.native.signIn).not.toHaveBeenCalled();
   expect(screen.getByRole("button", { name: "이메일 회원가입" })).toBeVisible();
+  expect(screen.queryByRole("link", { name: "이미 가입한 이메일 인증하기" })).not.toBeInTheDocument();
 });
