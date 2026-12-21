@@ -1,4 +1,4 @@
-import { validateCognitoConfig, type CognitoConfig } from "../../features/auth/cognito-flow";
+import { cognitoPoolId, validateCognitoConfig, type CognitoConfig } from "../../features/auth/cognito-flow";
 
 export type RuntimeConfig = Readonly<{
   apiBaseUrl: string;
@@ -35,6 +35,7 @@ export function parseRuntimeConfig(
       clientId: env.VITE_COGNITO_CLIENT_ID ?? "",
       redirectUri: env.VITE_COGNITO_REDIRECT_URI ?? "",
     });
+    cognitoPoolId(cognito.issuer);
     if (new URL(cognito.redirectUri).pathname !== "/auth/callback"
       || new URL(apiBaseUrl).protocol !== "https:" || new URL(wsBaseUrl).protocol !== "wss:") {
       throw new Error("invalid Cognito configuration");

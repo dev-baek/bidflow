@@ -1,5 +1,6 @@
 import { expect, test, type Locator, type Page, type Route } from "@playwright/test";
 import { auctionPhoto, auctionPhotoWidth } from "../e2e-fixtures/auction-photo";
+import { nativeTokens, mockNativeCognito, submitNativeLogin } from "../e2e-fixtures/native-cognito";
 
 const title = "회귀 테스트 카메라";
 const comparisonKeyword = "빈티지 디지털 카메라";
@@ -9,9 +10,8 @@ const auction = {
   auctionVersion: 3, hasThumbnail: true, outcome: null, finalPrice: null,
 };
 
-const token = "header." + Buffer.from(JSON.stringify({
-  sub: "10000000-0000-4000-8000-000000000001", iss: "https://issuer.fixture.test/pool",
-})).toString("base64url") + ".fixture";
+const tokens = nativeTokens("fixtureclient");
+const token = tokens.AccessToken;
 const authorization = `Bearer ${token}`;
 const cors = { "access-control-allow-origin": "*", "access-control-allow-methods": "GET, POST, PUT, OPTIONS",
   "access-control-allow-headers": "authorization, content-type, idempotency-key" };
@@ -26,15 +26,7 @@ async function mockRoute(page: Page, pattern: string, handler: (route: Route) =>
 }
 
 async function fixture(page: Page) {
-  await mockRoute(page, "https://login.fixture.test/oauth2/authorize?*", route => {
-    const url = new URL(route.request().url());
-    const callback = new URL(url.searchParams.get("redirect_uri")!);
-    callback.searchParams.set("code", "fixture-code");
-    callback.searchParams.set("state", url.searchParams.get("state")!);
-    return route.fulfill({ status: 302, headers: { location: callback.href } });
-  });
-  await mockRoute(page, "https://login.fixture.test/oauth2/token", route =>
-    fulfill(route, { json: { access_token: token, token_type: "Bearer", expires_in: 3600 } }));
+  await mockNativeCognito(page, "fixtureclient", tokens);
   await page.clock.setFixedTime(new Date("2026-12-01T12:12:00Z"));
   const comparisonAuctions = Array.from({ length: 100 }, (_, index) => ({
     ...auction,
@@ -178,11 +170,11 @@ for (const width of [320, 390, 768, 1280]) {
       });
     }
     await summary.getByRole("link", { name: "로그인하고 입찰하기" }).press("Enter");
-    const login = page.getByRole("button", { name: "로그인 계속하기" });
+    const login = page.getByRole("button", { name: "로그인", exact: true });
     await expect(login).toBeVisible();
     await expect(page.getByRole("banner")).toHaveCSS("border-top-width", width < 768 ? "4px" : "6px");
     await noHorizontalOverflow(page);
-    await login.click();
+    await submitNativeLogin(page);
     await expect(page.getByRole("button", { name: "로그아웃" })).toBeVisible();
     await page.getByRole("banner").getByRole("link", { name: "상품 등록" }).click();
     await expect(page.getByRole("heading", { name: "상품 등록" })).toBeVisible();
@@ -223,7 +215,7 @@ test("입찰 재시도·승인·거절과 공개 종료·개인 낙찰 결과를
   });
 
   await page.goto("/login");
-  await page.getByRole("button", { name: "로그인 계속하기" }).click();
+  await submitNativeLogin(page);
   await expect(page).toHaveURL(/\/$/);
   await page.getByRole("search", { name: "홈 상품 검색" }).getByRole("searchbox").press("Enter");
   await page.getByRole("link", { name: title }).click();
@@ -328,7 +320,7 @@ test.describe("출품 화면", () => {
       });
 
       await page.goto("/login");
-      await page.getByRole("button", { name: "로그인 계속하기" }).click();
+      await submitNativeLogin(page);
       await expect(page.getByRole("button", { name: "로그아웃" })).toBeVisible();
       await page.getByRole("banner").getByRole("link", { name: "상품 등록" }).click();
       const form = page.getByRole("form", { name: "상품 등록" });

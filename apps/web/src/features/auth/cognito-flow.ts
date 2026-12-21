@@ -24,6 +24,19 @@ export async function pkceChallenge(verifier: string, subtle: Pick<SubtleCrypto,
   return urlSafe(new Uint8Array(await subtle.digest("SHA-256", new TextEncoder().encode(verifier))));
 }
 
+export function cognitoPoolId(issuer: string): string {
+  const match = /^https:\/\/cognito-idp\.([a-z0-9-]+)\.amazonaws\.com\/(\1_[A-Za-z0-9]+)$/.exec(issuer);
+  if (!match?.[2]) throw new Error("Invalid Cognito user pool issuer");
+  return match[2];
+}
+
+export function clearCognitoChallenge(storage: Pick<Storage, "removeItem">) {
+  // Amplify Auth 6.x persists multi-step challenges independently of the token provider.
+  for (const suffix of ["username", "challengeName", "signInSession", "expiry"]) {
+    storage.removeItem("CognitoSignInState." + suffix);
+  }
+}
+
 export function validateCognitoConfig(config: CognitoConfig) {
   const origin = new URL(config.origin), issuer = new URL(config.issuer), callback = new URL(config.redirectUri);
   if ([origin, issuer, callback].some(url => url.username || url.password || url.search || url.hash)

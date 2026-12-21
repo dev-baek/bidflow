@@ -31,6 +31,7 @@ run "classic_public_client_has_exact_oauth_contract" {
   assert {
     condition = (
       !aws_cognito_user_pool_client.browser.generate_secret &&
+      aws_cognito_user_pool_client.browser.explicit_auth_flows == toset(["ALLOW_USER_SRP_AUTH", "ALLOW_REFRESH_TOKEN_AUTH"]) &&
       aws_cognito_user_pool_client.browser.allowed_oauth_flows_user_pool_client &&
       aws_cognito_user_pool_client.browser.allowed_oauth_flows == toset(["code"]) &&
       aws_cognito_user_pool_client.browser.allowed_oauth_scopes == toset(["openid"]) &&
