@@ -16,6 +16,16 @@ class CognitoAccessTokenValidatorTest {
     }
 
     @Test
+    void acceptsNativeSrpScopeWithoutRelaxingClientOrSubjectValidation() {
+        var nativeAccess = Jwt.withTokenValue("native-token")
+                .header("alg", "RS256").claim("token_use", "access")
+                .claim("client_id", "bidflow-web-client").subject("cognito-subject")
+                .claim("scope", "aws.cognito.signin.user.admin").build();
+        assertThat(validator.validate(nativeAccess).hasErrors()).isFalse();
+        assertThat(new CognitoAccessTokenValidator("other-client").validate(nativeAccess).hasErrors()).isTrue();
+    }
+
+    @Test
     void rejectsAnIdTokenEvenWhenItHasTheExpectedClientAndSubject() {
         assertThat(validator.validate(jwt("id", "bidflow-web-client", "cognito-subject")).getErrors())
                 .extracting(error -> error.getErrorCode())

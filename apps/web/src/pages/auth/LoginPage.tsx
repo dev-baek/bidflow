@@ -1,16 +1,41 @@
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Navigate, useLocation } from "react-router-dom";
 import { useAuth } from "../../features/auth/auth-context";
 import { Button } from "../../shared/ui/Button";
+import { Field } from "../../shared/ui/Field";
 import { StatusMessage } from "../../shared/ui/Feedback";
 import { AuthLayout } from "./AuthLayout";
 
 export function LoginPage() {
-  const { state, signInCognito } = useAuth();
+  const { state, signInCognito, signInNative, nativeBusy } = useAuth();
   const location = useLocation();
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [errors, setErrors] = useState<{ email?: string; password?: string }>({});
+  const emailInput = useRef<HTMLInputElement>(null);
+  const passwordInput = useRef<HTMLInputElement>(null);
+  const errorPanel = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (state.mode === "FAILED") errorPanel.current?.focus();
+  }, [state]);
+
+  const pending = state.mode === "AUTHENTICATING";
+  const disabled = pending || nativeBusy;
+  function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (disabled) return;
+    const next = validateLogin(email, password);
+    setErrors(next);
+    if (next.email || next.password) {
+      (next.email ? emailInput : passwordInput).current?.focus();
+      return;
+    }
+    setPassword("");
+    void signInNative(email.trim(), password);
+  }
 
   if (state.mode === "AUTHENTICATED") return <Navigate to="/" replace />;
 
-  const pending = state.mode === "AUTHENTICATING";
   return <AuthLayout title="로그인">
     <p className="auth-panel__intro">입찰하거나 상품을 등록하려면 로그인하세요.</p>
     {location.state?.from === "/listings/new" && state.mode !== "EXPIRED" &&
@@ -18,16 +43,33 @@ export function LoginPage() {
     {state.mode === "EXPIRED" &&
       <StatusMessage kind="error">세션이 만료되었습니다. 다시 로그인하세요.</StatusMessage>}
 
-    {state.mode === "FAILED" && <StatusMessage kind="error">{state.message}</StatusMessage>}
-    {pending && <StatusMessage kind="loading">로그인 화면으로 이동하고 있습니다.</StatusMessage>}
-    <Button size="lg" pendingLabel={pending ? "연결 중" : undefined} onClick={() => void signInCognito()}>
-      로그인 계속하기
-    </Button>
-    <Button size="lg" variant="secondary" disabled={pending} onClick={() => void signInCognito("signup")}>
+    {state.mode === "FAILED" && <div ref={errorPanel} tabIndex={-1}><StatusMessage kind="error">{state.message}</StatusMessage></div>}
+    {disabled && <StatusMessage kind="loading">{nativeBusy ? (pending ? "로그인하고 있습니다." : "인증을 정리하고 있습니다.") : "화면으로 이동하고 있습니다."}</StatusMessage>}
+    <form className="auth-form" aria-label="로그인" noValidate onSubmit={submit}>
+      <Field id="login-email" label="이메일" error={errors.email}>
+        {control => <input {...control} ref={emailInput} type="email" autoComplete="email" required disabled={disabled}
+          value={email} onChange={event => { setEmail(event.target.value); setErrors(previous => ({ ...previous, email: undefined })); }} />}
+      </Field>
+      <Field id="login-password" label="비밀번호" error={errors.password}>
+        {control => <input {...control} ref={passwordInput} type="password" autoComplete="current-password" required disabled={disabled}
+          value={password} onChange={event => { setPassword(event.target.value); setErrors(previous => ({ ...previous, password: undefined })); }} />}
+      </Field>
+      <Button type="submit" size="lg" pendingLabel={nativeBusy ? (pending ? "로그인 중" : "인증 정리 중") : pending ? "연결 중" : undefined}>로그인</Button>
+    </form>
+    {state.mode === "FAILED" && state.recovery === "verify" &&
+      <Button variant="secondary" disabled={disabled} onClick={() => void signInCognito("login")}>이메일 인증 계속하기</Button>}
+    <Button size="lg" variant="secondary" disabled={disabled} onClick={() => { setPassword(""); void signInCognito("signup"); }}>
       이메일 회원가입
     </Button>
-    <Button variant="ghost" disabled={pending} onClick={() => void signInCognito("reset")}>
+    <Button variant="ghost" disabled={disabled} onClick={() => { setPassword(""); void signInCognito("reset"); }}>
       비밀번호 재설정
     </Button>
   </AuthLayout>;
+}
+
+export function validateLogin(email: string, password: string) {
+  return {
+    email: /^[^\s@]+@[^\s@]+$/.test(email.trim()) ? undefined : "이메일 주소를 확인하세요.",
+    password: password.length ? undefined : "비밀번호를 입력하세요.",
+  };
 }

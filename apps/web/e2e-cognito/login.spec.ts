@@ -1,9 +1,11 @@
 import { expect, test, type Page } from "@playwright/test";
+import { nativeTokens, mockNativeCognito, submitNativeLogin } from "../e2e-fixtures/native-cognito";
 
 const app = "http://localhost:4175";
 const login = "https://login.bidflow.test";
 const api = "https://api.bidflow.test";
-const accessToken = "synthetic-access-token";
+const tokens = nativeTokens("browserTest");
+const accessToken = tokens.AccessToken;
 const listing = {
   productId: "product-example", auctionId: "example", title: "브라우저 테스트 경매",
   categoryId: "DIGITAL", currentPrice: 10_000, endsAt: "2099-01-01T00:00:00Z", status: "ACTIVE",
@@ -36,7 +38,7 @@ async function fixture(page: Page, mismatch = false) {
     const request = route.request();
     const url = new URL(request.url());
     if (url.origin === app) return route.continue();
-    if (url.origin === login && url.pathname === "/oauth2/authorize") {
+    if (url.origin === login && ["/signup", "/forgotPassword"].includes(url.pathname)) {
       expect(url.searchParams.get("client_id")).toBe("browserTest");
       expect(url.searchParams.get("code_challenge_method")).toBe("S256");
       expect(url.searchParams.get("redirect_uri")).toBe(app + "/auth/callback");
@@ -72,24 +74,16 @@ async function fixture(page: Page, mismatch = false) {
   return { exchanges, rest, frames, challenge: () => challenge, closed: () => closed };
 }
 
-test("Chromium performs PKCE and sends the access token only on protected REST and STOMP", async ({ page }) => {
+test("Chromium signs in via SRP and sends the access token only on protected REST and STOMP", async ({ page }) => {
   const auth = await fixture(page);
+  const native = await mockNativeCognito(page, "browserTest", tokens);
   await page.goto("/login");
   await expect(page.getByLabel("테스트 사용자 ID")).toHaveCount(0);
-  await page.getByRole("button", { name: "로그인 계속하기" }).click();
+  await submitNativeLogin(page);
   await expect(page.getByRole("main").getByText("로그인했습니다.", { exact: true })).toBeVisible();
   await expect(page).toHaveURL(app + "/");
-  expect(auth.exchanges).toHaveLength(1);
-  const exchange = auth.exchanges[0]!;
-  expect(exchange.get("code")).toBe("synthetic-code");
-  expect(exchange.get("grant_type")).toBe("authorization_code");
-  const verifier = exchange.get("code_verifier") ?? "";
-  const challenge = auth.challenge() ?? "";
-  expect(verifier).toMatch(/^[A-Za-z0-9_-]{43}$/);
-  expect(challenge).toMatch(/^[A-Za-z0-9_-]{43}$/);
-  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier));
-  expect(atob(challenge.replaceAll("-", "+").replaceAll("_", "/")))
-    .toBe(String.fromCharCode(...new Uint8Array(digest)));
+  expect(native).toEqual(["AWSCognitoIdentityProviderService.InitiateAuth"]);
+  expect(auth.exchanges).toHaveLength(0);
   expect(await page.evaluate(() => [Object.values(sessionStorage), Object.values(localStorage)])).toEqual([[], []]);
 
   const homeSearch = page.getByRole("search", { name: "홈 상품 검색" });
@@ -118,13 +112,47 @@ test("Chromium performs PKCE and sends the access token only on protected REST a
   expect(bid?.headers["idempotency-key"]).toBeTruthy();
   await expect.poll(auth.closed).toBe(1);
   await page.getByRole("main").getByRole("link", { name: "로그인하고 입찰하기" }).click();
-  await expect(page.getByRole("button", { name: "로그인 계속하기" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "로그인", exact: true })).toBeVisible();
+});
+
+test("Chromium clears unsupported SDK challenges without retaining secrets or authenticating", async ({ page }) => {
+  await fixture(page);
+  await mockNativeCognito(page, "browserTest", tokens, true);
+  await page.goto("/login");
+  await submitNativeLogin(page);
+  await expect(page.getByRole("alert")).toContainText("지원하지 않는 인증");
+  await expect(page.getByRole("button", { name: "로그인", exact: true })).toBeEnabled();
+  expect(await page.evaluate(() => [Object.values(sessionStorage), Object.values(localStorage)])).toEqual([[], []]);
+  await expect(page).toHaveURL(app + "/login");
+  await page.evaluate(() => sessionStorage.setItem("CognitoSignInState.signInSession", "interrupted-fixture-secret"));
+  await page.reload();
+  await expect(page.getByRole("button", { name: "로그인", exact: true })).toBeVisible();
+  expect(await page.evaluate(() => sessionStorage.getItem("CognitoSignInState.signInSession"))).toBeNull();
+});
+
+test("Chromium retains PKCE for the temporary hosted signup callback", async ({ page }) => {
+  const auth = await fixture(page);
+  await page.goto("/login");
+  await page.getByRole("button", { name: "이메일 회원가입" }).click();
+  await expect(page).toHaveURL(app + "/");
+  expect(auth.exchanges).toHaveLength(1);
+  const exchange = auth.exchanges[0]!;
+  expect(exchange.get("code")).toBe("synthetic-code");
+  expect(exchange.get("grant_type")).toBe("authorization_code");
+  const verifier = exchange.get("code_verifier") ?? "";
+  const challenge = auth.challenge() ?? "";
+  expect(verifier).toMatch(/^[A-Za-z0-9_-]{43}$/);
+  expect(challenge).toMatch(/^[A-Za-z0-9_-]{43}$/);
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier));
+  expect(atob(challenge.replaceAll("-", "+").replaceAll("_", "/")))
+    .toBe(String.fromCharCode(...new Uint8Array(digest)));
+  expect(await page.evaluate(() => sessionStorage.length)).toBe(0);
 });
 
 test("Chromium rejects a mismatched callback without exchanging the code", async ({ page }) => {
   const auth = await fixture(page, true);
   await page.goto("/login");
-  await page.getByRole("button", { name: "로그인 계속하기" }).click();
+  await page.getByRole("button", { name: "이메일 회원가입" }).click();
   await expect(page.getByRole("alert")).toHaveText("로그인에 실패했습니다. 다시 시도하세요.");
   await expect(page).toHaveURL(app + "/login");
   expect(auth.exchanges).toHaveLength(0);

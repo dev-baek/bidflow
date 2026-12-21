@@ -15,7 +15,7 @@ export default defineConfig({
       VITE_AUTH_MODE: "cognito",
       VITE_API_BASE_URL: "https://api.bidflow.test",
       VITE_WS_BASE_URL: "wss://api.bidflow.test",
-      VITE_COGNITO_ISSUER: "https://issuer.bidflow.test/pool",
+      VITE_COGNITO_ISSUER: "https://cognito-idp.ap-northeast-1.amazonaws.com/ap-northeast-1_fixture",
       VITE_COGNITO_ORIGIN: "https://login.bidflow.test",
       VITE_COGNITO_CLIENT_ID: "browserTest",
       VITE_COGNITO_REDIRECT_URI: baseURL + "/auth/callback",

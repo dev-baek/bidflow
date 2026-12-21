@@ -15,7 +15,7 @@ BidFlow는 단순한 CRUD 경매 서비스가 아니라 **동시 입찰의 정�
 | 입찰 엔진 | 구현됨 | Redis Lua 직접/자동 입찰, 요청 재실행, Redis 복구 |
 | 자동 연장·종료 | 구현됨 | 마감까지 5분 미만일 때 입찰 승인 시 기존 종료 시각 +5분. 낙찰·유찰 확정, 본인 결과 조회 |
 | Kafka·Outbox | 구현됨 | 경매별 Key, Consumer 멱등성, DLT 계약 |
-| Cognito 인증 | 구현·로컬 대역 검증 | PKCE와 보호 REST·STOMP 연동. 실제 User Pool 로그인은 미검증 |
+| Cognito 인증 | 구현·로컬 대역 검증 | 자체 이메일 로그인(SRP), 임시 가입·복구 PKCE, 보호 REST·STOMP 연동. 실제 SRP 로그인은 미검증 |
 | Browser E2E | 로컬 검증 | 실제 로컬 경매 흐름 5개, 반응형 UI 5개, 모의 Cognito 2개 통과 |
 | k6·장애 실험 | 로컬 실측 | 단일 경매 20 VU 누적 1,000건, 분산 입찰과 정산 Consumer·Redis·OpenSearch 중단 후 복구 |
 | AWS 배포 | 설계·정적 검증 | Terraform과 검증 Runbook 준비. 실제 배포·청구·Destroy 검증은 미실행 |
@@ -90,7 +90,7 @@ make local-up-search
 # make local-up
 ```
 
-사용자 인증은 [Cognito 이메일 회원가입·로그인·계정 복구](docs/specs/issue-587-email-signup.md)로 단일화한다. 실행 환경에는 승인된 Cognito 공개 설정 및 HTTPS/WSS API 주소가 필요하다. 개발자 ID 입력이나 테스트 전용 로그인은 제공하지 않는다. 자동 검증은 테스트 JWT와 격리 DB의 회원 행을 사용한다.
+사용자 인증은 [Cognito 이메일 회원가입·로그인·계정 복구](docs/specs/issue-587-email-signup.md)로 단일화한다. [#589 자체 화면 전환](docs/specs/issue-589-custom-authentication.md)의 첫 단계에서는 BidFlow에서 이메일과 비밀번호로 로그인하고, 가입·인증·복구는 #591 완료 전까지 관리형 화면을 사용한다. 실행 환경에는 승인된 Cognito 공개 설정, SRP를 허용하는 공개 앱 클라이언트 및 HTTPS/WSS API 주소가 필요하다. 개발자 ID 입력이나 테스트 전용 로그인은 제공하지 않는다. 자동 검증은 테스트 JWT와 격리 DB의 회원 행을 사용한다.
 
 `local`(또는 `local,e2e`)에서는 Outbox 조회 간격이 100ms다. `local`이 없으면 공통 fallback은 1,000ms로 유지된다. [로컬 대조 실험](docs/reports/issue-019-outbox-delay-aba.md)에서 화면 관측 지연이 줄었지만 유휴 조회와 DB CPU 사용은 늘었다. DEBUG 로그는 기본으로 켜지지 않으며, 이 설정은 인증 방식과 무관하다.
 
