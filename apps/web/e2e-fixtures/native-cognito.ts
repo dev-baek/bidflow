@@ -8,9 +8,9 @@ const jwt = (payload: object) => encode({ alg: "RS256", kid: "fixture" }) + "." 
 const username = "member@example.test";
 const subject = "10000000-0000-4000-8000-000000000001";
 
-export function nativeTokens(clientId: string) {
+export function nativeTokens(clientId: string, accountSubject = subject) {
   const iat = Math.floor(Date.now() / 1000);
-  const common = { iss: issuer, sub: subject, iat, exp: iat + 3600 };
+  const common = { iss: issuer, sub: accountSubject, iat, exp: iat + 3600 };
   return {
     AccessToken: jwt({ ...common, client_id: clientId, token_use: "access", username }),
     IdToken: jwt({ ...common, aud: clientId, token_use: "id", "cognito:username": username }),
