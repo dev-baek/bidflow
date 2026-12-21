@@ -1,0 +1,71 @@
+.watchlist-control {
+  display: inline-grid;
+  justify-items: start;
+  gap: var(--space-1);
+  max-inline-size: 100%;
+}
+
+.watchlist-control__button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  min-inline-size: var(--touch-target-min);
+  min-block-size: var(--touch-target-min);
+  padding-inline: var(--space-2);
+  border: 1px solid var(--color-divider);
+  border-radius: var(--radius-control);
+  background: var(--color-surface);
+  color: var(--color-text-muted);
+  font: inherit;
+  cursor: pointer;
+}
+
+.watchlist-control__button > span:first-child {
+  font-size: var(--type-card-size);
+}
+
+.watchlist-control__button[aria-pressed="true"] {
+  background: var(--color-warning-surface);
+  color: var(--color-warning-text);
+}
+
+.watchlist-control__button:hover:not(:disabled) {
+  border-color: var(--color-field-border);
+}
+
+.watchlist-control__button:focus-visible {
+  outline: var(--focus-width) solid var(--color-focus);
+  outline-offset: var(--focus-offset);
+}
+
+.watchlist-control__button:disabled {
+  cursor: default;
+}
+
+.watchlist-control__feedback {
+  color: var(--color-text-muted);
+  font-size: var(--type-caption-size);
+}
+
+.watchlist-control__feedback[role="alert"] {
+  color: var(--color-error-text);
+}
+
+.market-search__card {
+  position: relative;
+}
+
+.market-search__card > .watchlist-control {
+  position: absolute;
+  inset-block-start: var(--space-2);
+  inset-inline-end: var(--space-2);
+  max-inline-size: calc(100% - 2 * var(--space-2));
+  justify-items: end;
+}
+
+.market-search__card .watchlist-control__feedback {
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-control);
+  background: var(--color-surface);
+}

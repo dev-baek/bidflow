@@ -33,6 +33,7 @@ type HistoryProps<Item> = Readonly<{
   emptyMessage: string;
   action?: ReactNode;
   emptyAction?: ReactNode;
+  rowAction?: (item: Item, onRemoved: () => void) => ReactNode;
   privateAmount?: (item: Item) => { label: string; amount: number };
 }>;
 
@@ -67,7 +68,7 @@ export function AuctionHistoryPage<Item extends AuctionHistoryItem>(props: Histo
 }
 
 function HistoryList<Item extends AuctionHistoryItem>({
-  filter, apiBaseUrl, access, endpoint, statuses, label, emptyMessage, emptyAction, privateAmount,
+  filter, apiBaseUrl, access, endpoint, statuses, label, emptyMessage, emptyAction, privateAmount, rowAction,
 }: HistoryProps<Item> & {
   filter: string;
   access: NonNullable<ReturnType<typeof useAuth>["cognitoAccess"]>;
@@ -109,7 +110,11 @@ function HistoryList<Item extends AuctionHistoryItem>({
       <p className="auction-history__count">표시 중 {view.items.length}건</p>
       <ul className="auction-history__list" aria-label={label}>
         {view.items.map(item => <AuctionHistoryRow key={item.auctionId} item={item} apiBaseUrl={apiBaseUrl}
-          status={Object.hasOwn(statuses, item.state) ? statuses[item.state] ?? unknownStatus : unknownStatus} privateAmount={privateAmount?.(item)} />)}
+          status={Object.hasOwn(statuses, item.state) ? statuses[item.state] ?? unknownStatus : unknownStatus}
+          privateAmount={privateAmount?.(item)}
+          action={rowAction?.(item, () => setView(previous => ({
+            ...previous, items: previous.items.filter(row => row.auctionId !== item.auctionId),
+          })))} />)}
       </ul>
     </>}
     {view.status === "loading" && <StatusMessage kind="loading">{`${label} 목록을 불러오는 중입니다.`}</StatusMessage>}
@@ -118,11 +123,11 @@ function HistoryList<Item extends AuctionHistoryItem>({
       <Button variant="secondary" onClick={() => setQuery({ cursor: query.cursor })}>다시 시도</Button>
     </>}
     {view.status === "ready" && <>
-      {view.items.length === 0 && <>
+      {view.items.length === 0 && !view.nextCursor && <>
         <StatusMessage kind="empty">{filter ? "이 상태에 해당하는 경매가 없습니다." : emptyMessage}</StatusMessage>
         {!filter && emptyAction}
       </>}
-      {view.items.length > 0 && <div className="auction-history__actions">
+      {(view.items.length > 0 || view.nextCursor) && <div className="auction-history__actions">
         {view.nextCursor && <Button variant="secondary" onClick={() => setQuery({ cursor: view.nextCursor })}>더 보기</Button>}
         <Button variant="ghost" onClick={() => setQuery({ cursor: null })}>현재 상태 확인</Button>
       </div>}
@@ -130,10 +135,11 @@ function HistoryList<Item extends AuctionHistoryItem>({
   </>;
 }
 
-function AuctionHistoryRow({ item, apiBaseUrl, status, privateAmount }: Readonly<{
+function AuctionHistoryRow({ item, apiBaseUrl, status, privateAmount, action }: Readonly<{
   item: AuctionHistoryItem;
   apiBaseUrl: string;
   status: HistoryStatus;
+  action?: ReactNode;
   privateAmount?: { label: string; amount: number };
 }>) {
   const path = "/auctions/" + encodeURIComponent(item.auctionId);
@@ -158,7 +164,10 @@ function AuctionHistoryRow({ item, apiBaseUrl, status, privateAmount }: Readonly
         </div>
       </dl>
     </div>
-    <Link className="ui-button ui-button--secondary auction-history__detail" to={path}
-      aria-label={item.title + " 상세 보기"}>상세 보기</Link>
+    <div className="auction-history__detail">
+      {action}
+      <Link className="ui-button ui-button--secondary" to={path}
+        aria-label={item.title + " 상세 보기"}>상세 보기</Link>
+    </div>
   </li>;
 }

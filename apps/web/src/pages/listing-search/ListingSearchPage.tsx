@@ -10,6 +10,8 @@ import { AuctionPhoto } from "../../shared/ui/AuctionPhoto";
 import { Button } from "../../shared/ui/Button";
 import { Field } from "../../shared/ui/Field";
 import { PageLayout } from "../../shared/ui/PageLayout";
+import { WatchlistButton } from "../../features/watchlist/WatchlistButton";
+import { useWatchlistStatuses } from "../../features/watchlist/watchlist";
 import { remainingTime } from "../../shared/auction-time";
 
 type ApiResponse = { items: SearchItem[]; nextCursor: string | null };
@@ -94,6 +96,8 @@ function SearchResults({ search, apiBaseUrl, client, restored, saveReturn }: {
 
   const { filters, items, mode, nextCursor, retry } = state;
   const hasItems = items.length > 0;
+  const auctionIds = useMemo(() => items.flatMap(item => item.auctionId ? [item.auctionId] : []), [items]);
+  const marks = useWatchlistStatuses(auctionIds);
   useEffect(() => {
     if (!hasItems) return;
     const timer = window.setInterval(() => setNow(Date.now()), 30_000);
@@ -180,7 +184,9 @@ function SearchResults({ search, apiBaseUrl, client, restored, saveReturn }: {
             {mode === "EMPTY" && <StatusMessage kind="empty">조건에 맞는 상품이 없습니다.</StatusMessage>}
             {mode === "ERROR" && <StatusMessage kind="error">{state.message ?? "검색 결과를 불러오지 못했습니다."}</StatusMessage>}
             {hasItems && <ul className="market-search__list" role="list" aria-label="경매 상품">
-              {items.map(item => <ResultCard key={item.productId} item={item} apiBaseUrl={apiBaseUrl} now={now} onOpen={rememberResults} />)}
+              {items.map(item => <ResultCard key={item.productId} item={item} apiBaseUrl={apiBaseUrl} now={now} onOpen={rememberResults}
+                saved={item.auctionId ? marks.saved?.has(item.auctionId) : undefined}
+                retryStatus={marks.failed ? marks.retry : undefined} />)}
             </ul>}
             {(retry || nextCursor) && <div className="market-search__next">
               {retry && <Button variant="secondary" onClick={() => void load(filters, retry.cursor)}>다시 시도</Button>}
@@ -193,8 +199,9 @@ function SearchResults({ search, apiBaseUrl, client, restored, saveReturn }: {
   );
 }
 
-function ResultCard({ item, apiBaseUrl, now, onOpen }: Readonly<{
+function ResultCard({ item, apiBaseUrl, now, onOpen, saved, retryStatus }: Readonly<{
   item: SearchItem; apiBaseUrl: string; now: number; onOpen: (event: MouseEvent<HTMLAnchorElement>) => void;
+  saved: boolean | undefined; retryStatus: (() => void) | undefined;
 }>) {
   const deadline = Date.parse(item.endsAt);
   const remaining = remainingTime(deadline, now);
@@ -208,6 +215,8 @@ function ResultCard({ item, apiBaseUrl, now, onOpen }: Readonly<{
   return <li className="market-search__card">
     {item.auctionId ? <Link className="market-search__product" onClick={onOpen}
       to={`/auctions/${encodeURIComponent(item.auctionId)}`} aria-label={item.title}>{photo}{name}</Link> : <>{photo}{name}</>}
+    {item.auctionId && <WatchlistButton key={item.auctionId} auctionId={item.auctionId} title={item.title}
+      saved={saved} retryStatus={retryStatus} />}
     <div className="market-search__trade">
       <p className="market-search__price">현재가 <strong>{item.currentPrice.toLocaleString("ko-KR")}원</strong></p>
       {remaining && <p><span>{deadline > now ? `남은 시간 ${remaining}` : remaining}</span>

@@ -6,6 +6,8 @@ import { NotFoundPage } from "../pages/not-found/NotFoundPage";
 import { LoginPage } from "../pages/auth/LoginPage";
 import { AccountPage } from "../pages/auth/AccountPage";
 import { RequireAuthenticated } from "../pages/auth/RequireAuthenticated";
+import { MyWatchlistPage } from "../pages/account/MyWatchlistPage";
+import { WatchlistProvider } from "../features/watchlist/watchlist";
 import { MySalesHistoryPage } from "../pages/account/MySalesHistoryPage";
 import { MyBidHistoryPage } from "../pages/account/MyBidHistoryPage";
 import { MyActivityLayout, MyActivityPage } from "../pages/account/MyActivityPage";
@@ -26,7 +28,7 @@ export function createAppRouter(apiBaseUrl: string, wsBaseUrl: string) {
     { path: "/auth/reset-password", element: <AccountPage key="reset" mode="reset" /> },
     { path: "/auth/callback", element: <Navigate to="/login" replace /> },
     {
-      element: <SiteLayout />,
+      element: <WatchlistProvider apiBaseUrl={apiBaseUrl}><SiteLayout /></WatchlistProvider>,
       children: [
         { path: "/", element: <HomePage /> },
         { path: "/listings", element: <ListingSearchPage apiBaseUrl={apiBaseUrl} returnSlot={searchReturn} /> },
@@ -36,6 +38,7 @@ export function createAppRouter(apiBaseUrl: string, wsBaseUrl: string) {
             { index: true, element: <MyActivityPage apiBaseUrl={apiBaseUrl} /> },
             { path: "bids", element: <MyBidHistoryPage apiBaseUrl={apiBaseUrl} /> },
             { path: "sales", element: <MySalesHistoryPage apiBaseUrl={apiBaseUrl} /> },
+            { path: "watchlist", element: <MyWatchlistPage apiBaseUrl={apiBaseUrl} /> },
             { path: "settings", element: <MemberAccountPage apiBaseUrl={apiBaseUrl} /> },
           ] },
           { path: "/listings/new", element: <ListingCreateRoute apiBaseUrl={apiBaseUrl} /> },

@@ -9,9 +9,9 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.bidflow.application.auction.MySalesHistoryReader;
-import com.bidflow.application.auction.MySalesHistoryReader.Entry;
+import com.bidflow.application.auction.AuctionListingHistory;
 import com.bidflow.application.auction.AuctionHistoryPosition;
-import com.bidflow.application.auction.MySalesHistoryReader.State;
+import com.bidflow.application.auction.AuctionListingHistory.State;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.List;
@@ -63,7 +63,7 @@ class MySalesHistoryHttpTest {
 
     @Test
     void paginatesWithLastVisibleEntryAndUsesOnlyAuthenticatedSubject() throws Exception {
-        List<Entry> rows = IntStream.range(0, 21).mapToObj(this::entry).toList();
+        List<AuctionListingHistory> rows = IntStream.range(0, 21).mapToObj(this::entry).toList();
         AuctionHistoryPosition position = rows.get(19).position();
         String cursor = position.createdAt() + "~" + position.auctionId();
         when(history.find("seller-a", State.SOLD, null, NOW, 21)).thenReturn(rows);
@@ -84,8 +84,8 @@ class MySalesHistoryHttpTest {
                 .andExpect(status().isOk()).andExpect(jsonPath("$.items").isEmpty());
     }
 
-    private Entry entry(int index) {
-        return new Entry(new AuctionHistoryPosition(NOW.minusSeconds(index), new UUID(0, index)), "카메라", true,
+    private AuctionListingHistory entry(int index) {
+        return new AuctionListingHistory(new AuctionHistoryPosition(NOW.minusSeconds(index), new UUID(0, index)), "카메라", true,
                 State.SOLD, 17_000, 18_000L, ENDS_AT);
     }
 }

@@ -11,7 +11,7 @@ const listing = {
 };
 const cors = {
   "access-control-allow-origin": app,
-  "access-control-allow-methods": "GET, POST, OPTIONS",
+  "access-control-allow-methods": "GET, POST, PATCH, OPTIONS",
   "access-control-allow-headers": "authorization, content-type, idempotency-key",
 };
 
@@ -432,4 +432,102 @@ test("Chromium shows the seller's auction rows, filters results and opens the li
     await page.setViewportSize({ width, height: 900 });
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
   }
+});
+
+test("Chromium saves private bookmarks from search, shows them in detail and retains them after login", async ({ page }) => {
+  await fixture(page);
+  await mockNativeCognito(page, "browserTest", tokens);
+  const active = {
+    ...listing, title: "클래식 필름 카메라", state: "ACTIVE", hasThumbnail: true, currentPrice: 56_000,
+    finalPrice: null, endsAt: new Date(Date.now() + 172_800_000).toISOString(),
+  };
+  const ended = {
+    ...active, auctionId: "saved-ended", title: "35mm 필름 카메라 세트", state: "SOLD",
+    currentPrice: 41_000, finalPrice: 41_000, endsAt: new Date(Date.now() - 86_400_000).toISOString(),
+  };
+  await page.route(api + "/api/v1/listings/search?*", route => route.fulfill({
+    headers: cors, json: { items: [active], nextCursor: null },
+  }));
+  await page.route(api + "/api/v1/auctions/example", route => route.fulfill({
+    headers: cors, json: { ...active, auctionVersion: 1, outcome: null },
+  }));
+  await page.route(api + "/api/v1/auctions/example/images", route => route.fulfill({
+    headers: cors, json: { imageIds: ["camera-front"] },
+  }));
+  await page.route(api + "/api/v1/auctions/example/images/camera-front", route => route.fulfill({
+    path: "e2e-fixtures/auction-camera.jpg", contentType: "image/jpeg",
+  }));
+  const saved = new Set([ended.auctionId]);
+  let fail = true;
+  await page.route(api + "/api/v1/me/watchlist**", async route => {
+    const request = route.request();
+    if (request.method() === "OPTIONS") return route.fulfill({ status: 204, headers: cors });
+    expect(await request.headerValue("authorization")).toBe("Bearer " + accessToken);
+    const url = new URL(request.url());
+    if (url.pathname.endsWith("/status")) {
+      expect(request.method()).toBe("GET");
+      return route.fulfill({ headers: cors, json: {
+        savedAuctionIds: url.searchParams.getAll("auctionId").filter(id => saved.has(id)),
+      } });
+    }
+    if (request.method() === "PATCH") {
+      if (fail) {
+        fail = false;
+        return route.fulfill({ headers: cors, status: 503, json: {} });
+      }
+      const id = url.pathname.split("/").at(-1)!;
+      const { saved: value } = request.postDataJSON() as { saved: boolean };
+      if (value) saved.add(id);
+      else saved.delete(id);
+      return route.fulfill({ headers: cors, json: { saved: value } });
+    }
+    const state = url.searchParams.get("state");
+    return route.fulfill({ headers: cors, json: {
+      items: [active, ended].filter(item => saved.has(item.auctionId) && (!state || item.state === state)),
+      nextCursor: null,
+    } });
+  });
+  await page.route(/\/api\/v1\/auctions\/(example|saved-ended)\/images\/thumbnail$/, route => route.fulfill({
+    path: "e2e-fixtures/auction-camera.jpg", contentType: "image/jpeg",
+  }));
+
+  await page.goto("/me/watchlist");
+  await expect(page).toHaveURL(app + "/login");
+  await submitNativeLogin(page);
+  const search = page.getByRole("search", { name: "홈 상품 검색" });
+  await search.getByRole("searchbox").fill("카메라");
+  await search.getByRole("searchbox").press("Enter");
+  const product = page.getByRole("link", { name: active.title, exact: true });
+  const save = page.getByRole("button", { name: active.title + " 관심 경매 저장" });
+  await expect(save).toHaveAttribute("aria-pressed", "false");
+  await save.focus();
+  await page.keyboard.press("Space");
+  await expect(page.getByText("관심 경매를 변경하지 못했어요. 다시 눌러 주세요.")).toBeVisible();
+  await save.click();
+  await expect(page.getByRole("button", { name: active.title + " 관심 경매 해제" })).toHaveAttribute("aria-pressed", "true");
+
+  await product.click();
+  await expect(page.getByRole("button", { name: active.title + " 관심 경매 해제" })).toHaveAttribute("aria-pressed", "true");
+  await page.getByRole("link", { name: "마이페이지" }).click();
+  const menu = page.getByRole("navigation", { name: "마이페이지 메뉴" });
+  await menu.getByRole("link", { name: "관심 경매", exact: true }).click();
+  const list = page.getByRole("list", { name: "저장한 경매" });
+  await expect(list.getByRole("listitem")).toHaveCount(2);
+  await expect(list.getByText("낙찰 확정", { exact: true })).toBeVisible();
+  await expect.poll(() => list.locator("img").last().evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(0);
+
+  await page.reload();
+  await expect(page).toHaveURL(app + "/login");
+  await submitNativeLogin(page);
+  await page.getByRole("link", { name: "마이페이지" }).click();
+  await menu.getByRole("link", { name: "관심 경매", exact: true }).click();
+  await expect(list.getByRole("listitem")).toHaveCount(2);
+  await page.getByRole("combobox", { name: "경매 상태" }).selectOption("SOLD");
+  await expect(list.getByRole("listitem")).toHaveCount(1);
+  await list.getByRole("button", { name: ended.title + " 관심 경매 해제" }).click();
+  await expect(page.getByText("이 상태에 해당하는 경매가 없습니다.")).toBeVisible();
+  await page.getByRole("combobox", { name: "경매 상태" }).selectOption("");
+  await expect(list.getByRole("listitem")).toHaveCount(1);
+  await list.getByRole("button", { name: active.title + " 관심 경매 해제" }).click();
+  await expect(page.getByText("아직 저장한 경매가 없습니다.")).toBeVisible();
 });
