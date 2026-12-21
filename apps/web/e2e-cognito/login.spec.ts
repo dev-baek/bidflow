@@ -255,3 +255,65 @@ test("Chromium opens auction activity and registers a profile from account setti
   await expect(page.getByRole("button", { name: "변경 저장" })).toBeVisible();
   await expect(page.getByRole("button", { name: "탈퇴 조건 확인" })).toBeVisible();
 });
+
+test("Chromium shows private bid history, refreshes the lead and filters final results", async ({ page }) => {
+  await fixture(page);
+  await mockNativeCognito(page, "browserTest", tokens);
+  await page.goto("/me/bids");
+  await expect(page).toHaveURL(app + "/login");
+
+  let lead = "LEADING";
+  let failPage = true;
+  const active = {
+    auctionId: "example", title: "카메라 경매", state: lead, lastBidKind: "AUTO_MAX",
+    lastSubmittedAmount: 25_000, currentPrice: 18_000, finalPrice: null, endsAt: "2026-12-23T12:00:00Z",
+  };
+  const won = {
+    ...active, auctionId: "won", title: "낙찰받은 키보드", state: "WON",
+    lastBidKind: "DIRECT", lastSubmittedAmount: 12_000, currentPrice: 12_000, finalPrice: 12_000, endsAt: "2026-12-20T12:00:00Z",
+  };
+  await page.route(api + "/api/v1/me/bids**", async (route) => {
+    const request = route.request();
+    if (request.method() === "OPTIONS") return route.fulfill({ status: 204, headers: cors });
+    expect(await request.headerValue("authorization")).toBe("Bearer " + accessToken);
+    const params = new URL(request.url()).searchParams;
+    if (params.get("cursor") === "next" && failPage) {
+      failPage = false;
+      return route.fulfill({ status: 503, headers: cors, json: {} });
+    }
+    const state = params.get("state");
+    if (state || params.get("cursor")) return route.fulfill({
+      headers: cors, json: { items: !state || state === "WON" ? [won] : [], nextCursor: null },
+    });
+    return route.fulfill({ headers: cors, json: { items: [{ ...active, state: lead, currentPrice: lead === "OUTBID" ? 26_000 : active.currentPrice }], nextCursor: "next" } });
+  });
+
+  await submitNativeLogin(page);
+  await page.getByRole("link", { name: "마이페이지" }).click();
+  await page.getByRole("navigation", { name: "마이페이지 메뉴" }).getByRole("link", { name: "내 입찰" }).click();
+  await expect(page).toHaveURL(app + "/me/bids");
+  const list = page.getByRole("list", { name: "입찰한 경매" });
+  await expect(list.getByText("현재 선두")).toBeVisible();
+  await expect(list.getByText("마지막 제출 최대가")).toBeVisible();
+  await expect(list.getByText("25,000원")).toBeVisible();
+  await expect(list.getByText("18,000원")).toBeVisible();
+
+  lead = "OUTBID";
+  await page.getByRole("button", { name: "현재 상태 확인" }).click();
+  await expect(list.getByText("추월됨")).toBeVisible();
+  await expect(list.getByText("26,000원")).toBeVisible();
+  await page.getByRole("button", { name: "더 보기" }).click();
+  await expect(page.getByText("입찰 내역을 불러오지 못했습니다.")).toBeVisible();
+  await expect(list.getByRole("listitem")).toHaveCount(1);
+  await page.getByRole("button", { name: "다시 시도" }).click();
+  await expect(list.getByRole("listitem")).toHaveCount(2);
+  await expect(list.getByText("확정 낙찰가")).toBeVisible();
+
+  const filter = page.getByRole("combobox", { name: "경매 상태" });
+  await filter.selectOption("LOST");
+  await expect(page.getByText("이 상태에 해당하는 경매가 없습니다.")).toBeVisible();
+  await filter.selectOption("WON");
+  await expect(page).toHaveURL(app + "/me/bids?state=WON");
+  await expect(list.getByRole("listitem")).toHaveCount(1);
+  await expect(list.getByRole("link", { name: won.title })).toHaveAttribute("href", "/auctions/won");
+});

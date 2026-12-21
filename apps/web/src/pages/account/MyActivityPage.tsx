@@ -7,6 +7,7 @@ export function MyActivityLayout() {
       <h1>마이페이지</h1>
       <nav className="member-page__nav" aria-label="마이페이지 메뉴">
         <NavLink to="/me" end>경매 활동</NavLink>
+        <NavLink to="/me/bids">내 입찰</NavLink>
         <NavLink to="/me/settings">계정 설정</NavLink>
       </nav>
       <Outlet />

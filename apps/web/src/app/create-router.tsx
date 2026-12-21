@@ -6,6 +6,7 @@ import { NotFoundPage } from "../pages/not-found/NotFoundPage";
 import { LoginPage } from "../pages/auth/LoginPage";
 import { AccountPage } from "../pages/auth/AccountPage";
 import { RequireAuthenticated } from "../pages/auth/RequireAuthenticated";
+import { MyBidHistoryPage } from "../pages/account/MyBidHistoryPage";
 import { MyActivityLayout, MyActivityPage } from "../pages/account/MyActivityPage";
 import { MemberAccountPage } from "../pages/auth/MemberAccountPage";
 import { AuctionDetailPage } from "../pages/auction-detail/AuctionDetailPage";
@@ -32,6 +33,7 @@ export function createAppRouter(apiBaseUrl: string, wsBaseUrl: string) {
         { element: <RequireAuthenticated />, children: [
           { path: "/me", element: <MyActivityLayout />, children: [
             { index: true, element: <MyActivityPage /> },
+            { path: "bids", element: <MyBidHistoryPage apiBaseUrl={apiBaseUrl} /> },
             { path: "settings", element: <MemberAccountPage apiBaseUrl={apiBaseUrl} /> },
           ] },
           { path: "/listings/new", element: <ListingCreateRoute apiBaseUrl={apiBaseUrl} /> },

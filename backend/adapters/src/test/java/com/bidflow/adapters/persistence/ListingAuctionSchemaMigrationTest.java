@@ -145,6 +145,52 @@ class ListingAuctionSchemaMigrationTest {
     }
 
     @Test
+    void upgradesExistingBidHistoryWithKnownVersionsAndKeepsLegacyRows() throws SQLException {
+        try (var connection = connection(); var statement = connection.createStatement()) {
+            statement.execute("create database legacy_bid_history");
+        }
+        var dataSource = new org.springframework.jdbc.datasource.DriverManagerDataSource(
+                POSTGRES.getJdbcUrl().replace("/" + POSTGRES.getDatabaseName(), "/legacy_bid_history"),
+                POSTGRES.getUsername(), POSTGRES.getPassword());
+        Flyway.configure().dataSource(dataSource).target("18").load().migrate();
+        var jdbc = new org.springframework.jdbc.core.JdbcTemplate(dataSource);
+        UUID productId = UUID.randomUUID();
+        UUID auctionId = UUID.randomUUID();
+        UUID olderRequest = UUID.randomUUID();
+        UUID recentRequest = UUID.randomUUID();
+        jdbc.update("""
+                insert into product (product_id,seller_id,title,description,category_id,condition_grade,status,version,created_at,updated_at)
+                values (?,'seller','테스트 상품','테스트를 위한 충분한 설명입니다.','DIGITAL','GOOD','PUBLISHED',1,now(),now())
+                """, productId);
+        jdbc.update("""
+                insert into auction (auction_id,product_id,seller_id,status,starting_price,current_price,starts_at,ends_at,created_at,updated_at)
+                values (?,?,'seller','ACTIVE',10000,11000,now(),now()+interval '1 hour',now(),now())
+                """, auctionId, productId);
+        for (UUID requestId : java.util.List.of(olderRequest, recentRequest)) {
+            jdbc.update("""
+                    insert into bid_request (bid_request_id,auction_id,bidder_id,bid_kind,amount,status,requested_at,correlation_id)
+                    values (?,?,'viewer','AUTO_MAX',25000,'ACCEPTED',now(),'fixture')
+                    """, requestId, auctionId);
+            jdbc.update("""
+                    insert into bid_ledger (bid_ledger_id,bid_request_id,auction_id,bidder_id,decision,requested_amount,current_price,decided_at)
+                    values (?,?,?,'viewer','ACCEPTED',25000,11000,now())
+                    """, UUID.randomUUID(), requestId, auctionId);
+        }
+        jdbc.update("""
+                insert into outbox_event (event_id,aggregate_type,aggregate_id,topic,partition_key,correlation_id,event_type,schema_version,payload,occurred_at)
+                values (?,'Auction',?,'bid-event',?,'fixture','BidAccepted',1,jsonb_build_object('bidRequestId', ?, 'auctionVersion', 7),now())
+                """, UUID.randomUUID(), auctionId, auctionId.toString(), recentRequest.toString());
+
+        Flyway.configure().dataSource(dataSource).load().migrate();
+
+        assertThat(jdbc.queryForObject("select auction_version from bid_ledger where bid_request_id=?", Long.class, recentRequest))
+                .isEqualTo(7L);
+        assertThat(jdbc.queryForObject("select auction_version from bid_ledger where bid_request_id=?", Long.class, olderRequest))
+                .isNull();
+        assertThat(jdbc.queryForList("select requested_amount from bid_ledger", Long.class)).containsExactly(25_000L, 25_000L);
+    }
+
+    @Test
     void rejectsAnEmptyAuctionPeriodAtDatabaseBoundary() throws SQLException {
         UUID productId = insertProduct();
 
