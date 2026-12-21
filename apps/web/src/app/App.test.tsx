@@ -8,7 +8,7 @@ const validConfig = {
   value: {
     apiBaseUrl: "https://api.bidflow.example",
     wsBaseUrl: "wss://api.bidflow.example/ws",
-    cognito: { issuer: "https://cognito-idp.ap-northeast-1.amazonaws.com/ap-northeast-1_fixture", origin: "https://login.example.test", clientId: "publicclient", redirectUri: `${window.location.origin}/auth/callback` },
+    cognito: { issuer: "https://cognito-idp.ap-northeast-1.amazonaws.com/ap-northeast-1_fixture", clientId: "publicclient" },
   },
 };
 
@@ -120,18 +120,14 @@ describe("App", () => {
     expect(screen.getByRole("heading", { name: "상품 검색" })).toBeVisible();
   });
 
-  it("rejects a Cognito callback origin different from the app without falling back to local login", () => {
+  it("fails closed for an invalid Cognito issuer without falling back to local login", () => {
     vi.stubEnv("DEV", true);
     const createRouter = vi.spyOn(appRouter, "createAppRouter");
-    render(<App configResult={{
-      ok: true, value: { ...validConfig.value, cognito: {
-        issuer: "https://issuer.example.test/pool", origin: "https://login.example.test", clientId: "publicclient",
-        redirectUri: "https://elsewhere.example.test/auth/callback",
-      } },
-    }} />);
-    expect(screen.getByText(/공개 인증 설정과 콜백 주소/)).toBeVisible();
+    render(<App configResult={{ ok: true, value: { ...validConfig.value, cognito: {
+        issuer: "https://issuer.example.test/pool", clientId: "publicclient",
+      } } }} />);
+    expect(screen.getByText(/공개 인증 설정/)).toBeVisible();
     expect(screen.queryByRole("navigation")).not.toBeInTheDocument();
-    expect(screen.queryByText("테스트 로그인")).not.toBeInTheDocument();
     expect(createRouter).not.toHaveBeenCalled();
   });
 });

@@ -11,7 +11,7 @@ Terraform은 AWS 검증 환경에만 사용한다. 로컬 개발은 [Docker Comp
 - `modules/budget`: 계정 전체 월간 비용의 80%·100% 실제/예측 알림을 만든다. 기본 한도는 `100000 KRW`지만 apply 전 계정 청구 통화를 확인한다.
 - `modules/web_delivery`: Vite build artifact를 담는 private S3 bucket과 CloudFront OAC를 만든다. CloudFront만 읽을 수 있고, artifact upload와 invalidation은 후속 배포 workflow의 책임이다.
 - `modules/listing_images`: Cognito와 `enable_listing_images`가 모두 켜졌을 때만 검증용 이미지 버킷을 추가한다. 웹 버킷과 분리하고 지정 CloudFront origin의 PUT만 CORS에서 허용한다. [#88 이미지 저장소 사양](../../docs/specs/issue-088-verification-image-storage.md)
-- `modules/cognito`: 기본 비활성화 상태의 검증용 User Pool, 공개 App Client, 로그인 도메인이다. 활성화 시 `cognito_domain_prefix`를 지정하고, `cognito_public_config`에서 CloudFront의 고정 반환 URL과 공개 인증 값을 확인한다. [#39 계약](../../docs/specs/issue-039-cognito-terraform-contract.md)
+- `modules/cognito`: 기본 비활성화 상태의 검증용 User Pool, 공개 App Client, 호환성 유지용 기존 로그인 도메인이다. 활성화 시 `cognito_domain_prefix`를 지정하고, `cognito_public_config`에서 issuer와 공개 Client ID를 확인한다. 자체 인증 화면은 도메인이나 콜백 URL을 웹 입력으로 사용하지 않는다. [#589 계약](../../docs/specs/issue-589-custom-authentication.md)
 - `modules/application_edge`: immutable·scan-on-push ECR repository와 public HTTPS ALB/readiness Target Group을 만든다. EC2 Auto Scaling Group은 image digest를 받아 다음 구현 단위에서 연결한다.
 - `modules/private_runtime`: private subnet의 ARM64 EC2 Auto Scaling Group을 immutable ECR digest로 기동한다. 부팅 시 RDS-managed Secret을 읽어 root-owned JDBC 환경 파일을 조립하므로 credential은 tfvars·User Data에 남지 않는다. AMI에는 Docker, AWS CLI, `jq`가 사전 설치돼야 한다. 현재 첫 검증 구현은 ECR·Secrets 접근을 위해 `enable_nat_gateway=true`를 명시적으로 요구하며, 해당 비용은 VPC Endpoint 구현 전 승인 대상이다.
 - `modules/private_rds`: private data subnet의 PostgreSQL 원장을 만든다. RDS-managed Secret을 사용하므로 Terraform variable에 DB password를 넣지 않으며, 검증 종료 때 final snapshot을 남기지 않는다.

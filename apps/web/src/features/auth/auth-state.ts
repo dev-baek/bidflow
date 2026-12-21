@@ -1,4 +1,4 @@
-import type { CognitoGrant } from "./cognito-flow";
+import type { CognitoGrant } from "./cognito-config";
 
 export type AuthState =
   | Readonly<{ mode: "ANONYMOUS" }>

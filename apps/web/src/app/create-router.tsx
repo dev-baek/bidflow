@@ -1,10 +1,10 @@
-import { createBrowserRouter, useParams } from "react-router-dom";
+import { createBrowserRouter, Navigate, useParams } from "react-router-dom";
 import { HomePage } from "../pages/home/HomePage";
 import { ListingCreatePage } from "../pages/listing-create/ListingCreatePage";
 import { ListingSearchPage, type SearchReturnSlot } from "../pages/listing-search/ListingSearchPage";
 import { NotFoundPage } from "../pages/not-found/NotFoundPage";
 import { LoginPage } from "../pages/auth/LoginPage";
-import { CognitoCallbackPage } from "../pages/auth/CognitoCallbackPage";
+import { AccountPage } from "../pages/auth/AccountPage";
 import { RequireAuthenticated } from "../pages/auth/RequireAuthenticated";
 import { MemberAccountPage } from "../pages/auth/MemberAccountPage";
 import { AuctionDetailPage } from "../pages/auction-detail/AuctionDetailPage";
@@ -18,7 +18,10 @@ export function createAppRouter(apiBaseUrl: string, wsBaseUrl: string) {
       path: "/login",
       element: <LoginPage />,
     },
-    { path: "/auth/callback", element: <CognitoCallbackPage /> },
+    { path: "/signup", element: <AccountPage key="signup" mode="signup" /> },
+    { path: "/auth/verify-email", element: <AccountPage key="verify" mode="verify" /> },
+    { path: "/auth/reset-password", element: <AccountPage key="reset" mode="reset" /> },
+    { path: "/auth/callback", element: <Navigate to="/login" replace /> },
     {
       element: <SiteLayout />,
       children: [

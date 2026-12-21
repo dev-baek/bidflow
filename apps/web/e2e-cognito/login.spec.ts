@@ -2,7 +2,6 @@ import { expect, test, type Page } from "@playwright/test";
 import { nativeTokens, mockNativeCognito, submitNativeLogin } from "../e2e-fixtures/native-cognito";
 
 const app = "http://localhost:4175";
-const login = "https://login.bidflow.test";
 const api = "https://api.bidflow.test";
 const tokens = nativeTokens("browserTest");
 const accessToken = tokens.AccessToken;
@@ -16,9 +15,8 @@ const cors = {
   "access-control-allow-headers": "authorization, content-type, idempotency-key",
 };
 
-async function fixture(page: Page, mismatch = false) {
-  let challenge: string | null = null;
-  const exchanges: URLSearchParams[] = [];
+async function fixture(page: Page) {
+  const external: string[] = [];
   const rest: Array<{ path: string; headers: Record<string, string> }> = [];
   const frames: string[] = [];
   let closed = 0;
@@ -38,22 +36,6 @@ async function fixture(page: Page, mismatch = false) {
     const request = route.request();
     const url = new URL(request.url());
     if (url.origin === app) return route.continue();
-    if (url.origin === login && ["/signup", "/forgotPassword"].includes(url.pathname)) {
-      expect(url.searchParams.get("client_id")).toBe("browserTest");
-      expect(url.searchParams.get("code_challenge_method")).toBe("S256");
-      expect(url.searchParams.get("redirect_uri")).toBe(app + "/auth/callback");
-      challenge = url.searchParams.get("code_challenge");
-      const callback = new URL(app + "/auth/callback");
-      callback.search = new URLSearchParams({ code: "synthetic-code", state: mismatch ? "wrong" : url.searchParams.get("state") ?? "" }).toString();
-      return route.fulfill({ status: 302, headers: { location: callback.href } });
-    }
-    if (url.origin === login && url.pathname === "/oauth2/token" && request.method() === "POST") {
-      exchanges.push(new URLSearchParams(request.postData() ?? ""));
-      return route.fulfill({ headers: cors, json: {
-        access_token: accessToken, id_token: "synthetic-id-token", refresh_token: "synthetic-refresh-token",
-        token_type: "Bearer", expires_in: 300,
-      } });
-    }
     if (url.origin === api && request.method() === "OPTIONS") return route.fulfill({ status: 204, headers: cors });
     if (url.origin === api) {
       const { pathname } = url;
@@ -69,9 +51,10 @@ async function fixture(page: Page, mismatch = false) {
         ...listing, hasThumbnail: false, auctionVersion: 1, outcome: null, finalPrice: null,
       } });
     }
+    external.push(url.origin);
     return route.abort();
   });
-  return { exchanges, rest, frames, challenge: () => challenge, closed: () => closed };
+  return { external, rest, frames, closed: () => closed };
 }
 
 test("Chromium signs in via SRP and sends the access token only on protected REST and STOMP", async ({ page }) => {
@@ -83,7 +66,7 @@ test("Chromium signs in via SRP and sends the access token only on protected RES
   await expect(page.getByRole("main").getByText("로그인했습니다.", { exact: true })).toBeVisible();
   await expect(page).toHaveURL(app + "/");
   expect(native).toEqual(["AWSCognitoIdentityProviderService.InitiateAuth"]);
-  expect(auth.exchanges).toHaveLength(0);
+  expect(auth.external).toHaveLength(0);
   expect(await page.evaluate(() => [Object.values(sessionStorage), Object.values(localStorage)])).toEqual([[], []]);
 
   const homeSearch = page.getByRole("search", { name: "홈 상품 검색" });
@@ -130,51 +113,81 @@ test("Chromium clears unsupported SDK challenges without retaining secrets or au
   expect(await page.evaluate(() => sessionStorage.getItem("CognitoSignInState.signInSession"))).toBeNull();
 });
 
-test("Chromium retains PKCE for the temporary hosted signup callback", async ({ page }) => {
+test("Chromium registers, resends and verifies entirely on BidFlow and never auto-signs in", async ({ page }) => {
   const auth = await fixture(page);
+  const requests = await mockNativeCognito(page, "browserTest", tokens);
+  await page.clock.install();
   await page.goto("/login");
   await page.getByRole("button", { name: "이메일 회원가입" }).click();
-  await expect(page).toHaveURL(app + "/");
-  expect(auth.exchanges).toHaveLength(1);
-  const exchange = auth.exchanges[0]!;
-  expect(exchange.get("code")).toBe("synthetic-code");
-  expect(exchange.get("grant_type")).toBe("authorization_code");
-  const verifier = exchange.get("code_verifier") ?? "";
-  const challenge = auth.challenge() ?? "";
-  expect(verifier).toMatch(/^[A-Za-z0-9_-]{43}$/);
-  expect(challenge).toMatch(/^[A-Za-z0-9_-]{43}$/);
-  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier));
-  expect(atob(challenge.replaceAll("-", "+").replaceAll("_", "/")))
-    .toBe(String.fromCharCode(...new Uint8Array(digest)));
-  expect(await page.evaluate(() => sessionStorage.length)).toBe(0);
-});
-
-test("Chromium rejects a mismatched callback without exchanging the code", async ({ page }) => {
-  const auth = await fixture(page, true);
-  await page.goto("/login");
-  await page.getByRole("button", { name: "이메일 회원가입" }).click();
-  await expect(page.getByRole("alert")).toHaveText("로그인에 실패했습니다. 다시 시도하세요.");
+  await expect(page).toHaveURL(app + "/signup");
+  await expect(page.getByRole("heading", { name: "회원가입" })).toBeVisible();
+  await page.getByLabel("이메일", { exact: true }).fill("member@example.test");
+  await page.getByLabel("비밀번호", { exact: true }).fill("FixturePassword123!");
+  await page.getByLabel("비밀번호 확인").fill("FixturePassword123!");
+  await page.getByRole("button", { name: "회원가입", exact: true }).click();
+  await expect(page).toHaveURL(app + "/auth/verify-email");
+  await expect(page.getByRole("heading", { name: "이메일 인증" })).toBeVisible();
+  await expect(page.getByLabel("이메일", { exact: true })).toHaveValue("member@example.test");
+  await expect(page.getByRole("button", { name: /인증번호 재전송/ })).toBeDisabled();
+  await page.clock.fastForward(31_000);
+  await page.getByRole("button", { name: /인증번호 재전송/ }).click();
+  await expect(page.getByRole("button", { name: /인증번호 재전송/ })).toBeDisabled();
+  await page.getByLabel("인증번호").fill("000000");
+  await page.getByRole("button", { name: "인증 완료" }).click();
+  await expect(page.getByRole("alert")).toContainText("인증번호");
+  await expect(page.getByText("private fixture detail")).toHaveCount(0);
+  await page.getByLabel("인증번호").fill("123456");
+  await page.getByRole("button", { name: "인증 완료" }).click();
   await expect(page).toHaveURL(app + "/login");
-  expect(auth.exchanges).toHaveLength(0);
-  expect(await page.evaluate(() => sessionStorage.length)).toBe(0);
+  await expect(page.getByText("이메일 인증이 완료되었습니다. 로그인하세요.")).toBeVisible();
+  expect(requests.map(s => s.split(".").at(-1))).toEqual(["SignUp", "ResendConfirmationCode", "ConfirmSignUp", "ConfirmSignUp"]);
+  expect(auth.external).toEqual([]);
+  expect(await page.evaluate(() => [Object.values(sessionStorage), Object.values(localStorage)])).toEqual([[], []]);
 });
 
-for (const [label, pathname] of [["이메일 회원가입", "/signup"], ["비밀번호 재설정", "/forgotPassword"]] as const) {
-  test(`Chromium opens ${pathname} with a fresh OAuth transaction`, async ({ page }) => {
-    const auth = await fixture(page);
-    await page.route(login + pathname + "?*", async route => {
-      const params = new URL(route.request().url()).searchParams;
-      expect(params.get("client_id")).toBe("browserTest");
-      expect(params.get("redirect_uri")).toBe(app + "/auth/callback");
-      expect(params.get("response_type")).toBe("code");
-      expect(params.get("code_challenge_method")).toBe("S256");
-      expect(params.get("state")).toMatch(/^[A-Za-z0-9_-]{43}$/);
-      expect(params.get("code_challenge")).toMatch(/^[A-Za-z0-9_-]{43}$/);
-      await route.fulfill({ contentType: "text/html", body: "<h1>Cognito fixture</h1>" });
-    });
-    await page.goto("/login");
-    await page.getByRole("button", { name: label }).click();
-    await expect(page.getByRole("heading", { name: "Cognito fixture" })).toBeVisible();
-    expect(auth.exchanges).toHaveLength(0);
+test("Chromium completes password recovery without navigation off-site or automatic authentication", async ({ page }) => {
+  const auth = await fixture(page);
+  const requests = await mockNativeCognito(page, "browserTest", tokens);
+  await page.goto("/login");
+  await page.getByRole("button", { name: "비밀번호 재설정" }).click();
+  await expect(page).toHaveURL(app + "/auth/reset-password");
+  await expect(page.getByRole("heading", { name: "비밀번호 재설정" })).toBeVisible();
+  await page.getByLabel("이메일", { exact: true }).fill("member@example.test");
+  await page.getByRole("button", { name: "인증번호 요청" }).click();
+  await page.getByLabel("인증번호").fill("123456");
+  await page.getByLabel("새 비밀번호").fill("NewFixturePassword123!");
+  await page.getByLabel("비밀번호 확인").fill("NewFixturePassword123!");
+  await page.getByRole("button", { name: "비밀번호 재설정", exact: true }).click();
+  await expect(page).toHaveURL(app + "/login");
+  await expect(page.getByText("비밀번호 재설정이 완료되었습니다. 로그인하세요.")).toBeVisible();
+  expect(requests.map(s => s.split(".").at(-1))).toEqual(["ForgotPassword", "ConfirmForgotPassword"]);
+  expect(auth.external).toEqual([]);
+  expect(await page.evaluate(() => [Object.values(sessionStorage), Object.values(localStorage)])).toEqual([[], []]);
+});
+
+test("Chromium discards obsolete callback and reload starts confirmation without retained email", async ({ page }) => {
+  const auth = await fixture(page);
+  await page.addInitScript(() => sessionStorage.setItem("bidflow.cognito.pending", "old-proof"));
+  await page.goto("/auth/callback?code=old&state=old");
+  await expect(page).toHaveURL(app + "/login");
+  expect(auth.external).toEqual([]);
+  expect(await page.evaluate(() => sessionStorage.getItem("bidflow.cognito.pending"))).toBeNull();
+  await page.goto("/auth/verify-email");
+  await page.getByLabel("이메일", { exact: true }).fill("member@example.test");
+  await page.getByLabel("인증번호").fill("123456");
+  await page.reload();
+  await expect(page.getByLabel("이메일", { exact: true })).toHaveValue("");
+  await expect(page.getByLabel("인증번호")).toHaveValue("");
+});
+
+for (const width of [320, 390, 768, 1280]) {
+  test(`Chromium account forms have no horizontal overflow at ${width}px`, async ({ page }) => {
+    await fixture(page);
+    await page.setViewportSize({ width, height: 900 });
+    for (const path of ["/signup", "/auth/verify-email", "/auth/reset-password"]) {
+      await page.goto(path);
+      await expect(page.getByLabel("이메일", { exact: true })).toBeVisible();
+      expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBe(0);
+    }
   });
 }

@@ -40,6 +40,22 @@ export async function mockNativeCognito(page: Page, clientId: string, tokens: Re
       } : { AuthenticationResult: tokens } });
     }
     if (target?.endsWith(".RevokeToken")) return route.fulfill({ headers, json: {} });
+    const body = request.postDataJSON();
+    expect(body.ClientId).toBe(clientId);
+    expect(body.Username).toBe(username);
+    const delivery = { Destination: "m***@example.test", DeliveryMedium: "EMAIL", AttributeName: "email" };
+    if (target?.endsWith(".SignUp")) {
+      expect(body.Password).toBe("FixturePassword123!");
+      expect(body.UserAttributes).toContainEqual({ Name: "email", Value: username });
+      return route.fulfill({ headers, json: { UserConfirmed: false, UserSub: subject, CodeDeliveryDetails: delivery } });
+    }
+    if (target?.endsWith(".ResendConfirmationCode") || target?.endsWith(".ForgotPassword") && !target?.endsWith(".ConfirmForgotPassword"))
+      return route.fulfill({ headers, json: { CodeDeliveryDetails: delivery } });
+    if (target?.endsWith(".ConfirmSignUp") || target?.endsWith(".ConfirmForgotPassword")) {
+      if (body.ConfirmationCode !== "123456") return route.fulfill({ status: 400, headers, json: { __type: "CodeMismatchException", message: "private fixture detail" } });
+      if (target.endsWith(".ConfirmForgotPassword")) expect(body.Password).toBe("NewFixturePassword123!");
+      return route.fulfill({ headers, json: {} });
+    }
     return route.abort();
   });
   return requests;

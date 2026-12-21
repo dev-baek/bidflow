@@ -39,3 +39,5 @@ jobs:
         run: npm --prefix apps/web exec -- playwright install --with-deps --only-shell chromium
       - name: Run marketplace UI smoke tests
         run: npm --prefix apps/web run test:e2e:ui
+      - name: Run Cognito authentication smoke tests
+        run: npm --prefix apps/web run test:e2e -- --config playwright.cognito.config.ts

@@ -1,5 +1,7 @@
 # [Issue #39] Cognito 검증 환경 Terraform 사양
 
+후속 [#589](issue-589-custom-authentication.md)에서 웹 자체 인증으로 전환하여 공개 출력은 issuer와 App Client ID만 사용한다. 아래 로그인 도메인·반환 URL은 기존 인프라 호환성을 위한 리소스 정의 및 역사적 웹 계약이며, 웹 빌드 입력에서는 제거한다.
+
 - 상태: #334 사양 병합. 이 문서는 [#39 Terraform 인증 구성](https://github.com/dev-baek/bidflow/issues/39)의 계약이며, 재현 명령은 [Terraform 검증 안내](../../infra/terraform/README.md#cognito-모의-검증)에 있다.
 - 근거: [인증·인가](issue-005-authentication.md), [프런트엔드 인증·Chromium 대역](issue-005-cognito-frontend.md), [AWS 배포·삭제 Runbook](issue-017-aws-deployment.md).
 

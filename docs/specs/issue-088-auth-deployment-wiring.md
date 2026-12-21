@@ -1,5 +1,7 @@
 # [Issue #88] 검증 환경 인증 배포 연결 사양
 
+후속 [#589](issue-589-custom-authentication.md)의 #591 전환 이후 웹은 관리형 로그인 origin·콜백 URL을 주입받지 않는다. 아래 OAuth 관련 경로는 역사적 계약이며, 인증 issuer/Client ID 및 API·STOMP/CORS 연결 계약은 유지한다.
+
 - 상태: 검토 대기. [#88 배포 조립](https://github.com/dev-baek/bidflow/issues/88)의 인증 설정 범위다.
 - 선행: [#39 Cognito Terraform 계약](issue-039-cognito-terraform-contract.md), [브라우저 인증 계약](issue-005-cognito-frontend.md), [AWS 배포·삭제 Runbook](issue-017-aws-deployment.md).
 

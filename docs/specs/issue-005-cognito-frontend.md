@@ -1,6 +1,6 @@
 # Cognito 프런트엔드 로그인과 인증 검증 사양
 
-후속 [#589 자체 인증 화면 사양](issue-589-custom-authentication.md)에서 관리형 OAuth 왕복을 자체 입력 화면 및 SDK 인증으로 전환하는 방안을 정의한다. 현재 실행 계약은 구현 전까지 아래 사양을 유지한다.
+후속 [#589 자체 인증 화면 사양](issue-589-custom-authentication.md)에서 관리형 OAuth 왕복을 자체 입력 화면 및 SDK 인증으로 대체한다. 아래는 이전 PKCE 구현 계약이며, #591 이후 웹은 자체 인증을 사용하고 기존 콜백을 로그인으로 돌려보낸다.
 
 - 상태: 구현 병합(#326–#328), 실제 AWS 검증 대기. 기존 [#5](https://github.com/dev-baek/bidflow/issues/5)의 프런트엔드 범위다.
 - 기반: [인증·인가 계약](issue-005-authentication.md), [#39 Cognito 설정](https://github.com/dev-baek/bidflow/issues/39), [#91 AWS 스모크](https://github.com/dev-baek/bidflow/issues/91).

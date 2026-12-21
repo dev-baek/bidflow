@@ -1,14 +1,11 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useReducer, useRef, useState, type ReactNode } from "react";
 import type { AccessTokenSource } from "../../shared/api/api-client";
 import { authReducer, createAuthState, type AuthState } from "./auth-state";
-import type { CognitoIntent, createCognitoFlow } from "./cognito-flow";
 import type { createNativeCognito } from "./native-cognito";
+import { accountError, type AccountAction, type AccountHint, type AccountResult } from "./account-flow";
 
 export type CognitoBrowser = Readonly<{
-  flow: ReturnType<typeof createCognitoFlow>;
   native: ReturnType<typeof createNativeCognito>;
-  logoutUrl: string;
-  redirect(url: string): void;
 }>;
 
 type AuthContextValue = Readonly<{
@@ -16,8 +13,9 @@ type AuthContextValue = Readonly<{
   cognitoAccess?: AccessTokenSource & { id: number };
   nativeBusy: boolean;
   signInNative(email: string, password: string): Promise<void>;
-  signInCognito(intent: CognitoIntent): Promise<void>;
-  completeCognito(url: string): Promise<void>;
+  accountHint?: AccountHint;
+  rememberAccount(hint?: AccountHint): void;
+  requestAccount(action: AccountAction): Promise<AccountResult>;
   signOut(): void;
   expire(): void;
 }>;
@@ -27,9 +25,10 @@ const AuthContext = createContext<AuthContextValue | undefined>(undefined);
 export function AuthProvider({ children, cognito }: Readonly<{ children: ReactNode; cognito: CognitoBrowser }>) {
   const [state, dispatch] = useReducer(authReducer, undefined, createAuthState);
   const generation = useRef(0);
-  const source = useRef<"native" | "hosted" | undefined>(undefined);
+  const authenticated = useRef(false);
   const busy = useRef(false);
   const [nativeBusy, setNativeBusy] = useState(false);
+  const [accountHint, rememberAccount] = useState<AccountHint>();
   const lockNative = useCallback((locked: boolean) => {
     busy.current = locked;
     setNativeBusy(locked);
@@ -38,36 +37,19 @@ export function AuthProvider({ children, cognito }: Readonly<{ children: ReactNo
     try { await cognito.native.clear(); } catch { /* Local session was already invalidated. */ }
   }, [cognito]);
   const reset = useCallback((type: "SIGNED_OUT" | "SESSION_EXPIRED") => {
-    const previousSource = source.current;
-    source.current = undefined;
+    const wasAuthenticated = authenticated.current;
+    authenticated.current = false;
     generation.current++;
-    try { cognito.flow.clear(); } catch { /* Memory still has to be cleared when storage is unavailable. */ }
+    rememberAccount(undefined);
     dispatch({ type });
-    if (previousSource === "native" && !busy.current) {
+    if (wasAuthenticated && !busy.current) {
       lockNative(true);
       void clearNative().finally(() => lockNative(false));
     }
-  }, [cognito, clearNative, lockNative]);
+  }, [clearNative, lockNative]);
   const fail = (attempt: number) => {
     if (attempt === generation.current) dispatch({ type: "AUTHENTICATION_FAILED", message: "로그인에 실패했습니다. 다시 시도하세요." });
   };
-  const completeCognito = useCallback(async (url: string) => {
-    if (source.current === "native") return;
-    if (busy.current) {
-      const attempt = ++generation.current;
-      fail(attempt);
-      return;
-    }
-    const attempt = ++generation.current;
-    dispatch({ type: "COGNITO_SIGN_IN_REQUESTED" });
-    try {
-      const session = await cognito.flow.complete(url);
-      if (attempt !== generation.current) return;
-      if (session.expiresAt <= Date.now()) return reset("SESSION_EXPIRED");
-      source.current = "hosted";
-      dispatch({ type: "COGNITO_AUTHENTICATED", session });
-    } catch { fail(attempt); }
-  }, [cognito, reset]);
   const session = state.mode === "AUTHENTICATED" && state.provider === "COGNITO" ? state.session : undefined;
   const cognitoAccess = useMemo(() => {
     if (!session) return undefined;
@@ -95,18 +77,20 @@ export function AuthProvider({ children, cognito }: Readonly<{ children: ReactNo
     state,
     cognitoAccess,
     nativeBusy,
+    accountHint,
+    rememberAccount,
     async signInNative(email, password) {
-      if (busy.current || source.current) return;
+      if (busy.current || authenticated.current) return;
       lockNative(true);
       const attempt = ++generation.current;
       dispatch({ type: "COGNITO_SIGN_IN_REQUESTED" });
       try {
-        cognito.flow.clear();
         const result = await cognito.native.signIn(email, password);
         if (attempt !== generation.current) return;
         if (result.kind === "authenticated") {
           if (result.session.expiresAt <= Date.now()) return reset("SESSION_EXPIRED");
-          source.current = "native";
+          authenticated.current = true;
+          rememberAccount(undefined);
           dispatch({ type: "COGNITO_AUTHENTICATED", session: result.session });
         } else {
           const message = {
@@ -119,25 +103,23 @@ export function AuthProvider({ children, cognito }: Readonly<{ children: ReactNo
         }
       } catch { fail(attempt); }
       finally {
-        if (attempt !== generation.current || source.current !== "native") await clearNative();
+        if (attempt !== generation.current || !authenticated.current) await clearNative();
         lockNative(false);
       }
     },
-    async signInCognito(intent) {
-      if (busy.current || source.current) return;
-      if (intent === "login" && !(state.mode === "FAILED" && state.recovery === "verify")) return;
+    async requestAccount(action) {
+      if (busy.current || authenticated.current) return { kind: "error", message: "다른 인증 요청을 처리하고 있습니다." };
+      lockNative(true);
       const attempt = ++generation.current;
-      dispatch({ type: "COGNITO_SIGN_IN_REQUESTED" });
+      dispatch({ type: "SIGNED_OUT" });
       try {
-        const url = await cognito.flow.begin(intent);
-        if (attempt === generation.current) cognito.redirect(url);
-      } catch { fail(attempt); }
+        const result = await cognito.native.account(action);
+        return attempt === generation.current ? result : { kind: "error", message: "인증 요청이 취소되었습니다." };
+      } catch (error) { return accountError(action.kind, error); }
+      finally { lockNative(false); }
     },
-    completeCognito,
     signOut() {
-      const hosted = source.current === "hosted";
       reset("SIGNED_OUT");
-      if (hosted) cognito.redirect(cognito.logoutUrl);
     },
     expire() {
       reset("SESSION_EXPIRED");

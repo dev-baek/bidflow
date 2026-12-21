@@ -122,17 +122,14 @@ run "enabled_config_uses_the_real_web_delivery_output" {
 
   assert {
     condition = length(module.cognito) == 1 && output.cognito_public_config == {
-      issuer_uri   = "https://cognito-idp.ap-northeast-1.amazonaws.com/ap-northeast-1_test"
-      client_id    = "mockclient123"
-      login_origin = "https://bidflow-mock-test.auth.ap-northeast-1.amazoncognito.com"
-      callback_url = "https://d123example.cloudfront.net/auth/callback"
-      logout_url   = "https://d123example.cloudfront.net/login"
+      issuer_uri = "https://cognito-idp.ap-northeast-1.amazonaws.com/ap-northeast-1_test"
+      client_id  = "mockclient123"
     }
-    error_message = "Enabled Cognito must publish exactly the five settings derived from the mocked provider and existing CloudFront module."
+    error_message = "Enabled Cognito must publish only the issuer and public client ID."
   }
 
   assert {
-    condition     = output.verification_web_build_env.VITE_API_BASE_URL == "https://api.example.test" && output.verification_web_build_env.VITE_WS_BASE_URL == "wss://api.example.test" && output.verification_web_build_env.VITE_COGNITO_ISSUER == output.cognito_public_config.issuer_uri && output.verification_web_build_env.VITE_COGNITO_CLIENT_ID == output.cognito_public_config.client_id
+    condition     = length(keys(output.verification_web_build_env)) == 5 && output.verification_web_build_env.VITE_API_BASE_URL == "https://api.example.test" && output.verification_web_build_env.VITE_WS_BASE_URL == "wss://api.example.test" && output.verification_web_build_env.VITE_COGNITO_ISSUER == output.cognito_public_config.issuer_uri && output.verification_web_build_env.VITE_COGNITO_CLIENT_ID == output.cognito_public_config.client_id
     error_message = "Vite must receive the same Cognito configuration and path-free API endpoints."
   }
 }
