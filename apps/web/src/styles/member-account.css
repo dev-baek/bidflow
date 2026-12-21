@@ -1,8 +1,19 @@
-.member-page,
-.member-settings,
-.member-activity {
+.member-shell {
+  min-block-size: calc(100vh - var(--touch-target-min));
+  background: var(--color-surface-subtle);
+}
+
+.member-page {
   display: grid;
   gap: var(--space-6);
+  --page-width: var(--layout-seller-max);
+}
+
+.member-settings,
+.member-activity,
+.member-workspace {
+  display: grid;
+  gap: var(--space-4);
 }
 
 .member-page :is(h1, h2, h3),
@@ -13,28 +24,171 @@
 .member-page__nav {
   display: flex;
   flex-wrap: wrap;
-  gap: var(--space-6);
-  border-block-end: 1px solid var(--color-divider);
+  gap: var(--space-1);
+  align-self: start;
+  padding: var(--space-2);
+  border: 1px solid var(--color-divider);
+  border-radius: var(--radius-card);
+  background: var(--color-surface);
 }
 
 .member-page__nav a {
-  display: inline-flex;
+  display: flex;
   align-items: center;
   min-block-size: var(--touch-target-min);
-  border-block-end: 2px solid transparent;
+  padding-inline: var(--space-3);
+  border-radius: var(--radius-control);
   color: var(--color-text-muted);
   text-decoration: none;
 }
 
 .member-page__nav a[aria-current="page"] {
-  border-block-end-color: var(--color-text);
-  color: var(--color-text);
+  background: var(--color-info-surface);
+  color: var(--color-info-text);
   font-weight: var(--font-weight-semibold);
 }
 
-.member-activity__grid {
-  display: grid;
+.member-workspace__content {
+  min-inline-size: 0;
+}
+
+.member-overview,
+.member-panel,
+.my-bids,
+.member-settings {
+  border-radius: var(--radius-card);
+  padding: var(--space-4);
+}
+
+.member-overview {
+  display: flex;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  align-items: center;
   gap: var(--space-4);
+  color: var(--color-on-action);
+  background: var(--color-action);
+}
+
+.member-overview p {
+  margin-block-start: var(--space-2);
+}
+
+.member-overview__actions,
+.member-panel__heading,
+.member-panel__filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-4);
+  align-items: center;
+}
+
+.member-panel,
+.my-bids,
+.member-settings {
+  background: var(--color-surface);
+  border: 1px solid var(--color-divider);
+}
+
+.member-panel__heading {
+  justify-content: space-between;
+  margin-block-end: var(--space-3);
+}
+
+.member-panel__heading a,
+.member-panel__filters a {
+  color: var(--color-info-text);
+  font-size: var(--type-label-size);
+}
+
+.member-panel__filters a {
+  display: inline-flex;
+  align-items: center;
+  min-block-size: var(--touch-target-min);
+}
+
+.member-panel__empty {
+  padding-block: var(--space-3);
+  color: var(--color-text-muted);
+}
+
+.member-bid-preview,
+.member-market {
+  display: grid;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.member-bid-preview li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--space-1) var(--space-3);
+  align-items: center;
+  padding-block: var(--space-3);
+  border-block-start: 1px solid var(--color-divider);
+  overflow-wrap: anywhere;
+}
+
+.member-bid-preview li > span:last-child {
+  grid-column: 1 / -1;
+  color: var(--color-text-muted);
+  font-size: var(--type-label-size);
+}
+
+.member-market {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-3);
+}
+
+.member-market li {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+.member-market .auction-photo {
+  aspect-ratio: 4 / 3;
+  border-radius: var(--radius-control);
+  margin-block-end: var(--space-2);
+}
+
+.member-market li > p {
+  margin-block-start: var(--space-1);
+  font-size: var(--type-label-size);
+  color: var(--color-text-muted);
+}
+
+@media (min-width: 768px) {
+  .member-workspace {
+    grid-template-columns: 12rem minmax(0, 1fr);
+  }
+
+  .member-page__nav {
+    display: grid;
+  }
+
+  .member-overview,
+  .member-panel,
+  .my-bids,
+  .member-settings {
+    padding: var(--space-6);
+  }
+
+  .member-bid-preview li {
+    grid-template-columns: minmax(0, 1fr) 6rem max-content;
+  }
+
+  .member-bid-preview li > span:last-child {
+    grid-column: auto;
+  }
+
+  .member-bid-preview .ui-badge {
+    justify-self: start;
+  }
+
+  .member-market {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
 }
 
 .member-card {
@@ -67,11 +221,113 @@
 }
 
 @media (min-width: 600px) {
-  .member-activity__grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
   .member-settings__form > .ui-button {
     justify-self: start;
+  }
+}
+
+.my-bids {
+  display: grid;
+  gap: var(--space-4);
+}
+
+.my-bids > :is(.ui-button, a),
+.my-bids__count {
+  justify-self: start;
+}
+
+.my-bids__heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  justify-content: space-between;
+  gap: var(--space-3) var(--space-6);
+}
+
+.my-bids__count {
+  color: var(--color-text-muted);
+  font-size: var(--type-label-size);
+}
+
+.my-bids__list {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  border-block-end: 1px solid var(--color-divider);
+}
+
+.my-bids__item {
+  display: grid;
+  grid-template-columns: minmax(0, 5rem) minmax(0, 1fr);
+  align-items: start;
+  gap: var(--space-3);
+  padding-block: var(--space-4);
+  border-block-start: 1px solid var(--color-divider);
+}
+
+.my-bids__item .auction-photo {
+  aspect-ratio: 1;
+  border-radius: var(--radius-control);
+}
+
+.my-bids__summary {
+  display: grid;
+  gap: var(--space-2);
+  justify-items: start;
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+.my-bids__summary h3 {
+  font-size: var(--type-body-size);
+}
+
+.my-bids__price {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-1) var(--space-2);
+}
+
+.my-bids__price strong {
+  font-size: var(--type-card-size);
+}
+
+.my-bids :is(.my-bids__price span, .my-bids__facts dt) {
+  color: var(--color-text-muted);
+  font-size: var(--type-label-size);
+}
+
+.my-bids__facts,
+.my-bids__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-4);
+  margin: 0;
+}
+
+.my-bids__facts dd {
+  margin: 0;
+  font-size: var(--type-label-size);
+}
+
+.my-bids__detail {
+  grid-column: 2;
+  justify-self: start;
+}
+
+@media (min-width: 768px) {
+  .my-bids__count {
+    justify-self: end;
+  }
+
+  .my-bids__item {
+    grid-template-columns: minmax(0, 7rem) minmax(0, 1fr) auto;
+    gap: var(--space-4);
+  }
+
+  .my-bids__detail {
+    grid-column: 3;
+    align-self: center;
   }
 }

@@ -2,7 +2,10 @@ package com.bidflow.adapters.persistence;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.bidflow.application.auction.MyBidHistoryReader.Entry;
+import com.bidflow.application.auction.MyBidHistoryReader.State;
 import com.bidflow.application.auction.PrivateAuctionOutcome;
+import com.bidflow.application.bid.BidKind;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.UUID;
@@ -128,6 +131,83 @@ class JdbcAuctionDetailSnapshotReaderIntegrationTest {
             assertThat(outcomes.findForViewer(auctionId, viewer)).contains(PrivateAuctionOutcome.NOT_PARTICIPATED);
         }
         assertThat(outcomes.findForViewer(UUID.randomUUID(), "secret-winner")).isEmpty();
+    }
+
+    @Test
+    void readsOwnLatestConfirmedBidAndTracksAuctionStateSeparately() {
+        UUID auctionId = fixture();
+        jdbc.update("update auction set status='ACTIVE', current_winner_id='history-a' where auction_id=?", auctionId);
+        recordHistoryBid(auctionId, "history-a", BidKind.DIRECT, 19_000, 5L, NOW);
+        // Confirmation version breaks ties and remains authoritative if the clock moves backward.
+        recordHistoryBid(auctionId, "history-a", BidKind.AUTO_MAX, 27_000, 6L, NOW.minusSeconds(1));
+        recordHistoryBid(auctionId, "history-b", BidKind.AUTO_MAX, 39_000, 7L, NOW);
+        recordBid(auctionId, "rejected-history", false);
+        jdbc.update("""
+                insert into bid_request (bid_request_id, auction_id, bidder_id, bid_kind, amount, status, requested_at, correlation_id)
+                values (?, ?, 'pending-history', 'DIRECT', 43000, 'RECEIVED', ?, 'fixture')
+                """, UUID.randomUUID(), auctionId, Timestamp.from(NOW));
+
+        var history = new JdbcMyBidHistoryReader(jdbc);
+        var leading = history.find("history-a", null, null, NOW.minusSeconds(1), 20);
+        assertThat(leading).singleElement().satisfies(entry -> {
+            assertThat(entry.position().auctionId()).isEqualTo(auctionId);
+            assertThat(entry.hasThumbnail()).isTrue();
+            assertThat(entry.state()).isEqualTo(State.LEADING);
+            assertThat(entry.lastBidKind()).isEqualTo(BidKind.AUTO_MAX);
+            assertThat(entry.lastSubmittedAmount()).isEqualTo(27_000);
+            assertThat(entry.currentPrice()).isEqualTo(21_000);
+        });
+        assertThat(history.find("history-b", State.OUTBID, null, NOW.minusSeconds(1), 20))
+                .singleElement().extracting(Entry::lastSubmittedAmount).isEqualTo(39_000L);
+        assertThat(history.find("history-a", State.OUTBID, null, NOW.minusSeconds(1), 20)).isEmpty();
+        assertThat(history.find("rejected-history", null, null, NOW, 20)).isEmpty();
+        assertThat(history.find("pending-history", null, null, NOW, 20)).isEmpty();
+        assertThat(history.find("history-a", null, null, NOW, 20))
+                .singleElement().extracting(Entry::state).isEqualTo(State.FINALIZING);
+
+        jdbc.update("update auction set status='ENDED' where auction_id=?", auctionId);
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> history.find("history-a", null, null, NOW, 20))
+                .isInstanceOf(IllegalStateException.class);
+        jdbc.update("""
+                insert into auction_result (auction_id, outcome, winner_id, final_price, determined_at)
+                values (?, 'SOLD', 'history-b', 23000, ?)
+                """, auctionId, Timestamp.from(NOW));
+        assertThat(history.find("history-a", State.LOST, null, NOW, 20))
+                .singleElement().extracting(Entry::finalPrice).isEqualTo(23_000L);
+        assertThat(history.find("history-b", State.WON, null, NOW, 20)).hasSize(1);
+    }
+
+    @Test
+    void pagesAcrossEqualCreationTimesAndKeepsUnsoldSeparateFromCancelled() {
+        UUID unsold = fixture();
+        UUID cancelled = fixture();
+        jdbc.update("update auction set status='CANCELLED' where auction_id=?", cancelled);
+        jdbc.update("insert into auction_result (auction_id, outcome, determined_at) values (?, 'UNSOLD', ?)",
+                unsold, Timestamp.from(NOW));
+        recordHistoryBid(unsold, "paging-history", BidKind.DIRECT, 16_000, null, NOW);
+        recordHistoryBid(cancelled, "paging-history", BidKind.DIRECT, 18_000, null, NOW);
+
+        var history = new JdbcMyBidHistoryReader(jdbc);
+        var first = history.find("paging-history", null, null, NOW, 1).getFirst();
+        var second = history.find("paging-history", null, first.position(), NOW, 1).getFirst();
+        assertThat(java.util.List.of(first, second)).filteredOn(entry -> entry.state() == State.CANCELLED)
+                .singleElement().satisfies(entry -> assertThat(entry.hasThumbnail()).isFalse());
+        assertThat(java.util.List.of(first, second)).extracting(Entry::state)
+                .containsExactlyInAnyOrder(State.UNSOLD, State.CANCELLED);
+        assertThat(history.find("paging-history", null, second.position(), NOW, 1)).isEmpty();
+    }
+
+    private static void recordHistoryBid(UUID auctionId, String bidder, BidKind kind, long amount, Long version, Instant at) {
+        UUID requestId = UUID.randomUUID();
+        jdbc.update("""
+                insert into bid_request (bid_request_id, auction_id, bidder_id, bid_kind, amount, status, requested_at, correlation_id)
+                values (?, ?, ?, ?, ?, 'ACCEPTED', ?, 'fixture')
+                """, requestId, auctionId, bidder, kind.name(), amount, Timestamp.from(at));
+        jdbc.update("""
+                insert into bid_ledger (bid_ledger_id, bid_request_id, auction_id, bidder_id, decision,
+                                        requested_amount, current_price, decided_at, auction_version)
+                values (?, ?, ?, ?, 'ACCEPTED', ?, 21000, ?, ?)
+                """, UUID.randomUUID(), requestId, auctionId, bidder, amount, Timestamp.from(at), version);
     }
 
     private static void recordBid(UUID auctionId, String bidder, boolean accepted) {

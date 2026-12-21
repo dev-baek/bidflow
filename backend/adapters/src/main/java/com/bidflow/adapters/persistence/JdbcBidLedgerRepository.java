@@ -42,13 +42,14 @@ public final class JdbcBidLedgerRepository implements BidLedgerRepository {
         DirectBidResultCode decision = endedBeforeSettlement ? DirectBidResultCode.AUCTION_ENDED : command.result().code();
         boolean accepted = decision == DirectBidResultCode.ACCEPTED;
         int inserted = jdbc.update("""
-                insert into bid_ledger (bid_ledger_id, bid_request_id, auction_id, bidder_id, decision, requested_amount, current_price, rejection_reason, decided_at)
-                values (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                insert into bid_ledger (bid_ledger_id, bid_request_id, auction_id, bidder_id, decision, requested_amount, current_price, rejection_reason, decided_at, auction_version)
+                values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 on conflict (bid_request_id) do nothing
                 """, ids.get(), command.bidRequestId(), command.auctionId(), command.bidderId(),
                 accepted ? "ACCEPTED" : "REJECTED", command.requestedAmount(),
                 accepted ? command.result().currentPrice() : null,
-                accepted ? null : decision.name(), Timestamp.from(command.processedAt()));
+                accepted ? null : decision.name(), Timestamp.from(command.processedAt()),
+                accepted ? command.result().version() : null);
         if (inserted == 0) {
             return null;
         }
