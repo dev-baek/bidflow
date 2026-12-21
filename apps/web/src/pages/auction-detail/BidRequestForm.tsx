@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useReducer, useRef, useState, type FormEvent } from "react";
+import { Link } from "react-router-dom";
 import { bidRequestReducer, createBidRequestState, parseBidAmount, recoveredBidSettlement, type BidSettlement, type BidKind } from "../../features/bid-request/bid-request-state";
 import { ApiError, type ApiClient } from "../../shared/api/api-client";
 import { WON_AMOUNT_MESSAGE } from "../../shared/won-amount";
@@ -153,7 +154,7 @@ export function BidRequestForm({ auctionId, client, settlement, bidUnavailable, 
       {state.mode === "SETTLED" && state.settlement?.decision === "REJECTED" &&
         <StatusMessage kind="error">{`입찰이 거절되었습니다.${rejection ? ` ${rejection}` : ""}`}</StatusMessage>}
       {state.mode === "ERROR" && memberDenied === "PROFILE_REQUIRED" &&
-        <p role="alert">입찰하려면 <a href="/me">마이페이지에서 프로필을 등록</a>하세요.</p>}
+        <p role="alert">입찰하려면 <Link to={{ pathname: "/me/settings", search: new URLSearchParams({ returnTo: `/auctions/${encodeURIComponent(auctionId)}` }).toString() }}>마이페이지에서 프로필을 등록</Link>하세요.</p>}
       {state.mode === "ERROR" && memberDenied === "ACCOUNT_INACTIVE" &&
         <StatusMessage kind="error">탈퇴 중이거나 탈퇴한 계정은 입찰할 수 없습니다.</StatusMessage>}
       {!memberDenied && (state.mode === "ERROR" || (readOnly && state.mode === "SUBMITTING")) &&

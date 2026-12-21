@@ -6,6 +6,7 @@ import { NotFoundPage } from "../pages/not-found/NotFoundPage";
 import { LoginPage } from "../pages/auth/LoginPage";
 import { AccountPage } from "../pages/auth/AccountPage";
 import { RequireAuthenticated } from "../pages/auth/RequireAuthenticated";
+import { MyActivityLayout, MyActivityPage } from "../pages/account/MyActivityPage";
 import { MemberAccountPage } from "../pages/auth/MemberAccountPage";
 import { AuctionDetailPage } from "../pages/auction-detail/AuctionDetailPage";
 import { useAuth } from "../features/auth/auth-context";
@@ -29,7 +30,10 @@ export function createAppRouter(apiBaseUrl: string, wsBaseUrl: string) {
         { path: "/listings", element: <ListingSearchPage apiBaseUrl={apiBaseUrl} returnSlot={searchReturn} /> },
         { path: "/auctions/:auctionId", element: <AuctionDetailRoute apiBaseUrl={apiBaseUrl} wsBaseUrl={wsBaseUrl} /> },
         { element: <RequireAuthenticated />, children: [
-          { path: "/me", element: <MemberAccountPage apiBaseUrl={apiBaseUrl} /> },
+          { path: "/me", element: <MyActivityLayout />, children: [
+            { index: true, element: <MyActivityPage /> },
+            { path: "settings", element: <MemberAccountPage apiBaseUrl={apiBaseUrl} /> },
+          ] },
           { path: "/listings/new", element: <ListingCreateRoute apiBaseUrl={apiBaseUrl} /> },
         ] },
         { path: "*", element: <NotFoundPage /> },

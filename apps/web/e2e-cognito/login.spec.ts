@@ -191,3 +191,67 @@ for (const width of [320, 390, 768, 1280]) {
     }
   });
 }
+
+test("Chromium opens auction activity and registers a profile from account settings", async ({ page }) => {
+  await fixture(page);
+  await mockNativeCognito(page, "browserTest", tokens);
+  await page.goto("/me/settings");
+  await expect(page).toHaveURL(app + "/login");
+
+  let profile: { nickname: string; version: number } | undefined;
+  await page.route(api + "/api/v1/me/profile", async (route) => {
+    const request = route.request();
+    if (request.method() === "OPTIONS") return route.fulfill({ status: 204, headers: cors });
+    expect(await request.headerValue("authorization")).toBe("Bearer " + accessToken);
+    if (request.method() === "POST") {
+      expect(request.postDataJSON()).toEqual({ nickname: "경매회원" });
+      profile = { nickname: "경매회원", version: 0 };
+      return route.fulfill({ status: 201, headers: cors, json: profile });
+    }
+    expect(request.method()).toBe("GET");
+    return route.fulfill({ status: profile ? 200 : 404, headers: cors, json: profile ?? {} });
+  });
+
+  await submitNativeLogin(page);
+  await page.getByRole("link", { name: "마이페이지" }).click();
+  const menu = page.getByRole("navigation", { name: "마이페이지 메뉴" });
+  await expect(menu.getByRole("link", { name: "경매 활동" })).toHaveAttribute("aria-current", "page");
+  await expect(page.getByRole("link", { name: "경매 둘러보기" })).toBeVisible();
+  await expect(page.getByLabel("닉네임")).toHaveCount(0);
+
+  await menu.getByRole("link", { name: "계정 설정" }).click();
+  await expect(page).toHaveURL(app + "/me/settings");
+  const nickname = page.getByRole("textbox", { name: "닉네임" });
+  const submit = page.getByRole("button", { name: "프로필 등록" });
+  for (const width of [320, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    const field = await nickname.boundingBox();
+    const button = await submit.boundingBox();
+    expect(field).not.toBeNull();
+    expect(button).not.toBeNull();
+    expect(button!.y - field!.y - field!.height).toBeGreaterThanOrEqual(12);
+    expect(field!.x + field!.width).toBeLessThanOrEqual(width);
+    if (width === 1440) expect(field!.width).toBeLessThan(500);
+  }
+  await page.route(api + "/api/v1/auctions/example/bid-requests", async (route) => {
+    if (route.request().method() === "OPTIONS") return route.fulfill({ status: 204, headers: cors });
+    return route.fulfill({ status: 403, headers: cors, json: { code: "PROFILE_REQUIRED" } });
+  });
+  await menu.getByRole("link", { name: "경매 활동" }).click();
+  await page.getByRole("link", { name: "경매 둘러보기" }).click();
+  await page.getByRole("link", { name: listing.title }).click();
+  await page.getByLabel("입찰 금액").fill("15000");
+  await page.getByRole("button", { name: "입찰 내용 확인" }).click();
+  await page.getByRole("button", { name: "입찰 요청" }).click();
+  await page.getByRole("link", { name: "마이페이지에서 프로필을 등록" }).click();
+  await expect(page).toHaveURL(app + "/me/settings?returnTo=%2Fauctions%2Fexample");
+
+  await nickname.fill("경매회원");
+  await submit.click();
+  await expect(page).toHaveURL(app + "/auctions/example");
+  await page.getByRole("link", { name: "마이페이지" }).click();
+  await menu.getByRole("link", { name: "계정 설정" }).click();
+  await expect(nickname).toHaveValue("경매회원");
+  await expect(page.getByRole("button", { name: "변경 저장" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "탈퇴 조건 확인" })).toBeVisible();
+});
