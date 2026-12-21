@@ -355,3 +355,41 @@
     align-self: center;
   }
 }
+
+.seller-auction {
+  gap: var(--space-4);
+}
+
+.seller-auction__back {
+  justify-self: start;
+  font-size: var(--type-label-size);
+}
+
+.seller-auction h2,
+.seller-auction__product {
+  margin: 0;
+}
+
+.seller-auction__product {
+  overflow-wrap: anywhere;
+  color: var(--color-text-muted);
+}
+
+.seller-auction__form {
+  display: grid;
+  gap: var(--space-5);
+  min-inline-size: 0;
+}
+
+.seller-auction__actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--space-3);
+  padding-block-start: var(--space-4);
+  border-block-start: 1px solid var(--color-divider);
+}
+
+.seller-auction__form .ui-field__control {
+  min-inline-size: 0;
+}

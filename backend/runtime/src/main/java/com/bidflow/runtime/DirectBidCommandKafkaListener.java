@@ -44,10 +44,11 @@ class DirectBidCommandKafkaListener {
     private final AuctionStateRecoveryService recovery;
     private final ConsumerEventProcessor events;
     private final Clock clock;
+    private final ScheduledBidGate scheduledBidGate;
 
     DirectBidCommandKafkaListener(ObjectMapper objectMapper, DirectBidProcessor directBidProcessor, AutoBidProcessor autoBidProcessor,
             BidLedgerRepository ledger, AutoBidMaximumRepository automaticMaxima, AuctionStateRecoveryService recovery,
-            ConsumerEventProcessor events, Clock clock) {
+            ConsumerEventProcessor events, Clock clock, ScheduledBidGate scheduledBidGate) {
         this.codec = new EventEnvelopeJsonCodec(objectMapper);
         this.directBidProcessor = directBidProcessor;
         this.autoBidProcessor = autoBidProcessor;
@@ -56,6 +57,7 @@ class DirectBidCommandKafkaListener {
         this.recovery = recovery;
         this.events = events;
         this.clock = clock;
+        this.scheduledBidGate = scheduledBidGate;
     }
 
     @KafkaListener(id = LISTENER_ID, topics = "bid-command", groupId = "bid-settlement")
@@ -71,7 +73,13 @@ class DirectBidCommandKafkaListener {
     }
 
     private void settle(BidCommandPayload payload, Instant now) {
-        DirectBidResult result = execute(payload, now);
+        DirectBidResult result = null;
+        if (scheduledBidGate != null) {
+            var decision = scheduledBidGate.check(payload.auctionId());
+            now = decision.now();
+            result = decision.rejection();
+        }
+        if (result == null) result = execute(payload, now);
         if (result.code() == DirectBidResultCode.NOT_ACTIVE) result = recoverAndExecute(payload, now);
         var settled = ledger.persist(new BidSettlementCommand(
                 payload.bidRequestId(), payload.auctionId(), payload.bidderId(), payload.amount(), result, now, payload.correlationId()));

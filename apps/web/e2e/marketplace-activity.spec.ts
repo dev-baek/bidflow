@@ -36,7 +36,10 @@ async function login(page: Page, account: TestAccount) {
 async function registerProfile(page: Page, nickname: string) {
   await page.getByRole("link", { name: "마이페이지" }).click();
   await section(page, "계정 설정");
-  await page.getByRole("textbox", { name: "닉네임" }).fill(nickname);
+  const input = page.getByRole("textbox", { name: "닉네임" });
+  await expect(input).toBeVisible();
+  if (await input.inputValue()) return;
+  await input.fill(nickname);
   await page.getByRole("button", { name: "프로필 등록" }).click();
   await expect(page.getByText("프로필을 저장했습니다.")).toBeVisible();
 }
@@ -52,15 +55,17 @@ async function setClock(request: APIRequestContext, account: TestAccount, instan
   expect(response.status()).toBe(204);
 }
 
-async function registerAuction(page: Page, title: string) {
-  await page.getByRole("link", { name: "상품 등록", exact: true }).click();
+async function registerAuction(page: Page, title: string, hour = "12") {
+  const reset = page.getByRole("button", { name: "새 상품 등록" });
+  if (await reset.isVisible()) await reset.click();
+  else await page.getByRole("link", { name: "상품 등록", exact: true }).click();
   await page.getByLabel("상품 제목").fill(title);
   await page.getByLabel("상품 설명").fill("두 계정에서 출품과 낙찰을 확인하기 위한 테스트용 필름 카메라입니다.");
   await page.getByLabel("카테고리").selectOption("DIGITAL");
   await page.getByLabel("상품 상태").selectOption("GOOD");
   await page.getByLabel("시작가 (원)").fill("10000");
-  await page.getByLabel("시작 시각 (UTC)").fill("2030-01-01T12:10");
-  await page.getByLabel("마감 시각 (UTC)").fill("2030-01-01T12:30");
+  await page.getByLabel("시작 시각 (UTC)").fill(`2030-01-01T${hour}:10`);
+  await page.getByLabel("마감 시각 (UTC)").fill(`2030-01-01T${hour}:30`);
   await page.getByLabel("사진 추가").setInputFiles(auctionPhoto);
   await expect(page.getByText("업로드 완료")).toBeVisible({ timeout: 15_000 });
   await page.getByRole("button", { name: "상품 등록", exact: true }).click();
@@ -157,6 +162,151 @@ test("two accounts publish, bookmark, bid, and see only their own closing activi
     await sale.getByRole("link", { name: title + " 상세 보기" }).click();
     await expect(selling.getByText("낙찰 · 12,000원", { exact: true })).toBeVisible();
     await expect(selling.getByText("승인된 입찰 내역이 없습니다.")).toBeVisible();
+  } finally {
+    await Promise.all([sellerContext.close(), buyerContext.close()]);
+  }
+});
+
+test("seller edits and cancels scheduled auctions, then relists an unsold product", async ({ browser, request }, testInfo) => {
+  test.setTimeout(120_000);
+  const accounts = await request.get(oidc + "/accounts");
+  await expect(accounts).toBeOK();
+  const [seller, buyer]: [TestAccount, TestAccount] = await accounts.json();
+  const sellerContext = await browser.newContext({ ignoreHTTPSErrors: true, viewport: { width: 1360, height: 900 } });
+  const buyerContext = await browser.newContext({ ignoreHTTPSErrors: true });
+  const requestHeaders = (account: TestAccount) => ({ Authorization: "Bearer " + account.token });
+  const endpoint = (id: string) => runtime + "/api/v1/me/sales/" + id;
+  const publicDetail = async (id: string) => (await request.get(runtime + "/api/v1/auctions/" + id)).json();
+  const capture = async (page: Page, name: string) => {
+    await page.screenshot({ path: testInfo.outputPath(name + "-desktop.png") });
+    await page.setViewportSize({ width: 390, height: 844 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+    await page.screenshot({ path: testInfo.outputPath(name + "-mobile.png"), fullPage: true });
+    await page.setViewportSize({ width: 1360, height: 900 });
+  };
+
+  try {
+    const selling = await sellerContext.newPage();
+    const bidding = await buyerContext.newPage();
+    await setClock(request, seller, "2030-01-01T13:00:00Z");
+    await Promise.all([login(selling, seller), login(bidding, buyer)]);
+    await Promise.all([registerProfile(selling, "판매 관리 검증"), registerProfile(bidding, "구매자 접근 검증")]);
+    const editedTitle = "올림푸스 필름 카메라";
+    const cancelledTitle = "휴대용 CD 플레이어";
+    const edited = await registerAuction(selling, editedTitle, "13");
+    const cancelled = await registerAuction(selling, cancelledTitle, "13");
+    const scheduled = await (await request.get(endpoint(edited), { headers: requestHeaders(seller) })).json();
+    const changes = { version: scheduled.version, startingPrice: 17000,
+      startsAt: "2030-01-01T13:20:00Z", endsAt: "2030-01-01T13:40:00Z" };
+
+    expect((await request.get(endpoint(edited), { headers: requestHeaders(buyer) })).status()).toBe(404);
+    expect((await request.patch(endpoint(edited), { headers: requestHeaders(buyer), data: changes })).status()).toBe(404);
+    expect((await request.patch(endpoint(edited) + "/cancel", {
+      headers: requestHeaders(buyer), data: { version: scheduled.version },
+    })).status()).toBe(404);
+
+    await selling.getByRole("link", { name: "마이페이지" }).click();
+    await section(selling, "내 판매");
+    await selling.getByRole("combobox", { name: "경매 상태" }).selectOption("SCHEDULED");
+    await expect(selling.getByRole("link", { name: editedTitle + " 수정·취소" })).toBeVisible();
+    await capture(selling, "01-sales");
+    await selling.getByRole("link", { name: editedTitle + " 수정·취소" }).click();
+    await expect(selling.getByRole("heading", { name: "경매 수정·취소" })).toBeVisible();
+    await selling.getByLabel("시작가 (원)").fill(String(changes.startingPrice));
+    await selling.getByLabel("시작 시각 (UTC)").fill("2030-01-01T13:20");
+    await selling.getByLabel("마감 시각 (UTC)").fill("2030-01-01T13:40");
+    await capture(selling, "02-edit");
+    await selling.getByRole("button", { name: "변경 저장" }).click();
+    await expect(selling).toHaveURL(/\/me\/sales\?state=SCHEDULED$/);
+    expect(await publicDetail(edited)).toMatchObject({
+      startingPrice: 17000, currentPrice: 17000, startsAt: changes.startsAt, endsAt: changes.endsAt, auctionVersion: scheduled.version + 1,
+    });
+    const stale = await request.patch(endpoint(edited), { headers: requestHeaders(seller), data: changes });
+    expect(stale.status()).toBe(409);
+    expect(await stale.json()).toEqual({ code: "AUCTION_VERSION_MISMATCH" });
+
+    await selling.getByRole("link", { name: cancelledTitle + " 수정·취소" }).click();
+    const cancelVersion = (await (await request.get(endpoint(cancelled), { headers: requestHeaders(seller) })).json()).version;
+    await selling.getByRole("button", { name: "경매 취소", exact: true }).click();
+    await selling.getByRole("button", { name: "돌아가기" }).click();
+    expect((await publicDetail(cancelled)).status).toBe("SCHEDULED");
+    await selling.getByRole("button", { name: "경매 취소", exact: true }).click();
+    await capture(selling, "03-cancel");
+    await selling.getByRole("button", { name: "경매 취소 확인" }).click();
+    await expect(selling).toHaveURL(/\/me\/sales\?state=CANCELLED$/);
+    await expect(selling.getByRole("link", { name: cancelledTitle, exact: true })).toBeVisible();
+    expect((await request.patch(endpoint(cancelled) + "/cancel", {
+      headers: requestHeaders(seller), data: { version: cancelVersion },
+    })).status()).toBe(204);
+    expect(await publicDetail(cancelled)).toMatchObject({ status: "CANCELLED", auctionVersion: cancelVersion + 1 });
+
+    await bidding.getByRole("navigation", { name: "주 메뉴" }).getByRole("link", { name: "경매" }).click();
+    const editedSearch = new URLSearchParams({ q: editedTitle, sort: "RELEVANCE" });
+    await expect.poll(async () => {
+      const response = await request.get(runtime + "/api/v1/listings/search?" + editedSearch);
+      return response.ok() && (await response.json()).items.some((item: { auctionId: string }) => item.auctionId === edited);
+    }, { timeout: 15_000 }).toBe(true);
+    await bidding.getByRole("searchbox", { name: "검색어", exact: true }).fill(editedTitle);
+    await bidding.getByRole("button", { name: "검색", exact: true }).click();
+    await bidding.getByRole("link", { name: editedTitle, exact: true }).click();
+    await bidding.getByRole("button", { name: editedTitle + " 관심 경매 저장" }).click();
+    await expect(bidding.getByRole("button", { name: editedTitle + " 관심 경매 해제" })).toBeVisible();
+    await setClock(request, seller, "2030-01-01T13:10:00Z");
+    const earlyBid = await request.post(runtime + "/api/v1/auctions/" + edited + "/bid-requests", {
+      headers: { ...requestHeaders(buyer), "Idempotency-Key": randomUUID() },
+      data: { bidKind: "DIRECT", amount: 20000 },
+    });
+    expect(earlyBid.status()).toBe(202);
+    const { bidRequestId } = await earlyBid.json();
+    await expect.poll(async () => {
+      const response = await request.get(runtime + "/api/v1/bid-requests/" + bidRequestId, { headers: requestHeaders(buyer) });
+      return response.ok() ? response.json() : null;
+    }).toMatchObject({ status: "REJECTED", reason: "AUCTION_NOT_STARTED" });
+    await setClock(request, seller, changes.startsAt);
+    const late = await request.patch(endpoint(edited) + "/cancel", {
+      headers: requestHeaders(seller), data: { version: scheduled.version + 1 },
+    });
+    expect(late.status()).toBe(409);
+    expect(await late.json()).toEqual({ code: "AUCTION_NOT_EDITABLE" });
+    const lateEdit = await request.patch(endpoint(edited), {
+      headers: requestHeaders(seller), data: { ...changes, version: scheduled.version + 1 },
+    });
+    expect(await lateEdit.json()).toEqual({ code: "AUCTION_NOT_EDITABLE" });
+
+    await setClock(request, seller, changes.endsAt);
+    await expect.poll(async () => (await publicDetail(edited)).outcome).toBe("UNSOLD");
+    expect((await request.get(endpoint(edited) + "/relist", { headers: requestHeaders(buyer) })).status()).toBe(404);
+    expect((await request.get(endpoint(cancelled) + "/relist", { headers: requestHeaders(seller) })).status()).toBe(409);
+    await selling.getByRole("combobox", { name: "경매 상태" }).selectOption("UNSOLD");
+    await expect(selling.getByRole("link", { name: editedTitle + " 재등록" })).toBeVisible();
+    await selling.getByRole("link", { name: editedTitle + " 재등록" }).click();
+    await expect(selling.getByRole("heading", { name: "유찰 경매 재등록" })).toBeVisible();
+    await expect(selling.getByLabel("상품 제목")).toHaveValue(editedTitle);
+    await expect(selling.getByLabel("상품 설명")).toHaveValue(/테스트용 필름 카메라/);
+    await expect(selling.getByLabel("카테고리")).toHaveValue("DIGITAL");
+    await expect(selling.getByLabel("상품 상태")).toHaveValue("GOOD");
+    await expect(selling.getByLabel("시작가 (원)")).toHaveValue("");
+    await expect(selling.getByLabel("시작 시각 (UTC)")).toHaveValue("");
+    await selling.getByLabel("상품 제목").fill(editedTitle + " 재출품");
+    await selling.getByLabel("시작가 (원)").fill("15000");
+    await selling.getByLabel("시작 시각 (UTC)").fill("2030-01-01T14:00");
+    await selling.getByLabel("마감 시각 (UTC)").fill("2030-01-01T14:40");
+    await selling.getByLabel("사진 추가").setInputFiles(auctionPhoto);
+    await expect(selling.getByText("업로드 완료")).toBeVisible({ timeout: 15_000 });
+    await capture(selling, "04-relist");
+    await selling.getByRole("button", { name: "상품 등록", exact: true }).click();
+    const link = selling.getByRole("link", { name: "경매 상세 보기" });
+    await expect(link).toHaveAttribute("href", /^\/auctions\/[a-f0-9-]{36}$/, { timeout: 15_000 });
+    const relisted = (await link.getAttribute("href"))!.split("/").at(-1)!;
+    expect(relisted).not.toBe(edited);
+    expect(await publicDetail(relisted)).toMatchObject({ title: editedTitle + " 재출품", startingPrice: 15000,
+      status: "SCHEDULED", acceptedBidCount: 0 });
+    expect(await publicDetail(edited)).toMatchObject({ title: editedTitle, startingPrice: 17000,
+      outcome: "UNSOLD", acceptedBidCount: 0 });
+    await bidding.getByRole("link", { name: "마이페이지" }).click();
+    await section(bidding, "관심 경매");
+    await bidding.getByRole("combobox", { name: "경매 상태" }).selectOption("UNSOLD");
+    await expect(bidding.getByRole("link", { name: editedTitle, exact: true })).toHaveAttribute("href", "/auctions/" + edited);
   } finally {
     await Promise.all([sellerContext.close(), buyerContext.close()]);
   }

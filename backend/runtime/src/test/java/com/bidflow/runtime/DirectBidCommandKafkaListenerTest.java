@@ -42,7 +42,7 @@ class DirectBidCommandKafkaListenerTest {
         CapturingContextProcessor events = new CapturingContextProcessor();
         DirectBidCommandKafkaListener listener = new DirectBidCommandKafkaListener(new ObjectMapper(), new CapturingDirectProcessor(),
                 command -> { throw new AssertionError("AUTO_MAX must not run"); }, new CapturingLedger(), maximum -> { }, null,
-                events, Clock.systemUTC());
+                events, Clock.systemUTC(), null);
 
         listener.consume(new ConsumerRecord<>("bid-command", 2, 11L, AUCTION_ID.toString(), event()));
 
@@ -61,7 +61,7 @@ class DirectBidCommandKafkaListenerTest {
         DirectBidCommandKafkaListener listener = new DirectBidCommandKafkaListener(new ObjectMapper(), processor,
                 command -> { throw new AssertionError("AUTO_MAX must not run"); }, ledger,
                 maximum -> { throw new AssertionError("automatic maximum must not be stored"); }, null,
-                new DuplicateIgnoringProcessor(), Clock.systemUTC());
+                new DuplicateIgnoringProcessor(), Clock.systemUTC(), null);
         ConsumerRecord<String, String> record = new ConsumerRecord<>("bid-command", 0, 11L, AUCTION_ID.toString(), event());
 
         listener.consume(record);
@@ -82,7 +82,7 @@ class DirectBidCommandKafkaListenerTest {
                     return Optional.of(DirectBidResultCode.AUCTION_ENDED);
                 },
                 maximum -> { throw new AssertionError("rejected maximum must not be saved"); }, null,
-                (event, effect) -> effect.run(), Clock.systemUTC());
+                (event, effect) -> effect.run(), Clock.systemUTC(), null);
 
         listener.consume(new ConsumerRecord<>("bid-command", 0, 11L, AUCTION_ID.toString(),
                 event().replace("\"DIRECT\"", "\"AUTO_MAX\"")));
@@ -99,7 +99,7 @@ class DirectBidCommandKafkaListenerTest {
                 states, auctionId -> { });
         DirectBidCommandKafkaListener listener = new DirectBidCommandKafkaListener(new ObjectMapper(), processor,
                 command -> { throw new AssertionError("AUTO_MAX must not run"); }, ledger, maximum -> { }, recovery,
-                (event, effect) -> effect.run(), Clock.fixed(Instant.parse("2030-01-01T12:00:00Z"), java.time.ZoneOffset.UTC));
+                (event, effect) -> effect.run(), Clock.fixed(Instant.parse("2030-01-01T12:00:00Z"), java.time.ZoneOffset.UTC), null);
 
         listener.consume(new ConsumerRecord<>("bid-command", 0, 11L, AUCTION_ID.toString(), event()));
 

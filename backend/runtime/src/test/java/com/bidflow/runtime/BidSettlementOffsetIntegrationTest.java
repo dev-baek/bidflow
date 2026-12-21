@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.awaitility.Awaitility.await;
 
 import com.bidflow.adapters.persistence.JdbcAuctionCloseRepository;
+import com.bidflow.adapters.persistence.JdbcSellerAuctions;
 import com.bidflow.adapters.persistence.JdbcAuctionRecoverySnapshotRepository;
 import com.bidflow.adapters.persistence.JdbcAutoBidMaximumRepository;
 import com.bidflow.adapters.persistence.JdbcBidLedgerRepository;
@@ -226,6 +227,37 @@ class BidSettlementOffsetIntegrationTest {
                 .containsEntry("winner_id", expected.winnerId()).containsEntry("final_price", expected.finalPrice());
     }
 
+    @Test
+    void usesTheEditedScheduleAndPriceWhenRedisHasTheOldScheduledSnapshot() {
+        UUID auction = UUID.randomUUID();
+        UUID early = UUID.randomUUID();
+        UUID later = UUID.randomUUID();
+        Instant newStart = NOW.plusSeconds(1200);
+        Instant newEnd = NOW.plusSeconds(3600);
+        seedAuction(auction);
+        jdbc.update("update auction set status = 'SCHEDULED', starts_at = ?, ends_at = ? where auction_id = ?",
+                Timestamp.from(NOW.plusSeconds(60)), Timestamp.from(NOW.plusSeconds(900)), auction);
+        redis.save(new AuctionRedisState(auction, AuctionStatus.SCHEDULED, 12_000, "", 12_000,
+                NOW.plusSeconds(60), NOW.plusSeconds(900), 1), Duration.ofHours(25));
+        var seller = new JdbcSellerAuctions(jdbc, Fixture.transaction(jdbc), Clock.fixed(NOW, ZoneOffset.UTC));
+        assertThat(seller.update(auction, "seller", 1, new JdbcSellerAuctions.Terms(17_000, newStart, newEnd), "offset-test"))
+                .isEqualTo(JdbcSellerAuctions.Result.OK);
+
+        seedRequest(auction, early, "bidder-a", "DIRECT", 19_000);
+        settlementAt(NOW.plusSeconds(60)).consume(new ConsumerRecord<>("bid-command", 0, 1000, auction.toString(),
+                event(early, auction, "bidder-a", "DIRECT", 19_000)));
+        assertThat(jdbc.queryForObject("select rejection_reason from bid_ledger where bid_request_id = ?", String.class, early))
+                .isEqualTo("AUCTION_NOT_STARTED");
+        assertThat(redis.findByAuctionId(auction)).get().extracting(AuctionRedisState::version).isEqualTo(1L);
+
+        seedRequest(auction, later, "bidder-a", "DIRECT", 19_000);
+        settlementAt(newStart).consume(new ConsumerRecord<>("bid-command", 0, 1001, auction.toString(),
+                event(later, auction, "bidder-a", "DIRECT", 19_000)));
+        assertThat(jdbc.queryForMap("select decision, auction_version from bid_ledger where bid_request_id = ?", later))
+                .containsEntry("decision", "ACCEPTED").containsEntry("auction_version", 3L);
+        assertThat(redis.findByAuctionId(auction)).get().extracting(AuctionRedisState::endsAt).isEqualTo(newEnd);
+    }
+
     private DirectBidCommandKafkaListener settlementAt(Instant now) {
         var clock = Clock.fixed(now, ZoneOffset.UTC);
         var tx = Fixture.transaction(jdbc);
@@ -234,7 +266,8 @@ class BidSettlementOffsetIntegrationTest {
                 new RedisAuctionActiveStateCleaner(redisTemplate));
         return new DirectBidCommandKafkaListener(mapper, new RedisDirectBidProcessor(redisTemplate), new RedisAutoBidProcessor(redisTemplate),
                 new JdbcBidLedgerRepository(jdbc, tx, mapper, UUID::randomUUID), new JdbcAutoBidMaximumRepository(jdbc, clock), recovery,
-                new TransactionalConsumerEventProcessor(new JdbcConsumerEventRepository(jdbc), tx), clock);
+                new TransactionalConsumerEventProcessor(new JdbcConsumerEventRepository(jdbc), tx), clock,
+                new ScheduledBidGate(jdbc, redis, recovery, clock));
     }
 
     private void seedAuction() {
@@ -348,7 +381,7 @@ class BidSettlementOffsetIntegrationTest {
                 return direct.execute(command);
             }, new RedisAutoBidProcessor(redis), new JdbcBidLedgerRepository(jdbc, transaction, mapper, UUID::randomUUID),
                     new JdbcAutoBidMaximumRepository(jdbc, clock), null,
-                    new TransactionalConsumerEventProcessor(new JdbcConsumerEventRepository(jdbc), transaction), clock);
+                    new TransactionalConsumerEventProcessor(new JdbcConsumerEventRepository(jdbc), transaction), clock, null);
         }
     }
 }
