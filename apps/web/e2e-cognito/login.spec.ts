@@ -307,7 +307,7 @@ test("Chromium shows private bid history, refreshes the lead and filters final r
   await expect(list.getByText("추월됨")).toBeVisible();
   await expect(list.getByText("26,000원")).toBeVisible();
   await page.getByRole("button", { name: "더 보기" }).click();
-  await expect(page.getByText("입찰 내역을 불러오지 못했습니다.")).toBeVisible();
+  await expect(page.getByText("입찰한 경매 목록을 불러오지 못했습니다.")).toBeVisible();
   await expect(list.getByRole("listitem")).toHaveCount(1);
   await page.getByRole("button", { name: "다시 시도" }).click();
   await expect(list.getByRole("listitem")).toHaveCount(2);
@@ -364,5 +364,72 @@ test("Chromium shows marketplace activity with live-data links and responsive na
     await page.setViewportSize({ width, height: 900 });
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
     await expect(page.getByRole("navigation", { name: "마이페이지 메뉴" }).getByRole("link", { name: "내 입찰" })).toBeVisible();
+  }
+});
+
+test("Chromium shows the seller's auction rows, filters results and opens the listing actions", async ({ page }) => {
+  await fixture(page);
+  await mockNativeCognito(page, "browserTest", tokens);
+  await page.goto("/me/sales");
+  await expect(page).toHaveURL(app + "/login");
+
+  const active = {
+    auctionId: "example", title: "클래식 필름 카메라", state: "ACTIVE", hasThumbnail: true,
+    currentPrice: 56_000, finalPrice: null, endsAt: "2026-12-23T12:00:00Z",
+  };
+  const sold = {
+    auctionId: "sold", title: "35mm 필름 카메라 세트", state: "SOLD", hasThumbnail: true,
+    currentPrice: 73_000, finalPrice: 73_000, endsAt: "2026-12-20T12:00:00Z",
+  };
+  let failFirst = true;
+  await page.route(api + "/api/v1/me/sales**", async route => {
+    const request = route.request();
+    if (request.method() === "OPTIONS") return route.fulfill({ status: 204, headers: cors });
+    expect(await request.headerValue("authorization")).toBe("Bearer " + accessToken);
+    if (failFirst) {
+      failFirst = false;
+      return route.fulfill({ status: 503, headers: cors, json: {} });
+    }
+    const params = new URL(request.url()).searchParams;
+    const state = params.get("state");
+    const next = params.get("cursor") === "next-sale";
+    const items = next || state === "SOLD" ? [sold] : state && state !== "ACTIVE" ? [] : [active];
+    return route.fulfill({ headers: cors, json: { items, nextCursor: next || state ? null : "next-sale" } });
+  });
+  await page.route(/\/api\/v1\/auctions\/(example|sold)\/images\/thumbnail$/, route => route.fulfill({
+    path: "e2e-fixtures/auction-camera.jpg", contentType: "image/jpeg",
+  }));
+
+  await submitNativeLogin(page);
+  await page.getByRole("link", { name: "마이페이지" }).click();
+  const menu = page.getByRole("navigation", { name: "마이페이지 메뉴" });
+  await menu.getByRole("link", { name: "내 판매" }).click();
+  await expect(page).toHaveURL(app + "/me/sales");
+  await expect(menu.getByRole("link", { name: "내 판매" })).toHaveAttribute("aria-current", "page");
+  await expect(page.getByRole("alert")).toHaveText("등록한 경매 목록을 불러오지 못했습니다.");
+  await page.getByRole("button", { name: "다시 시도" }).click();
+
+  const list = page.getByRole("list", { name: "등록한 경매" });
+  await expect(list.getByText("진행 중")).toBeVisible();
+  await expect(list.getByText("56,000원")).toBeVisible();
+  await page.getByRole("button", { name: "더 보기" }).click();
+  await expect(list.getByRole("listitem")).toHaveCount(2);
+  await expect(list.getByText("낙찰 확정", { exact: true })).toBeVisible();
+  await expect(list.getByText("확정 낙찰가")).toBeVisible();
+  await expect(list.getByText("73,000원")).toBeVisible();
+  await expect.poll(() => list.locator("img").first().evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(0);
+  await expect(page.getByRole("link", { name: "상품 등록하기" })).toHaveAttribute("href", "/listings/new");
+  await expect(list.getByRole("link", { name: sold.title + " 상세 보기" })).toHaveAttribute("href", "/auctions/sold");
+
+  const filter = page.getByRole("combobox", { name: "경매 상태" });
+  await filter.selectOption("UNSOLD");
+  await expect(page.getByText("이 상태에 해당하는 경매가 없습니다.")).toBeVisible();
+  await filter.selectOption("SOLD");
+  await expect(page).toHaveURL(app + "/me/sales?state=SOLD");
+  await expect(list.getByRole("listitem")).toHaveCount(1);
+  await expect(list.getByRole("link", { name: sold.title, exact: true })).toBeVisible();
+  for (const width of [1440, 390, 320]) {
+    await page.setViewportSize({ width, height: 900 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
   }
 });

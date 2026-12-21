@@ -2,7 +2,7 @@ package com.bidflow.runtime;
 
 import com.bidflow.application.auction.MyBidHistoryReader;
 import com.bidflow.application.auction.MyBidHistoryReader.Entry;
-import com.bidflow.application.auction.MyBidHistoryReader.Position;
+import com.bidflow.application.auction.AuctionHistoryPosition;
 import com.bidflow.application.auction.MyBidHistoryReader.State;
 import com.bidflow.application.bid.BidKind;
 import java.security.Principal;
@@ -32,10 +32,10 @@ class MyBidHistoryController {
     ResponseEntity<?> get(Principal viewer, @RequestParam(required = false) String state,
                           @RequestParam(required = false) String cursor) {
         State filter;
-        Position after;
+        AuctionHistoryPosition after;
         try {
             filter = state == null ? null : State.valueOf(state);
-            after = cursor == null ? null : decode(cursor);
+            after = cursor == null ? null : AuctionHistoryCursor.decode(cursor);
         } catch (IllegalArgumentException | DateTimeParseException invalid) {
             return ResponseEntity.badRequest().cacheControl(CacheControl.noStore()).body(new Error("INVALID_BID_HISTORY_QUERY"));
         }
@@ -43,24 +43,9 @@ class MyBidHistoryController {
         List<Entry> rows = history.find(viewer.getName(), filter, after, clock.instant(), PAGE_SIZE + 1);
         boolean hasMore = rows.size() > PAGE_SIZE;
         List<Entry> visible = hasMore ? rows.subList(0, PAGE_SIZE) : rows;
-        String nextCursor = hasMore ? encode(visible.getLast().position()) : null;
+        String nextCursor = hasMore ? AuctionHistoryCursor.encode(visible.getLast().position()) : null;
         return ResponseEntity.ok().cacheControl(CacheControl.noStore())
                 .body(new Response(visible.stream().map(Item::from).toList(), nextCursor));
-    }
-
-    private static String encode(Position position) {
-        return position.createdAt() + "~" + position.auctionId();
-    }
-
-    private static Position decode(String cursor) {
-        if (cursor.length() > 80) throw new IllegalArgumentException("Invalid history cursor");
-        String[] parts = cursor.split("~", -1);
-        if (parts.length != 2) throw new IllegalArgumentException("Invalid history cursor");
-        Position position = new Position(Instant.parse(parts[0]), UUID.fromString(parts[1]));
-        if (!encode(position).equals(cursor) || !parts[0].matches("[0-9]{4}-.*")) {
-            throw new IllegalArgumentException("Invalid history cursor");
-        }
-        return position;
     }
 
     record Response(List<Item> items, String nextCursor) {}

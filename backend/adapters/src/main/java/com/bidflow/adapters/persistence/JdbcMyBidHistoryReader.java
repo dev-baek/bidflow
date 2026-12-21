@@ -1,5 +1,6 @@
 package com.bidflow.adapters.persistence;
 
+import com.bidflow.application.auction.AuctionHistoryPosition;
 import com.bidflow.application.auction.MyBidHistoryReader;
 import com.bidflow.application.bid.BidKind;
 import java.sql.Timestamp;
@@ -16,7 +17,7 @@ public final class JdbcMyBidHistoryReader implements MyBidHistoryReader {
     }
 
     @Override
-    public List<Entry> find(String bidderId, State state, Position after, Instant now, int limit) {
+    public List<Entry> find(String bidderId, State state, AuctionHistoryPosition after, Instant now, int limit) {
         return jdbc.query("""
                 with participating as (
                     select distinct auction_id
@@ -64,7 +65,7 @@ public final class JdbcMyBidHistoryReader implements MyBidHistoryReader {
                     String status = row.getString("state");
                     if (status == null) throw new IllegalStateException("Ended auction has no final result");
                     return new Entry(
-                            new Position(row.getTimestamp("created_at").toInstant(), row.getObject("auction_id", UUID.class)),
+                            new AuctionHistoryPosition(row.getTimestamp("created_at").toInstant(), row.getObject("auction_id", UUID.class)),
                             row.getString("title"), row.getBoolean("has_thumbnail"), State.valueOf(status), BidKind.valueOf(row.getString("bid_kind")),
                             row.getLong("requested_amount"), row.getLong("current_price"),
                             row.getObject("final_price", Long.class), row.getTimestamp("ends_at").toInstant());

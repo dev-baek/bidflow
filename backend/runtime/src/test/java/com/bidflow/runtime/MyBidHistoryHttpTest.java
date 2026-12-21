@@ -10,7 +10,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.bidflow.application.auction.MyBidHistoryReader;
 import com.bidflow.application.auction.MyBidHistoryReader.Entry;
-import com.bidflow.application.auction.MyBidHistoryReader.Position;
+import com.bidflow.application.auction.AuctionHistoryPosition;
 import com.bidflow.application.auction.MyBidHistoryReader.State;
 import com.bidflow.application.bid.BidKind;
 import java.time.Clock;
@@ -65,7 +65,7 @@ class MyBidHistoryHttpTest {
     @Test
     void paginatesWithLastVisibleEntryAndUsesOnlyAuthenticatedSubject() throws Exception {
         List<Entry> rows = IntStream.range(0, 21).mapToObj(this::entry).toList();
-        Position position = rows.get(19).position();
+        AuctionHistoryPosition position = rows.get(19).position();
         String cursor = position.createdAt() + "~" + position.auctionId();
         when(history.find("bidder-a", State.LEADING, null, NOW, 21)).thenReturn(rows);
         when(history.find("bidder-a", State.LEADING, position, NOW, 21)).thenReturn(List.of(rows.getLast()));
@@ -86,7 +86,7 @@ class MyBidHistoryHttpTest {
     }
 
     private Entry entry(int index) {
-        return new Entry(new Position(NOW.minusSeconds(index), new UUID(0, index)), "카메라", true,
+        return new Entry(new AuctionHistoryPosition(NOW.minusSeconds(index), new UUID(0, index)), "카메라", true,
                 State.LEADING, BidKind.AUTO_MAX, 25_000, 18_000, null, ENDS_AT);
     }
 }
