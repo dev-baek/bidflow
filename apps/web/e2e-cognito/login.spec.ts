@@ -317,3 +317,44 @@ test("Chromium shows private bid history, refreshes the lead and filters final r
   await expect(list.getByRole("listitem")).toHaveCount(1);
   await expect(list.getByRole("link", { name: won.title })).toHaveAttribute("href", "/auctions/won");
 });
+
+test("Chromium shows marketplace activity with live-data links and responsive navigation", async ({ page }) => {
+  await fixture(page);
+  await mockNativeCognito(page, "browserTest", tokens);
+  await page.route(api + "/api/v1/me/profile", route => route.fulfill({
+    headers: cors, json: { nickname: "카메라수집가", version: 1 },
+  }));
+  await page.route(api + "/api/v1/me/bids", route => route.fulfill({
+    headers: cors, json: { items: [
+      { auctionId: "film-camera", title: "35mm 필름 카메라", state: "LEADING", currentPrice: 41_000, finalPrice: null },
+      { auctionId: "lens", title: "수동 단렌즈 50mm", state: "WON", currentPrice: 32_000, finalPrice: 32_000 },
+    ], nextCursor: null },
+  }));
+  await page.route(url => url.origin === api && url.pathname === "/api/v1/listings/search"
+    && url.searchParams.get("sort") === "ENDING_SOON", async route => {
+    expect(await route.request().headerValue("authorization")).toBeNull();
+    return route.fulfill({ headers: cors, json: { items: [
+      { ...listing, title: "클래식 필름 카메라", hasThumbnail: true, currentPrice: 56_000 },
+    ], nextCursor: null } });
+  });
+  await page.route(api + "/api/v1/auctions/example/images/thumbnail", route => route.fulfill({
+    path: "e2e-fixtures/auction-camera.jpg", contentType: "image/jpeg",
+  }));
+
+  await page.goto("/login");
+  await submitNativeLogin(page);
+  await page.getByRole("link", { name: "마이페이지" }).click();
+  const bids = page.getByRole("region", { name: "참여한 경매" });
+  const market = page.getByRole("region", { name: "마감이 가까운 경매" });
+  await expect(page.getByText("카메라수집가 님")).toBeVisible();
+  await expect(bids.getByRole("link", { name: "35mm 필름 카메라" })).toHaveAttribute("href", "/auctions/film-camera");
+  await expect(bids.getByText("41,000원")).toBeVisible();
+  await expect(bids.getByRole("link", { name: "낙찰", exact: true })).toHaveAttribute("href", "/me/bids?state=WON");
+  await expect(market.getByRole("link", { name: "클래식 필름 카메라" })).toHaveAttribute("href", "/auctions/example");
+  await expect(market.locator("img")).toHaveJSProperty("complete", true);
+  for (const width of [1440, 390, 320]) {
+    await page.setViewportSize({ width, height: 900 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    await expect(page.getByRole("navigation", { name: "마이페이지 메뉴" }).getByRole("link", { name: "내 입찰" })).toBeVisible();
+  }
+});

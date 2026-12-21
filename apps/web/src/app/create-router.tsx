@@ -32,7 +32,7 @@ export function createAppRouter(apiBaseUrl: string, wsBaseUrl: string) {
         { path: "/auctions/:auctionId", element: <AuctionDetailRoute apiBaseUrl={apiBaseUrl} wsBaseUrl={wsBaseUrl} /> },
         { element: <RequireAuthenticated />, children: [
           { path: "/me", element: <MyActivityLayout />, children: [
-            { index: true, element: <MyActivityPage /> },
+            { index: true, element: <MyActivityPage apiBaseUrl={apiBaseUrl} /> },
             { path: "bids", element: <MyBidHistoryPage apiBaseUrl={apiBaseUrl} /> },
             { path: "settings", element: <MemberAccountPage apiBaseUrl={apiBaseUrl} /> },
           ] },

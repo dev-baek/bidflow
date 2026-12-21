@@ -6,30 +6,9 @@ import { Button } from "../../shared/ui/Button";
 import { Field } from "../../shared/ui/Field";
 import { Badge, StatusMessage } from "../../shared/ui/Feedback";
 
-const states = {
-  LEADING: { label: "현재 선두", tone: "info" },
-  OUTBID: { label: "추월됨", tone: "warning" },
-  FINALIZING: { label: "마감 처리 중", tone: "warning" },
-  WON: { label: "낙찰", tone: "success" },
-  LOST: { label: "패찰", tone: "neutral" },
-  UNSOLD: { label: "유찰", tone: "neutral" },
-  CANCELLED: { label: "취소", tone: "neutral" },
-} as const;
+import { bidHistoryStates as states, type BidHistoryPage, type BidHistoryState as Filter } from "./bid-history";
 
-type Filter = keyof typeof states;
-type BidEntry = {
-  auctionId: string;
-  title: string;
-  state: Filter;
-  lastBidKind: "DIRECT" | "AUTO_MAX";
-  lastSubmittedAmount: number;
-  currentPrice: number;
-  finalPrice: number | null;
-  endsAt: string;
-};
-
-type Page = { items: BidEntry[]; nextCursor: string | null };
-type View = Page & { status: "loading" | "ready" | "error" };
+type View = BidHistoryPage & { status: "loading" | "ready" | "error" };
 const empty: View = { status: "loading", items: [], nextCursor: null };
 const deadline = new Intl.DateTimeFormat("ko-KR", {
   timeZone: "Asia/Seoul", dateStyle: "medium", timeStyle: "short", hourCycle: "h23",
@@ -81,7 +60,7 @@ function BidHistory({ filter, apiBaseUrl, access }: BidHistoryProps) {
           signal: controller.signal, headers: { Accept: "application/json" },
         });
         if (!response.ok) throw new Error("입찰 내역 조회 실패");
-        const page: Page = await response.json();
+        const page: BidHistoryPage = await response.json();
         if (controller.signal.aborted) return;
         setView(previous => ({
           status: "ready", nextCursor: page.nextCursor,
