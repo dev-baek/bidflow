@@ -35,6 +35,7 @@ const click = (name: string) => fireEvent.click(screen.getByRole("button", { nam
 
 it("validates before submitting, confirms an email on its own page, then returns to login without a session", async () => {
   const { account, native } = setup("/signup");
+  expect(screen.queryByRole("link", { name: "이미 가입한 이메일 인증하기" })).not.toBeInTheDocument();
   fill("이메일", " member@example.test ");
   fill("비밀번호", " Pass123! ");
   fill("비밀번호 확인", "mismatch");

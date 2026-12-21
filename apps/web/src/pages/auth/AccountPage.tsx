@@ -144,8 +144,6 @@ export function AccountPage({ mode }: { mode: Mode }) {
         setResetCode(false); setCode(""); setPassword(""); setConfirmation(""); setErrors({}); setError(""); setNotice("");
       }}>이메일 수정</Button>}
     </form>
-    {mode === "signup" && <Link className="ui-button ui-button--secondary ui-button--lg" to="/auth/verify-email"
-      onClick={() => remember("verify")}>이미 가입한 이메일 인증하기</Link>}
     {mode !== "reset" && <Link className="ui-button ui-button--ghost ui-button--md" to="/auth/reset-password"
       onClick={() => remember("reset")}>비밀번호 재설정</Link>}
     <Link className="ui-button ui-button--ghost ui-button--md" to="/login">로그인으로 돌아가기</Link>

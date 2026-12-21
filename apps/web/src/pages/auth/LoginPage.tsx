@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { Link, Navigate, useLocation, useNavigate } from "react-router-dom";
+import { Navigate, useLocation, useNavigate } from "react-router-dom";
 import { useAuth } from "../../features/auth/auth-context";
 import { Button } from "../../shared/ui/Button";
 import { Field } from "../../shared/ui/Field";
@@ -76,11 +76,6 @@ export function LoginPage() {
     <Button variant="ghost" disabled={disabled} onClick={() => goToAccount("/auth/reset-password", "reset")}>
       비밀번호 재설정
     </Button>
-    {!disabled && <Link className="ui-button ui-button--ghost ui-button--md" to="/auth/verify-email"
-      onClick={() => rememberAccount({ email: email.trim(), purpose: "verify",
-        resendAt: accountHint?.purpose === "verify" && accountHint.email === email.trim() ? accountHint.resendAt : 0 })}>
-      이미 가입한 이메일 인증하기
-    </Link>}
   </AuthLayout>;
 }
 

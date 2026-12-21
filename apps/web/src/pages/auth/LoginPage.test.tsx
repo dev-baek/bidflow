@@ -34,4 +34,5 @@ it("requires authentication and validates accessible login fields before submitt
   expect(screen.getByLabelText("이메일")).toHaveAttribute("aria-invalid", "true");
   expect(cognito.native.signIn).not.toHaveBeenCalled();
   expect(screen.getByRole("button", { name: "이메일 회원가입" })).toBeVisible();
+  expect(screen.queryByRole("link", { name: "이미 가입한 이메일 인증하기" })).not.toBeInTheDocument();
 });
