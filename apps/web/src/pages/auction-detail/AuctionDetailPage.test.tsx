@@ -59,7 +59,7 @@ describe("AuctionDetailPage", () => {
     expect(screen.getByText("남은 시간 1분 미만")).toBeVisible();
     act(() => vi.advanceTimersByTime(40_000));
     expect(screen.getByText("마감 시각 지남")).toBeVisible();
-    expect(screen.getByText("진행 중")).toBeVisible();
+    expect(screen.getByText("마감 처리 중")).toBeVisible();
     expect(screen.queryByRole("heading", { name: "공개 경매 결과" })).not.toBeInTheDocument();
     expect(get).toHaveBeenCalledTimes(1);
 
@@ -67,6 +67,23 @@ describe("AuctionDetailPage", () => {
     await act(async () => { fireEvent.click(screen.getByRole("button", { name: "상태 다시 확인" })); });
     expect(screen.getByText("낙찰 · 21,000원")).toBeVisible();
     expect(screen.queryByText("마감 시각 지남")).not.toBeInTheDocument();
+  });
+
+  it("reads product information and shows the server minimum bid without treating description as HTML", async () => {
+    const description = "렌즈 상태를 확인했습니다.\n<script>fixture</script>";
+    const get = vi.fn().mockResolvedValue({
+      ...detail, startingPrice: 10_000, minimumBid: 22_000, acceptedBidCount: 2,
+      product: { categoryId: "DIGITAL", conditionGrade: "GOOD", description },
+    });
+    render(<AuctionDetailPage {...baseProps} client={{ get, post: vi.fn() }} />);
+    const product = await screen.findByRole("region", { name: "상품 정보" });
+    expect(within(product).getByText("디지털·가전")).toBeVisible();
+    expect(within(product).getByText("좋음")).toBeVisible();
+    expect(within(product).getByText(description.replace("\n", " "))).toBeVisible();
+    expect(product.querySelector("script")).toBeNull();
+    expect(screen.getByText("시작가").parentElement).toHaveTextContent("10,000원");
+    expect(screen.getByText("최소 입찰가").parentElement).toHaveTextContent("22,000원");
+    expect(screen.getByText("승인 입찰 요청").parentElement).toHaveTextContent("2건");
   });
 
   it("retains the UTC deadline when the initial server clock is unavailable", async () => {

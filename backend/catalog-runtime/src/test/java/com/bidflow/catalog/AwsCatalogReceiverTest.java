@@ -54,7 +54,7 @@ class AwsCatalogReceiverTest {
             // None of these rejected requests should reach JDBC or the object signer.
             var mvc = MockMvcBuilders.standaloneSetup(new CatalogController(null, null, Optional.of(guard)),
                     new CatalogImagesController(null, Optional.of(guard))).build();
-            for (String path : List.of(IMAGES, IMAGES + "/thumbnail", IMAGES + "/" + AUCTION, STATUS)) {
+            for (String path : List.of(IMAGES, IMAGES + "/thumbnail", IMAGES + "/" + AUCTION, "/internal/v1/auctions/" + AUCTION + "/product", STATUS)) {
                 mvc.perform(get(path).header("X-Actor-Id", "seller").header("Idempotency-Key", "same-key")
                                 .header("Authorization", "Bearer fixture"))
                         .andExpect(status().isServiceUnavailable()).andExpect(header().string("Cache-Control", "no-store"));

@@ -3,6 +3,10 @@ export type AuctionDetail = Readonly<{
   title: string;
   hasThumbnail?: boolean;
   currentPrice: number;
+  startingPrice?: number;
+  minimumBid?: number | null;
+  acceptedBidCount?: number;
+  product?: { categoryId: string; conditionGrade: string | null; description: string | null } | null;
   startsAt?: string;
   endsAt: string;
   serverTime?: string;
@@ -30,7 +34,7 @@ export function scheduledOpeningAt(detail: AuctionDetail): number | undefined {
 
 export type AuctionDetailState =
   | Readonly<{ mode: "LOADING" }>
-  | Readonly<{ mode: "READY"; detail: AuctionDetail; timeAnchor?: AuctionTimeAnchor; refreshFailed?: true }>
+  | Readonly<{ mode: "READY"; detail: AuctionDetail; timeAnchor?: AuctionTimeAnchor; refreshFailed?: true; extended?: true }>
   | Readonly<{ mode: "NOT_FOUND" }>
   | Readonly<{ mode: "ERROR" }>;
 
@@ -48,6 +52,7 @@ export function auctionDetailReducer(state: AuctionDetailState, event: AuctionDe
     case "SNAPSHOT_LOADED": {
       const next = event.detail;
       let timeAnchor: AuctionTimeAnchor | undefined;
+      let extended = false;
       if (state.mode === "READY" && state.detail.auctionId === next.auctionId) {
         const current = state.detail;
         if (next.auctionVersion < current.auctionVersion) return state;
@@ -55,12 +60,13 @@ export function auctionDetailReducer(state: AuctionDetailState, event: AuctionDe
         if (next.auctionVersion === current.auctionVersion
           && (Date.parse(next.endsAt) < Date.parse(current.endsAt) || (terminal && next.status !== current.status))) return state;
         timeAnchor = state.timeAnchor;
+        extended = Boolean(state.extended || Date.parse(next.endsAt) > Date.parse(current.endsAt));
       }
       const serverTimeMs = parseServerTime(next.serverTime);
       if (serverTimeMs !== undefined && (!timeAnchor || serverTimeMs > timeAnchor.serverTimeMs)) {
         timeAnchor = { serverTimeMs, receivedAt: event.receivedAt };
       }
-      return { mode: "READY", detail: next, timeAnchor };
+      return { mode: "READY", detail: next, timeAnchor, ...(extended ? { extended: true } : {}) };
     }
     case "NOT_FOUND": return { mode: "NOT_FOUND" };
     case "LOAD_FAILED": return state.mode === "READY" ? { ...state, refreshFailed: true } : { mode: "ERROR" };

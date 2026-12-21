@@ -66,7 +66,7 @@ class PrivateAuctionOutcomeHttpTest {
         when(clock.instant()).thenReturn(Instant.parse("2030-01-01T12:36:00.123456Z"));
         when(snapshots.findByAuctionId(AUCTION_ID)).thenReturn(Optional.of(new AuctionDetailSnapshot(
                 AUCTION_ID, "카메라", false, 21_000, Instant.parse("2030-01-01T12:20:00Z"),
-                Instant.parse("2030-01-01T12:35:00Z"), "ENDED", 3, "SOLD", 21_000L)));
+                Instant.parse("2030-01-01T12:35:00Z"), "ENDED", 3, "SOLD", 21_000L, 10_000, 2, null, false)));
 
         mvc.perform(get(PRIVATE)).andExpect(status().isUnauthorized())
                 .andExpect(header().string(HttpHeaders.CACHE_CONTROL, containsString("no-store")))
@@ -76,6 +76,8 @@ class PrivateAuctionOutcomeHttpTest {
                 .andExpect(jsonPath("$.startsAt").value("2030-01-01T12:20:00Z"))
                 .andExpect(jsonPath("$.serverTime").value("2030-01-01T12:36:00.123456Z"))
                 .andExpect(jsonPath("$.outcome").value("SOLD"))
+                .andExpect(jsonPath("$.startingPrice").value(10_000))
+                .andExpect(jsonPath("$.acceptedBidCount").value(2))
                 .andExpect(jsonPath("$.thumbnailObjectKey").doesNotExist())
                 .andExpect(jsonPath("$.winnerId").doesNotExist())
                 .andExpect(jsonPath("$.privateOutcome").doesNotExist());

@@ -18,9 +18,9 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/api/v1/auctions/{auctionId}/images")
 class PublicAuctionImagesController {
     private final PublicAuctionImages images;
-    private final Optional<CatalogImagesRoute> catalog;
+    private final Optional<CatalogPublicAuctionRoute> catalog;
 
-    PublicAuctionImagesController(PublicAuctionImages images, Optional<CatalogImagesRoute> catalog) {
+    PublicAuctionImagesController(PublicAuctionImages images, Optional<CatalogPublicAuctionRoute> catalog) {
         this.images = images;
         this.catalog = catalog;
     }
@@ -45,7 +45,7 @@ class PublicAuctionImagesController {
                 .orElseGet(() -> images.thumbnail(auctionId)));
     }
 
-    @ExceptionHandler(CatalogImagesRoute.Unavailable.class)
+    @ExceptionHandler(CatalogPublicAuctionRoute.Unavailable.class)
     ResponseEntity<Void> catalogUnavailable() {
         return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).cacheControl(CacheControl.noStore()).build();
     }

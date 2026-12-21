@@ -17,6 +17,7 @@ import { Button } from "../../shared/ui/Button";
 import { StatusMessage } from "../../shared/ui/Feedback";
 import { Field } from "../../shared/ui/Field";
 import { PageLayout } from "../../shared/ui/PageLayout";
+import { conditionGrades } from "../../shared/product-condition";
 
 export type ListingCreatePageProps = Readonly<{
   now?: () => Date;
@@ -33,14 +34,6 @@ const categories = [
   ["FASHION", "패션"],
   ["HOBBY", "취미·컬렉션"],
   ["LIVING", "생활·가구"],
-] as const;
-
-const conditionGrades = [
-  ["NEW", "새 상품"],
-  ["LIKE_NEW", "거의 새 상품"],
-  ["GOOD", "좋음"],
-  ["FAIR", "보통"],
-  ["POOR", "사용감 많음"],
 ] as const;
 
 const photoStatuses = {

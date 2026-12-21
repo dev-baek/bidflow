@@ -1,6 +1,7 @@
 package com.bidflow.runtime;
 
 import com.bidflow.adapters.persistence.JdbcPublicAuctionImageReader;
+import com.bidflow.application.auction.PublicAuctionProduct;
 import com.bidflow.application.listing.CutoverProof;
 import com.fasterxml.jackson.core.JsonParser;
 import com.fasterxml.jackson.databind.DeserializationFeature;
@@ -21,7 +22,7 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 
-final class CatalogImagesRoute implements AutoCloseable {
+final class CatalogPublicAuctionRoute implements AutoCloseable {
     private static final Duration TIMEOUT = Duration.ofSeconds(2);
     private final JdbcPublicAuctionImageReader ownership;
     private final ObjectReader json;
@@ -29,19 +30,19 @@ final class CatalogImagesRoute implements AutoCloseable {
     private final HttpClient http;
     private final CatalogRegistrationRoute.Destination aws;
 
-    CatalogImagesRoute(JdbcPublicAuctionImageReader ownership, ObjectMapper mapper, int port) {
+    CatalogPublicAuctionRoute(JdbcPublicAuctionImageReader ownership, ObjectMapper mapper, int port) {
         this(ownership, mapper, localOrigin(port), null, client());
     }
 
-    CatalogImagesRoute(JdbcPublicAuctionImageReader ownership, ObjectMapper mapper, CatalogRegistrationRoute.Destination aws) {
+    CatalogPublicAuctionRoute(JdbcPublicAuctionImageReader ownership, ObjectMapper mapper, CatalogRegistrationRoute.Destination aws) {
         this(ownership, mapper, aws, client());
     }
 
-    CatalogImagesRoute(JdbcPublicAuctionImageReader ownership, ObjectMapper mapper, CatalogRegistrationRoute.Destination aws, HttpClient http) {
+    CatalogPublicAuctionRoute(JdbcPublicAuctionImageReader ownership, ObjectMapper mapper, CatalogRegistrationRoute.Destination aws, HttpClient http) {
         this(ownership, mapper, aws.origin(), aws, http);
     }
 
-    private CatalogImagesRoute(JdbcPublicAuctionImageReader ownership, ObjectMapper mapper, URI origin,
+    private CatalogPublicAuctionRoute(JdbcPublicAuctionImageReader ownership, ObjectMapper mapper, URI origin,
                                CatalogRegistrationRoute.Destination aws, HttpClient http) {
         this.ownership = ownership;
         this.http = http;
@@ -66,19 +67,34 @@ final class CatalogImagesRoute implements AutoCloseable {
     @Override public void close() { http.shutdownNow(); }
 
     Optional<List<UUID>> list(UUID auctionId) {
-        return get(auctionId, "", "imageIds").map(CatalogImagesRoute::imageIds);
+        return get(auctionId, "/images", "imageIds").map(CatalogPublicAuctionRoute::imageIds);
     }
 
     Optional<URI> read(UUID auctionId, UUID imageId) {
-        return get(auctionId, "/" + imageId, "signedUrl").map(this::signedUrl);
+        return get(auctionId, "/images/" + imageId, "signedUrl").map(this::signedUrl);
     }
 
     Optional<URI> thumbnail(UUID auctionId) {
-        return get(auctionId, "/thumbnail", "signedUrl").map(this::signedUrl);
+        return get(auctionId, "/images/thumbnail", "signedUrl").map(this::signedUrl);
+    }
+
+    Optional<PublicAuctionProduct> product(UUID auctionId) {
+        return get(auctionId, "/product", "product").map(node -> {
+            if (!node.isObject() || node.size() != 3) throw new Unavailable();
+            String category = text(node.path("categoryId"), 64);
+            String condition = text(node.path("conditionGrade"), 16);
+            String description = text(node.path("description"), 5000);
+            return new PublicAuctionProduct(category, condition, description);
+        });
+    }
+
+    private static String text(JsonNode node, int limit) {
+        if (!node.isTextual() || node.textValue().isBlank() || node.textValue().codePointCount(0, node.textValue().length()) > limit) throw new Unavailable();
+        return node.textValue();
     }
 
     private Optional<JsonNode> get(UUID auctionId, String suffix, String field) {
-        var request = HttpRequest.newBuilder(URI.create(root + auctionId + "/images" + suffix))
+        var request = HttpRequest.newBuilder(URI.create(root + auctionId + suffix))
                 .timeout(TIMEOUT).header("Accept", "application/json").GET();
         if (aws != null) request.header(CutoverProof.HEADER, aws.registrationProof().outbound());
         var pending = http.sendAsync(request.build(), info -> info.statusCode() == 200

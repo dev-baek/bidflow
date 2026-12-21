@@ -58,7 +58,8 @@ locals {
     catalog_member_withdrawal = { priority = 23, service = "catalog", method = "POST", paths = [
       "/internal/v1/member-withdrawal/freeze", "/internal/v1/member-withdrawal/thaw"
     ] }
-    search = { priority = 30, service = "search", method = "GET", paths = ["/api/v1/listings/search"] }
+    catalog_product = { priority = 24, service = "catalog", method = "GET", regex = "^/internal/v1/auctions/[0-9a-f-]{36}/product$" }
+    search          = { priority = 30, service = "search", method = "GET", paths = ["/api/v1/listings/search"] }
   }
 }
 
