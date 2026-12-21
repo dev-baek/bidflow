@@ -10,6 +10,8 @@ import { Button } from "../../shared/ui/Button";
 import { PageLayout } from "../../shared/ui/PageLayout";
 import { remainingTime } from "../../shared/auction-time";
 import { exceedsBidCeiling } from "../../shared/won-amount";
+import { WatchlistButton } from "../../features/watchlist/WatchlistButton";
+import { useWatchlistStatuses } from "../../features/watchlist/watchlist";
 import { bidReceiptSlot } from "../../features/bid-request/bid-receipt";
 
 export type AuctionDetailPageProps = Readonly<{ auctionId: string; apiBaseUrl: string; wsBaseUrl: string; client?: ApiClient; cognitoAccess?: AccessTokenSource }>;
@@ -29,6 +31,9 @@ export function AuctionDetailPage(props: AuctionDetailPageProps) {
 
 function AuctionDetailContent({ auctionId, apiBaseUrl, wsBaseUrl, client, cognitoAccess }: AuctionDetailPageProps) {
   const [state, dispatch] = useReducer(auctionDetailReducer, undefined, createAuctionDetailState);
+  const ready = state.mode === "READY";
+  const markIds = useMemo(() => ready ? [auctionId] : [], [ready, auctionId]);
+  const mark = useWatchlistStatuses(markIds);
   const [bidResult, setBidResult] = useState<BidResultMessage>();
   const [reconnecting, setReconnecting] = useState(false);
   const [openingObservation, setOpeningObservation] = useState<number>();
@@ -136,6 +141,8 @@ function AuctionDetailContent({ auctionId, apiBaseUrl, wsBaseUrl, client, cognit
           <Button variant="secondary" onClick={load}>다시 조회</Button>
         </div>}
         <div className="auction-detail__actions">
+          <WatchlistButton auctionId={auctionId} title={detail.title} saved={mark.saved?.has(auctionId)}
+            retryStatus={mark.failed ? mark.retry : undefined} showLabel />
           {beforeStart && <StatusMessage kind="empty">{opensAt === undefined ? "시작 시각을 확인한 뒤 입찰할 수 있어요."
             : `${deadlineFormat.format(opensAt)} UTC부터 입찰할 수 있어요.`}</StatusMessage>}
           {!closed && !beforeStart && exceedsBidCeiling(detail.currentPrice) &&

@@ -2,8 +2,8 @@ package com.bidflow.runtime;
 
 import com.bidflow.application.auction.AuctionHistoryPosition;
 import com.bidflow.application.auction.MySalesHistoryReader;
-import com.bidflow.application.auction.MySalesHistoryReader.Entry;
-import com.bidflow.application.auction.MySalesHistoryReader.State;
+import com.bidflow.application.auction.AuctionListingHistory;
+import com.bidflow.application.auction.AuctionListingHistory.State;
 import java.security.Principal;
 import java.time.Clock;
 import java.time.Instant;
@@ -39,9 +39,9 @@ class MySalesHistoryController {
             return ResponseEntity.badRequest().cacheControl(CacheControl.noStore()).body(new Error("INVALID_SALES_HISTORY_QUERY"));
         }
 
-        List<Entry> rows = history.find(viewer.getName(), filter, after, clock.instant(), PAGE_SIZE + 1);
+        List<AuctionListingHistory> rows = history.find(viewer.getName(), filter, after, clock.instant(), PAGE_SIZE + 1);
         boolean hasMore = rows.size() > PAGE_SIZE;
-        List<Entry> visible = hasMore ? rows.subList(0, PAGE_SIZE) : rows;
+        List<AuctionListingHistory> visible = hasMore ? rows.subList(0, PAGE_SIZE) : rows;
         String nextCursor = hasMore ? AuctionHistoryCursor.encode(visible.getLast().position()) : null;
         return ResponseEntity.ok().cacheControl(CacheControl.noStore())
                 .body(new Response(visible.stream().map(Item::from).toList(), nextCursor));
@@ -52,7 +52,7 @@ class MySalesHistoryController {
 
     record Item(UUID auctionId, String title, boolean hasThumbnail, State state,
                 long currentPrice, Long finalPrice, Instant endsAt) {
-        static Item from(Entry entry) {
+        static Item from(AuctionListingHistory entry) {
             return new Item(entry.position().auctionId(), entry.title(), entry.hasThumbnail(), entry.state(),
                     entry.currentPrice(), entry.finalPrice(), entry.endsAt());
         }

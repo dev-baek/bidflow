@@ -1,11 +1,13 @@
 package com.bidflow.runtime;
 
 import com.bidflow.adapters.persistence.JdbcAuctionDetailSnapshotReader;
+import com.bidflow.adapters.persistence.JdbcAuctionWatchlist;
 import com.bidflow.adapters.persistence.JdbcMyBidHistoryReader;
 import com.bidflow.adapters.persistence.JdbcMySalesHistoryReader;
 import com.bidflow.adapters.persistence.JdbcPrivateAuctionOutcomeReader;
 import com.bidflow.adapters.persistence.JdbcPublicAuctionImageReader;
 import com.bidflow.application.auction.AuctionDetailSnapshotReader;
+import com.bidflow.application.auction.AuctionWatchlist;
 import com.bidflow.application.auction.MyBidHistoryReader;
 import com.bidflow.application.auction.MySalesHistoryReader;
 import com.bidflow.application.auction.PrivateAuctionOutcomeReader;
@@ -46,6 +48,11 @@ class AuctionDetailConfiguration {
     @Bean
     MyBidHistoryReader myBidHistoryReader(JdbcTemplate jdbc) {
         return new JdbcMyBidHistoryReader(jdbc);
+    }
+
+    @Bean
+    AuctionWatchlist auctionWatchlist(JdbcTemplate jdbc) {
+        return new JdbcAuctionWatchlist(jdbc);
     }
 
     @Bean

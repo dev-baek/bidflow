@@ -3,8 +3,8 @@ package com.bidflow.adapters.persistence;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-import com.bidflow.application.auction.MySalesHistoryReader.Entry;
-import com.bidflow.application.auction.MySalesHistoryReader.State;
+import com.bidflow.application.auction.AuctionListingHistory;
+import com.bidflow.application.auction.AuctionListingHistory.State;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.List;
@@ -21,7 +21,7 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 
 @Tag("integration")
 @Testcontainers(disabledWithoutDocker = true)
-class JdbcMySalesHistoryReaderIntegrationTest {
+class JdbcAuctionListingHistoryIntegrationTest {
     private static final Instant NOW = Instant.parse("2030-01-01T12:00:00Z");
 
     @Container static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:17.5-alpine");
@@ -54,7 +54,7 @@ class JdbcMySalesHistoryReaderIntegrationTest {
 
         jdbc.update("update auction set ends_at=? where auction_id=?", Timestamp.from(NOW.plusSeconds(900)), auction);
         assertThat(history.find("time-seller", State.ACTIVE, null, NOW.plusSeconds(600), 20))
-                .singleElement().extracting(Entry::endsAt).isEqualTo(NOW.plusSeconds(900));
+                .singleElement().extracting(AuctionListingHistory::endsAt).isEqualTo(NOW.plusSeconds(900));
         assertThat(history.find("other-seller", null, null, NOW, 20))
                 .singleElement().satisfies(item -> assertThat(item.position().auctionId()).isNotEqualTo(auction));
         assertThat(history.find("unrelated", null, null, NOW, 20)).isEmpty();
@@ -71,7 +71,7 @@ class JdbcMySalesHistoryReaderIntegrationTest {
                 """, sold, Timestamp.from(NOW), unsold, Timestamp.from(NOW));
 
         assertThat(history.find("result-seller", State.SOLD, null, NOW, 20))
-                .singleElement().extracting(Entry::finalPrice).isEqualTo(18_000L);
+                .singleElement().extracting(AuctionListingHistory::finalPrice).isEqualTo(18_000L);
         assertThat(history.find("result-seller", State.CANCELLED, null, NOW, 20))
                 .singleElement().satisfies(item -> {
                     assertThat(item.position().auctionId()).isEqualTo(cancelled);
@@ -81,7 +81,7 @@ class JdbcMySalesHistoryReaderIntegrationTest {
         var first = history.find("result-seller", null, null, NOW, 1).getFirst();
         var next = history.find("result-seller", null, first.position(), NOW, 1).getFirst();
         var last = history.find("result-seller", null, next.position(), NOW, 1).getFirst();
-        assertThat(List.of(first, next, last)).extracting(Entry::state)
+        assertThat(List.of(first, next, last)).extracting(AuctionListingHistory::state)
                 .containsExactlyInAnyOrder(State.SOLD, State.UNSOLD, State.CANCELLED);
         assertThat(history.find("result-seller", null, last.position(), NOW, 1)).isEmpty();
     }
@@ -91,6 +91,40 @@ class JdbcMySalesHistoryReaderIntegrationTest {
         listing("incomplete-seller", "ENDED", NOW.minusSeconds(600), NOW);
         assertThatThrownBy(() -> history.find("incomplete-seller", null, null, NOW, 20))
                 .isInstanceOf(IllegalStateException.class);
+    }
+
+    @Test
+    void bookmarksAreScopedToTheAccountAndPreservedWhenAnAuctionEnds() {
+        var watchlist = new JdbcAuctionWatchlist(jdbc);
+        UUID active = listing("watch-seller", "ACTIVE", NOW.minusSeconds(30), NOW.plusSeconds(600));
+        UUID ended = listing("watch-seller", "ENDED", NOW.minusSeconds(600), NOW);
+        UUID cancelled = listing("watch-seller", "CANCELLED", NOW, NOW.plusSeconds(600));
+        jdbc.update("""
+                insert into auction_result (auction_id, outcome, winner_id, final_price, determined_at)
+                values (?, 'SOLD', 'winner', 17000, ?)
+                """, ended, Timestamp.from(NOW));
+
+        assertThat(watchlist.save("watcher-a", ended, NOW)).isTrue();
+        assertThat(watchlist.save("watcher-a", active, NOW.plusSeconds(2))).isTrue();
+        assertThat(watchlist.save("watcher-a", ended, NOW.plusSeconds(3))).isTrue();
+        assertThat(watchlist.save("watcher-a", cancelled, NOW)).isFalse();
+        assertThat(watchlist.save("watcher-a", UUID.randomUUID(), NOW)).isFalse();
+        assertThat(watchlist.save("watcher-b", active, NOW)).isTrue();
+        assertThat(watchlist.savedAmong("watcher-b", List.of(active, ended))).containsExactly(active);
+
+        var first = watchlist.find("watcher-a", null, null, NOW, 1).getFirst();
+        assertThat(first.position().auctionId()).isEqualTo(active);
+        var next = watchlist.find("watcher-a", null, first.position(), NOW, 1).getFirst();
+        assertThat(next.position().auctionId()).isEqualTo(ended);
+        assertThat(next.position().createdAt()).isEqualTo(NOW);
+        assertThat(next.state()).isEqualTo(State.SOLD);
+        assertThat(next.finalPrice()).isEqualTo(17_000L);
+        assertThat(watchlist.find("watcher-a", State.SOLD, null, NOW, 20)).containsExactly(next);
+
+        watchlist.remove("watcher-a", active);
+        watchlist.remove("watcher-a", active);
+        assertThat(watchlist.savedAmong("watcher-a", List.of(active, ended))).containsExactly(ended);
+        assertThat(watchlist.savedAmong("watcher-b", List.of(active, ended))).containsExactly(active);
     }
 
     private static UUID listing(String seller, String status, Instant startsAt, Instant endsAt) {

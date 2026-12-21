@@ -4,6 +4,7 @@
 @import "./styles/site.css";
 @import "./styles/auth.css";
 @import "./styles/member-account.css";
+@import "./styles/watchlist.css";
 @import "./styles/errors.css";
 @import "./styles/market-search.css";
 @import "./styles/auction-detail.css";
