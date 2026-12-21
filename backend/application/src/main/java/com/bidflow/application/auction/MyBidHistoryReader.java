@@ -14,6 +14,6 @@ public interface MyBidHistoryReader {
 
     record Position(Instant createdAt, UUID auctionId) {}
 
-    record Entry(Position position, String title, State state, BidKind lastBidKind, long lastSubmittedAmount,
+    record Entry(Position position, String title, boolean hasThumbnail, State state, BidKind lastBidKind, long lastSubmittedAmount,
                  long currentPrice, Long finalPrice, Instant endsAt) {}
 }

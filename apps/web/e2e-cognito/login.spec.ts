@@ -265,11 +265,11 @@ test("Chromium shows private bid history, refreshes the lead and filters final r
   let lead = "LEADING";
   let failPage = true;
   const active = {
-    auctionId: "example", title: "카메라 경매", state: lead, lastBidKind: "AUTO_MAX",
+    auctionId: "example", title: "클래식 필름 카메라", state: lead, hasThumbnail: true, lastBidKind: "AUTO_MAX",
     lastSubmittedAmount: 25_000, currentPrice: 18_000, finalPrice: null, endsAt: "2026-12-23T12:00:00Z",
   };
   const won = {
-    ...active, auctionId: "won", title: "낙찰받은 키보드", state: "WON",
+    ...active, auctionId: "won", title: "35mm 클래식 필름 카메라", state: "WON",
     lastBidKind: "DIRECT", lastSubmittedAmount: 12_000, currentPrice: 12_000, finalPrice: 12_000, endsAt: "2026-12-20T12:00:00Z",
   };
   await page.route(api + "/api/v1/me/bids**", async (route) => {
@@ -288,9 +288,13 @@ test("Chromium shows private bid history, refreshes the lead and filters final r
     return route.fulfill({ headers: cors, json: { items: [{ ...active, state: lead, currentPrice: lead === "OUTBID" ? 26_000 : active.currentPrice }], nextCursor: "next" } });
   });
 
+  await page.route(/\/api\/v1\/auctions\/(example|won)\/images\/thumbnail$/, route => route.fulfill({
+    path: "e2e-fixtures/auction-camera.jpg", contentType: "image/jpeg",
+  }));
   await submitNativeLogin(page);
   await page.getByRole("link", { name: "마이페이지" }).click();
-  await page.getByRole("navigation", { name: "마이페이지 메뉴" }).getByRole("link", { name: "내 입찰" }).click();
+  const menu = page.getByRole("navigation", { name: "마이페이지 메뉴" });
+  await menu.getByRole("link", { name: "내 입찰", exact: true }).click();
   await expect(page).toHaveURL(app + "/me/bids");
   const list = page.getByRole("list", { name: "입찰한 경매" });
   await expect(list.getByText("현재 선두")).toBeVisible();
@@ -312,10 +316,14 @@ test("Chromium shows private bid history, refreshes the lead and filters final r
   const filter = page.getByRole("combobox", { name: "경매 상태" });
   await filter.selectOption("LOST");
   await expect(page.getByText("이 상태에 해당하는 경매가 없습니다.")).toBeVisible();
-  await filter.selectOption("WON");
+  await menu.getByRole("link", { name: "낙찰 내역", exact: true }).click();
   await expect(page).toHaveURL(app + "/me/bids?state=WON");
+  await expect(page.getByRole("heading", { name: "낙찰 내역" })).toBeVisible();
+  await expect(menu.getByRole("link", { name: "낙찰 내역" })).toHaveAttribute("aria-current", "page");
   await expect(list.getByRole("listitem")).toHaveCount(1);
-  await expect(list.getByRole("link", { name: won.title })).toHaveAttribute("href", "/auctions/won");
+  await expect(list.getByRole("link", { name: won.title, exact: true })).toHaveAttribute("href", "/auctions/won");
+  await expect(list.getByRole("link", { name: won.title + " 상세 보기" })).toHaveAttribute("href", "/auctions/won");
+  await expect.poll(() => list.locator("img").evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(0);
 });
 
 test("Chromium shows marketplace activity with live-data links and responsive navigation", async ({ page }) => {

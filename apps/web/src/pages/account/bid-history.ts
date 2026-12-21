@@ -12,6 +12,7 @@ export type BidHistoryState = keyof typeof bidHistoryStates;
 export type BidEntry = {
   auctionId: string;
   title: string;
+  hasThumbnail: boolean;
   state: BidHistoryState;
   lastBidKind: "DIRECT" | "AUTO_MAX";
   lastSubmittedAmount: number;

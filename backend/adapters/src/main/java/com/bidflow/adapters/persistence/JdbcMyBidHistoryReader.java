@@ -24,6 +24,10 @@ public final class JdbcMyBidHistoryReader implements MyBidHistoryReader {
                     where bidder_id = ? and decision = 'ACCEPTED'
                 ), activity as (
                     select a.auction_id, a.created_at, p.title, a.current_price, r.final_price, a.ends_at,
+                           (p.status = 'PUBLISHED' and a.status <> 'CANCELLED'
+                            and coalesce(p.catalog_has_thumbnail, exists (
+                                select 1 from product_image i where i.product_id = p.product_id
+                            ))) as has_thumbnail,
                            case
                                when a.status = 'CANCELLED' then 'CANCELLED'
                                when a.status = 'ENDED' and r.outcome = 'UNSOLD' then 'UNSOLD'
@@ -61,7 +65,7 @@ public final class JdbcMyBidHistoryReader implements MyBidHistoryReader {
                     if (status == null) throw new IllegalStateException("Ended auction has no final result");
                     return new Entry(
                             new Position(row.getTimestamp("created_at").toInstant(), row.getObject("auction_id", UUID.class)),
-                            row.getString("title"), State.valueOf(status), BidKind.valueOf(row.getString("bid_kind")),
+                            row.getString("title"), row.getBoolean("has_thumbnail"), State.valueOf(status), BidKind.valueOf(row.getString("bid_kind")),
                             row.getLong("requested_amount"), row.getLong("current_price"),
                             row.getObject("final_price", Long.class), row.getTimestamp("ends_at").toInstant());
                 }, bidderId, bidderId, Timestamp.from(now), bidderId,

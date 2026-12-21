@@ -66,10 +66,10 @@ class MyBidHistoryController {
     record Response(List<Item> items, String nextCursor) {}
     record Error(String code) {}
 
-    record Item(UUID auctionId, String title, State state, BidKind lastBidKind, long lastSubmittedAmount,
+    record Item(UUID auctionId, String title, boolean hasThumbnail, State state, BidKind lastBidKind, long lastSubmittedAmount,
                 long currentPrice, Long finalPrice, Instant endsAt) {
         static Item from(Entry entry) {
-            return new Item(entry.position().auctionId(), entry.title(), entry.state(), entry.lastBidKind(),
+            return new Item(entry.position().auctionId(), entry.title(), entry.hasThumbnail(), entry.state(), entry.lastBidKind(),
                     entry.lastSubmittedAmount(), entry.currentPrice(), entry.finalPrice(), entry.endsAt());
         }
     }

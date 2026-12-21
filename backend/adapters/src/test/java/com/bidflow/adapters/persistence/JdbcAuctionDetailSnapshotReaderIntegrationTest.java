@@ -151,6 +151,7 @@ class JdbcAuctionDetailSnapshotReaderIntegrationTest {
         var leading = history.find("history-a", null, null, NOW.minusSeconds(1), 20);
         assertThat(leading).singleElement().satisfies(entry -> {
             assertThat(entry.position().auctionId()).isEqualTo(auctionId);
+            assertThat(entry.hasThumbnail()).isTrue();
             assertThat(entry.state()).isEqualTo(State.LEADING);
             assertThat(entry.lastBidKind()).isEqualTo(BidKind.AUTO_MAX);
             assertThat(entry.lastSubmittedAmount()).isEqualTo(27_000);
@@ -189,6 +190,8 @@ class JdbcAuctionDetailSnapshotReaderIntegrationTest {
         var history = new JdbcMyBidHistoryReader(jdbc);
         var first = history.find("paging-history", null, null, NOW, 1).getFirst();
         var second = history.find("paging-history", null, first.position(), NOW, 1).getFirst();
+        assertThat(java.util.List.of(first, second)).filteredOn(entry -> entry.state() == State.CANCELLED)
+                .singleElement().satisfies(entry -> assertThat(entry.hasThumbnail()).isFalse());
         assertThat(java.util.List.of(first, second)).extracting(Entry::state)
                 .containsExactlyInAnyOrder(State.UNSOLD, State.CANCELLED);
         assertThat(history.find("paging-history", null, second.position(), NOW, 1)).isEmpty();

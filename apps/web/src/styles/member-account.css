@@ -228,45 +228,106 @@
 
 .my-bids {
   display: grid;
-  justify-items: start;
   gap: var(--space-4);
 }
 
+.my-bids > :is(.ui-button, a),
+.my-bids__count {
+  justify-self: start;
+}
+
+.my-bids__heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  justify-content: space-between;
+  gap: var(--space-3) var(--space-6);
+}
+
+.my-bids__count {
+  color: var(--color-text-muted);
+  font-size: var(--type-label-size);
+}
+
 .my-bids__list {
-  display: grid;
-  gap: var(--space-3);
-  inline-size: 100%;
   list-style: none;
   padding: 0;
   margin: 0;
+  border-block-end: 1px solid var(--color-divider);
 }
 
-.my-bids__item-header,
-.my-bids__actions {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: var(--space-2) var(--space-4);
+.my-bids__item {
+  display: grid;
+  grid-template-columns: minmax(0, 5rem) minmax(0, 1fr);
+  align-items: start;
+  gap: var(--space-3);
+  padding-block: var(--space-4);
+  border-block-start: 1px solid var(--color-divider);
 }
 
-.my-bids__item-header,
-.my-bids__facts {
-  inline-size: 100%;
+.my-bids__item .auction-photo {
+  aspect-ratio: 1;
+  border-radius: var(--radius-control);
+}
+
+.my-bids__summary {
+  display: grid;
+  gap: var(--space-2);
+  justify-items: start;
+  min-inline-size: 0;
   overflow-wrap: anywhere;
 }
 
-.my-bids__facts {
+.my-bids__summary h3 {
+  font-size: var(--type-body-size);
+}
+
+.my-bids__price {
   display: flex;
   flex-wrap: wrap;
-  gap: var(--space-3) var(--space-6);
+  align-items: baseline;
+  gap: var(--space-1) var(--space-2);
+}
+
+.my-bids__price strong {
+  font-size: var(--type-card-size);
+}
+
+.my-bids :is(.my-bids__price span, .my-bids__facts dt) {
+  color: var(--color-text-muted);
+  font-size: var(--type-label-size);
+}
+
+.my-bids__facts,
+.my-bids__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-4);
   margin: 0;
 }
 
-.my-bids__facts dt {
-  color: var(--color-text-muted);
+.my-bids__facts dd {
+  margin: 0;
+  font-size: var(--type-label-size);
 }
 
-.my-bids__facts dd {
-  margin: var(--space-1) 0 0;
-  font-weight: var(--font-weight-semibold);
+.my-bids__detail {
+  grid-column: 2;
+  justify-self: start;
+}
+
+@media (min-width: 768px) {
+  .my-bids__count {
+    justify-self: end;
+  }
+
+  .my-bids__item {
+    grid-template-columns: minmax(0, 7rem) minmax(0, 1fr) auto;
+    gap: var(--space-4);
+  }
+
+  .my-bids__detail {
+    grid-column: 3;
+    align-self: center;
+  }
 }

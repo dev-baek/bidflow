@@ -77,7 +77,7 @@ class MyBidHistoryHttpTest {
         mvc.perform(get(PATH).header("Authorization", "Bearer token-a").param("state", "LEADING").param("cursor", cursor))
                 .andExpect(status().isOk())
                 .andExpect(content().json("""
-                        {"items":[{"auctionId":"%s","title":"카메라","state":"LEADING","lastBidKind":"AUTO_MAX",
+                        {"items":[{"auctionId":"%s","title":"카메라","hasThumbnail":true,"state":"LEADING","lastBidKind":"AUTO_MAX",
                           "lastSubmittedAmount":25000,"currentPrice":18000,"finalPrice":null,"endsAt":"%s"}],
                          "nextCursor":null}
                         """.formatted(rows.getLast().position().auctionId(), ENDS_AT), JsonCompareMode.STRICT));
@@ -86,7 +86,7 @@ class MyBidHistoryHttpTest {
     }
 
     private Entry entry(int index) {
-        return new Entry(new Position(NOW.minusSeconds(index), new UUID(0, index)), "카메라",
+        return new Entry(new Position(NOW.minusSeconds(index), new UUID(0, index)), "카메라", true,
                 State.LEADING, BidKind.AUTO_MAX, 25_000, 18_000, null, ENDS_AT);
     }
 }

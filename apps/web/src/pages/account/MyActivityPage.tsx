@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Link, NavLink, Outlet } from "react-router-dom";
+import { Link, NavLink, Outlet, useMatch, useSearchParams } from "react-router-dom";
 import { useAuth } from "../../features/auth/auth-context";
 import type { SearchItem } from "../../features/listing-search/search-state";
 import { joinApiUrl, protectApiRequest, type AccessTokenSource } from "../../shared/api/api-client";
@@ -10,13 +10,17 @@ import { bidHistoryStates, type BidHistoryPage } from "./bid-history";
 const browsePath = "/listings?status=ACTIVE&sort=ENDING_SOON";
 
 export function MyActivityLayout() {
+  const bids = useMatch("/me/bids");
+  const [params] = useSearchParams();
+  const won = Boolean(bids && params.get("state") === "WON");
   return <main className="member-shell">
     <div className="ui-page member-page">
       <h1>마이페이지</h1>
       <div className="member-workspace">
         <nav className="member-page__nav" aria-label="마이페이지 메뉴">
           <NavLink to="/me" end>경매 활동</NavLink>
-          <NavLink to="/me/bids">내 입찰</NavLink>
+          <Link to="/me/bids" aria-current={bids && !won ? "page" : undefined}>내 입찰</Link>
+          <Link to="/me/bids?state=WON" aria-current={won ? "page" : undefined}>낙찰 내역</Link>
           <NavLink to="/me/settings">계정 설정</NavLink>
         </nav>
         <div className="member-workspace__content"><Outlet /></div>
