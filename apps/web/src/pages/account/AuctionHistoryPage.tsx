@@ -20,7 +20,9 @@ export type AuctionHistoryItem = {
 type Page<Item> = { items: Item[]; nextCursor: string | null };
 type View<Item> = Page<Item> & { status: "loading" | "ready" | "error" };
 const empty: View<never> = { status: "loading", items: [], nextCursor: null };
-type Statuses = Readonly<Record<string, { label: string; tone: FeedbackTone }>>;
+type HistoryStatus = Readonly<{ label: string; tone: FeedbackTone }>;
+type Statuses = Readonly<Record<string, HistoryStatus>>;
+const unknownStatus: HistoryStatus = { label: "상태 확인 불가", tone: "neutral" };
 
 type HistoryProps<Item> = Readonly<{
   apiBaseUrl: string;
@@ -107,12 +109,12 @@ function HistoryList<Item extends AuctionHistoryItem>({
       <p className="auction-history__count">표시 중 {view.items.length}건</p>
       <ul className="auction-history__list" aria-label={label}>
         {view.items.map(item => <AuctionHistoryRow key={item.auctionId} item={item} apiBaseUrl={apiBaseUrl}
-          status={statuses[item.state]} privateAmount={privateAmount?.(item)} />)}
+          status={Object.hasOwn(statuses, item.state) ? statuses[item.state] ?? unknownStatus : unknownStatus} privateAmount={privateAmount?.(item)} />)}
       </ul>
     </>}
-    {view.status === "loading" && <StatusMessage kind="loading">{label} 목록을 불러오는 중입니다.</StatusMessage>}
+    {view.status === "loading" && <StatusMessage kind="loading">{`${label} 목록을 불러오는 중입니다.`}</StatusMessage>}
     {view.status === "error" && <>
-      <StatusMessage kind="error">{label} 목록을 불러오지 못했습니다.</StatusMessage>
+      <StatusMessage kind="error">{`${label} 목록을 불러오지 못했습니다.`}</StatusMessage>
       <Button variant="secondary" onClick={() => setQuery({ cursor: query.cursor })}>다시 시도</Button>
     </>}
     {view.status === "ready" && <>
@@ -131,7 +133,7 @@ function HistoryList<Item extends AuctionHistoryItem>({
 function AuctionHistoryRow({ item, apiBaseUrl, status, privateAmount }: Readonly<{
   item: AuctionHistoryItem;
   apiBaseUrl: string;
-  status: Statuses[string];
+  status: HistoryStatus;
   privateAmount?: { label: string; amount: number };
 }>) {
   const path = "/auctions/" + encodeURIComponent(item.auctionId);
