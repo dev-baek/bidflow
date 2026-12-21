@@ -41,11 +41,12 @@ run "internal_edge_forwards_only_the_expected_hosts_methods_and_paths" {
     error_message = "The internal ALB must accept TLS in private subnets and deny unmatched routes."
   }
   assert {
-    condition = toset(keys(aws_lb_listener_rule.route)) == toset(["retirement", "catalog_write", "catalog_receipt", "catalog_images", "catalog_member_withdrawal", "search"]) && alltrue([
+    condition = toset(keys(aws_lb_listener_rule.route)) == toset(["retirement", "catalog_write", "catalog_receipt", "catalog_images", "catalog_member_withdrawal", "catalog_product", "search"]) && alltrue([
       for name, spec in {
         retirement                = ["auction", "GET", "/internal/v1/listing-cutover/retirement"]
         catalog_write             = ["catalog", "POST", "/api/v1/uploads/presign", "/api/v1/listings"]
         catalog_receipt           = ["catalog", "GET", "/api/v1/me/listing-registration"]
+        catalog_product           = ["catalog", "GET", "^/internal/v1/auctions/[0-9a-f-]{36}/product$"]
         catalog_images            = ["catalog", "GET", "^/internal/v1/auctions/[0-9a-f-]{36}/images(/(thumbnail|[0-9a-f-]{36}))?$"]
         catalog_member_withdrawal = ["catalog", "POST", "/internal/v1/member-withdrawal/freeze", "/internal/v1/member-withdrawal/thaw"]
         search                    = ["search", "GET", "/api/v1/listings/search"]

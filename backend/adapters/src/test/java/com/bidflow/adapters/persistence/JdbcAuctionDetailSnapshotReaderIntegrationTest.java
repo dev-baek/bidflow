@@ -48,6 +48,11 @@ class JdbcAuctionDetailSnapshotReaderIntegrationTest {
         assertThat(snapshot.title()).isEqualTo("테스트 카메라");
         assertThat(snapshot.hasThumbnail()).isTrue();
         assertThat(snapshot.currentPrice()).isEqualTo(21_000);
+        assertThat(snapshot.startingPrice()).isEqualTo(10_000);
+        assertThat(snapshot.acceptedBidCount()).isZero();
+        assertThat(snapshot.product().categoryId()).isEqualTo("DIGITAL");
+        assertThat(snapshot.product().conditionGrade()).isEqualTo("GOOD");
+        assertThat(snapshot.product().description()).isEqualTo("테스트를 위한 충분한 설명입니다.");
         assertThat(snapshot.startsAt()).isEqualTo(NOW.minusSeconds(600));
         assertThat(snapshot.status()).isEqualTo("ENDED");
         assertThat(snapshot.outcome()).isEqualTo("SOLD");
@@ -122,6 +127,7 @@ class JdbcAuctionDetailSnapshotReaderIntegrationTest {
         recordBid(auctionId, "secret-winner", true);
         recordBid(auctionId, "runner-up", true);
         recordBid(auctionId, "rejected-only", false);
+        assertThat(reader.findByAuctionId(auctionId).orElseThrow().acceptedBidCount()).isEqualTo(2);
         recordBid(fixture(), "other-auction-bidder", true);
 
         var outcomes = new JdbcPrivateAuctionOutcomeReader(jdbc);

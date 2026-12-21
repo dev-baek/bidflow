@@ -192,11 +192,11 @@ class SearchRouteTest {
         var snapshots = mock(AuctionDetailSnapshotReader.class);
         var bids = mock(BidRequestIdempotencyService.class);
         when(snapshots.findByAuctionId(auctionId)).thenReturn(Optional.of(new AuctionDetailSnapshot(auctionId,
-                "Camera", false, 100, Instant.parse("2029-12-31T23:30:00Z"), Instant.parse("2030-01-01T00:00:00Z"), "ACTIVE", 1, null, null)));
+                "Camera", false, 100, Instant.parse("2029-12-31T23:30:00Z"), Instant.parse("2030-01-01T00:00:00Z"), "ACTIVE", 1, null, null, 100, 0, null, false)));
         when(bids.receive(eq("bidder"), eq("bid-1"), anyString(), any())).thenReturn(bidId);
         var route = new SearchRoute("legacy", 8081, managed("https://search.internal.example"), client);
         var mvc = MockMvcBuilders.standaloneSetup(new SearchRoute.ManagedSearchEndpoint(),
-                        new AuctionDetailController(snapshots, Clock.systemUTC()), new BidRequestController(bids))
+                        new AuctionDetailController(snapshots, Clock.systemUTC(), Optional.empty()), new BidRequestController(bids))
                 .addInterceptors(route).build();
         mvc.perform(get(URI.create(PATH + "?q=camera%2Blens")).header("Authorization", "Bearer test")
                         .header("X-Search-Target", "https://not-used.example").cookie(new Cookie("session", "fake")))

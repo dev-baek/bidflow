@@ -99,11 +99,22 @@ class PublicAuctionImagesControllerTest {
                 if (status == 200) exchange.getResponseBody().write(bytes);
             }
         });
+        server.createContext("/internal/v1/auctions/" + auctionId + "/product", exchange -> {
+            byte[] bytes = """
+                    {"product":{"categoryId":"DIGITAL","conditionGrade":"GOOD","description":"렌즈에 사용감이 있습니다."}}
+                    """.getBytes(StandardCharsets.UTF_8);
+            try (exchange) {
+                exchange.sendResponseHeaders(200, bytes.length);
+                exchange.getResponseBody().write(bytes);
+            }
+        });
         server.start();
-        var route = new CatalogImagesRoute(ownership, new ObjectMapper(), server.getAddress().getPort());
+        var route = new CatalogPublicAuctionRoute(ownership, new ObjectMapper(), server.getAddress().getPort());
         var mvc = MockMvcBuilders.standaloneSetup(
                 new PublicAuctionImagesController(new PublicAuctionImages(reader, storage), Optional.of(route))).build();
         try {
+            assertThat(route.product(auctionId)).contains(
+                    new com.bidflow.application.auction.PublicAuctionProduct("DIGITAL", "GOOD", "렌즈에 사용감이 있습니다."));
             mvc.perform(get(path)).andExpect(status().isNotFound());
             when(ownership.isPublicCatalogAuction(auctionId)).thenReturn(true);
             mvc.perform(get(path + "?ignore=1").header("Authorization", "not-forwarded")).andExpect(status().isOk())
@@ -154,7 +165,7 @@ class PublicAuctionImagesControllerTest {
         String signedUrl = "https://" + bucketHost + object + "?signed=fixture";
         var destination = new CatalogRegistrationRoute.Destination(URI.create(origin), new CutoverProof(proof),
                 new CutoverProof("cd".repeat(32)), bucketHost, false);
-        try (var route = new CatalogImagesRoute(ownership, new ObjectMapper(), destination, client)) {
+        try (var route = new CatalogPublicAuctionRoute(ownership, new ObjectMapper(), destination, client)) {
             var mvc = MockMvcBuilders.standaloneSetup(
                     new PublicAuctionImagesController(new PublicAuctionImages(reader, storage), Optional.of(route))).build();
             mvc.perform(get(path + "/thumbnail")).andExpect(status().isNotFound());

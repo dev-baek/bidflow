@@ -234,3 +234,45 @@
     flex-basis: var(--space-16);
   }
 }
+
+
+.auction-detail__product {
+  display: grid;
+  align-content: start;
+  gap: var(--space-4);
+  min-inline-size: 0;
+}
+
+.auction-product-info {
+  padding: var(--space-4);
+  border: 1px solid var(--color-divider);
+  border-radius: var(--radius-card);
+  overflow-wrap: anywhere;
+}
+
+.auction-product-info h2,
+.auction-product-info dd {
+  margin: 0;
+}
+
+.auction-product-info dl {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3) var(--space-6);
+  margin: var(--space-3) 0;
+}
+
+.auction-product-info dt,
+.auction-detail__bid-rule {
+  color: var(--color-text-muted);
+  font-size: var(--type-label-size);
+}
+
+.auction-product-info p {
+  margin: var(--space-3) 0 0;
+  white-space: pre-wrap;
+}
+
+.auction-detail__bid-rule {
+  margin: 0;
+}

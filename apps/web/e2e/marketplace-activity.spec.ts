@@ -107,10 +107,18 @@ test("two accounts publish, bookmark, bid, and see only their own closing activi
     await bidding.getByRole("link", { name: title, exact: true }).click();
     await expect(bidding.getByRole("button", { name: title + " 관심 경매 해제" })).toHaveAttribute("aria-pressed", "true");
 
+    const product = bidding.getByRole("region", { name: "상품 정보" });
+    await expect(product.getByText("디지털·가전")).toBeVisible();
+    await expect(product.getByText("좋음")).toBeVisible();
+    await expect(product.getByText("두 계정에서 출품과 낙찰을 확인하기 위한 테스트용 필름 카메라입니다.")).toBeVisible();
+    await expect(bidding.getByText("최소 입찰가", { exact: true }).locator("..")).toHaveText(/11,000원/);
+    await expect(bidding.getByText("승인 입찰 요청", { exact: true }).locator("..")).toHaveText(/0건/);
     await bidding.getByLabel("입찰 금액", { exact: true }).fill("12000");
     await bidding.getByRole("button", { name: "입찰 내용 확인" }).click();
     await bidding.getByRole("button", { name: "입찰 요청", exact: true }).click();
     await expect(bidding.getByText("입찰이 승인되었습니다. 이 요청 처리 당시 최고 입찰자였습니다.")).toBeVisible({ timeout: 15_000 });
+    await expect(bidding.getByText("승인 입찰 요청", { exact: true }).locator("..")).toHaveText(/1건/);
+    await expect(bidding.getByText("최소 입찰가", { exact: true }).locator("..")).toHaveText(/13,000원/);
     await setClock(request, seller, "2030-01-01T12:30:00Z");
     await expect(bidding.getByText("낙찰 · 12,000원", { exact: true })).toBeVisible({ timeout: 15_000 });
     await expect(bidding.getByText("내가 낙찰받았습니다.")).toBeVisible({ timeout: 15_000 });
