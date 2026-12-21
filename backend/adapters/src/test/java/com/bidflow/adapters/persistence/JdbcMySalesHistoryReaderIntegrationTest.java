@@ -1,0 +1,114 @@
+package com.bidflow.adapters.persistence;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import com.bidflow.application.auction.MySalesHistoryReader.Entry;
+import com.bidflow.application.auction.MySalesHistoryReader.State;
+import java.sql.Timestamp;
+import java.time.Instant;
+import java.util.List;
+import java.util.UUID;
+import org.flywaydb.core.Flyway;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.DriverManagerDataSource;
+import org.testcontainers.containers.PostgreSQLContainer;
+import org.testcontainers.junit.jupiter.Container;
+import org.testcontainers.junit.jupiter.Testcontainers;
+
+@Tag("integration")
+@Testcontainers(disabledWithoutDocker = true)
+class JdbcMySalesHistoryReaderIntegrationTest {
+    private static final Instant NOW = Instant.parse("2030-01-01T12:00:00Z");
+
+    @Container static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:17.5-alpine");
+    private static JdbcTemplate jdbc;
+    private static JdbcMySalesHistoryReader history;
+
+    @BeforeAll
+    static void setup() {
+        var source = new DriverManagerDataSource(POSTGRES.getJdbcUrl(), POSTGRES.getUsername(), POSTGRES.getPassword());
+        Flyway.configure().dataSource(source).load().migrate();
+        jdbc = new JdbcTemplate(source);
+        history = new JdbcMySalesHistoryReader(jdbc);
+    }
+
+    @Test
+    void usesServerTimeAndOnlyReturnsTheOwnersAuctions() {
+        UUID auction = listing("time-seller", "SCHEDULED", NOW, NOW.plusSeconds(600));
+        listing("other-seller", "ACTIVE", NOW.minusSeconds(5), NOW.plusSeconds(600));
+
+        assertThat(history.find("time-seller", State.SCHEDULED, null, NOW.minusMillis(1), 20))
+                .singleElement().satisfies(item -> {
+                    assertThat(item.position().auctionId()).isEqualTo(auction);
+                    assertThat(item.hasThumbnail()).isTrue();
+                    assertThat(item.currentPrice()).isEqualTo(17_000);
+                    assertThat(item.finalPrice()).isNull();
+                });
+        assertThat(history.find("time-seller", State.ACTIVE, null, NOW, 20)).hasSize(1);
+        assertThat(history.find("time-seller", State.FINALIZING, null, NOW.plusSeconds(600), 20)).hasSize(1);
+        assertThat(history.find("time-seller", State.SOLD, null, NOW.plusSeconds(600), 20)).isEmpty();
+
+        jdbc.update("update auction set ends_at=? where auction_id=?", Timestamp.from(NOW.plusSeconds(900)), auction);
+        assertThat(history.find("time-seller", State.ACTIVE, null, NOW.plusSeconds(600), 20))
+                .singleElement().extracting(Entry::endsAt).isEqualTo(NOW.plusSeconds(900));
+        assertThat(history.find("other-seller", null, null, NOW, 20))
+                .singleElement().satisfies(item -> assertThat(item.position().auctionId()).isNotEqualTo(auction));
+        assertThat(history.find("unrelated", null, null, NOW, 20)).isEmpty();
+    }
+
+    @Test
+    void distinguishesFinalOutcomesAndPaginatesAcrossEqualCreationTimes() {
+        UUID sold = listing("result-seller", "ENDED", NOW.minusSeconds(600), NOW);
+        UUID unsold = listing("result-seller", "ENDED", NOW.minusSeconds(600), NOW);
+        UUID cancelled = listing("result-seller", "CANCELLED", NOW, NOW.plusSeconds(600));
+        jdbc.update("""
+                insert into auction_result (auction_id, outcome, winner_id, final_price, determined_at)
+                values (?, 'SOLD', 'buyer', 18000, ?), (?, 'UNSOLD', null, null, ?)
+                """, sold, Timestamp.from(NOW), unsold, Timestamp.from(NOW));
+
+        assertThat(history.find("result-seller", State.SOLD, null, NOW, 20))
+                .singleElement().extracting(Entry::finalPrice).isEqualTo(18_000L);
+        assertThat(history.find("result-seller", State.CANCELLED, null, NOW, 20))
+                .singleElement().satisfies(item -> {
+                    assertThat(item.position().auctionId()).isEqualTo(cancelled);
+                    assertThat(item.hasThumbnail()).isFalse();
+                });
+
+        var first = history.find("result-seller", null, null, NOW, 1).getFirst();
+        var next = history.find("result-seller", null, first.position(), NOW, 1).getFirst();
+        var last = history.find("result-seller", null, next.position(), NOW, 1).getFirst();
+        assertThat(List.of(first, next, last)).extracting(Entry::state)
+                .containsExactlyInAnyOrder(State.SOLD, State.UNSOLD, State.CANCELLED);
+        assertThat(history.find("result-seller", null, last.position(), NOW, 1)).isEmpty();
+    }
+
+    @Test
+    void rejectsEndedAuctionWithoutAResult() {
+        listing("incomplete-seller", "ENDED", NOW.minusSeconds(600), NOW);
+        assertThatThrownBy(() -> history.find("incomplete-seller", null, null, NOW, 20))
+                .isInstanceOf(IllegalStateException.class);
+    }
+
+    private static UUID listing(String seller, String status, Instant startsAt, Instant endsAt) {
+        UUID product = UUID.randomUUID();
+        UUID auction = UUID.randomUUID();
+        jdbc.update("""
+                insert into product (product_id,seller_id,title,description,category_id,condition_grade,status,version,created_at,updated_at)
+                values (?,?,'필름 카메라','테스트를 위한 충분한 설명입니다.','DIGITAL','GOOD','PUBLISHED',1,?,?)
+                """, product, seller, Timestamp.from(NOW), Timestamp.from(NOW));
+        jdbc.update("""
+                insert into product_image (image_id,product_id,object_key,display_order,created_at)
+                values (?,?,'products/camera.jpg',0,?)
+                """, UUID.randomUUID(), product, Timestamp.from(NOW));
+        jdbc.update("""
+                insert into auction (auction_id,product_id,seller_id,status,starting_price,current_price,starts_at,ends_at,created_at,updated_at)
+                values (?,?,?,?,10000,17000,?,?,?,?)
+                """, auction, product, seller, status, Timestamp.from(startsAt), Timestamp.from(endsAt),
+                Timestamp.from(NOW), Timestamp.from(NOW));
+        return auction;
+    }
+}
