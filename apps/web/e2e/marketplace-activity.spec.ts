@@ -1,0 +1,155 @@
+import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
+import { randomUUID } from "node:crypto";
+import { auctionPhoto } from "../e2e-fixtures/auction-photo";
+import { mockNativeCognito, nativeTokens, submitNativeLogin } from "../e2e-fixtures/native-cognito";
+
+const web = "http://localhost:15700";
+const api = "https://localhost:18443";
+const runtime = "http://127.0.0.1:18085";
+const oidc = "http://127.0.0.1:18204";
+const clientId = "browserTest";
+type TestAccount = { subject: string; token: string };
+
+test.skip(process.env.BIDFLOW_ACTIVITY_E2E !== "1", "Requires the isolated local activity fixture.");
+
+async function login(page: Page, account: TestAccount) {
+  const tokens = nativeTokens(clientId, account.subject);
+  await mockNativeCognito(page, clientId, tokens);
+  // The browser SDK expects a Cognito issuer. The local Spring runtime validates a separate
+  // fixture-signed token for the same subject against its loopback-only issuer.
+  await page.route(api + "/**", async route => {
+    const headers = await route.request().allHeaders();
+    if (headers.authorization === "Bearer " + tokens.AccessToken) headers.authorization = "Bearer " + account.token;
+    await route.continue({ headers });
+  });
+  await page.routeWebSocket("wss://localhost:18443/ws", browser => {
+    const spring = browser.connectToServer();
+    browser.onMessage(message => spring.send(typeof message === "string"
+      ? message.replace("Authorization:Bearer " + tokens.AccessToken, "Authorization:Bearer " + account.token)
+      : message));
+  });
+  await page.goto("/login");
+  await submitNativeLogin(page);
+  await expect(page).toHaveURL(web + "/");
+}
+
+async function registerProfile(page: Page, nickname: string) {
+  await page.getByRole("link", { name: "마이페이지" }).click();
+  await section(page, "계정 설정");
+  await page.getByRole("textbox", { name: "닉네임" }).fill(nickname);
+  await page.getByRole("button", { name: "프로필 등록" }).click();
+  await expect(page.getByText("프로필을 저장했습니다.")).toBeVisible();
+}
+
+async function section(page: Page, name: string) {
+  await page.getByRole("navigation", { name: "마이페이지 메뉴" }).getByRole("link", { name, exact: true }).click();
+}
+
+async function setClock(request: APIRequestContext, account: TestAccount, instant: string) {
+  const response = await request.post(runtime + "/api/internal/e2e/clock", {
+    headers: { Authorization: "Bearer " + account.token }, data: { instant },
+  });
+  expect(response.status()).toBe(204);
+}
+
+async function registerAuction(page: Page, title: string) {
+  await page.getByRole("link", { name: "상품 등록", exact: true }).click();
+  await page.getByLabel("상품 제목").fill(title);
+  await page.getByLabel("상품 설명").fill("두 계정에서 출품과 낙찰을 확인하기 위한 테스트용 필름 카메라입니다.");
+  await page.getByLabel("카테고리").selectOption("DIGITAL");
+  await page.getByLabel("상품 상태").selectOption("GOOD");
+  await page.getByLabel("시작가 (원)").fill("10000");
+  await page.getByLabel("시작 시각 (UTC)").fill("2030-01-01T12:10");
+  await page.getByLabel("마감 시각 (UTC)").fill("2030-01-01T12:30");
+  await page.getByLabel("사진 추가").setInputFiles(auctionPhoto);
+  await expect(page.getByText("업로드 완료")).toBeVisible({ timeout: 15_000 });
+  await page.getByRole("button", { name: "상품 등록", exact: true }).click();
+  const link = page.getByRole("link", { name: "경매 상세 보기" });
+  await expect(link).toHaveAttribute("href", /^\/auctions\/[a-f0-9-]{36}$/, { timeout: 15_000 });
+  return (await link.getAttribute("href"))!.split("/").at(-1)!;
+}
+
+test("two accounts publish, bookmark, bid, and see only their own closing activity", async ({ browser, request }) => {
+  const accounts = await request.get(oidc + "/accounts");
+  await expect(accounts).toBeOK();
+  const [seller, buyer]: [TestAccount, TestAccount] = await accounts.json();
+  expect(seller.subject).not.toBe(buyer.subject);
+  const sellerContext = await browser.newContext({ ignoreHTTPSErrors: true });
+  const buyerContext = await browser.newContext({ ignoreHTTPSErrors: true, viewport: { width: 390, height: 844 } });
+  try {
+    const selling = await sellerContext.newPage();
+    const bidding = await buyerContext.newPage();
+    await setClock(request, seller, "2030-01-01T12:00:00Z");
+    await Promise.all([login(selling, seller), login(bidding, buyer)]);
+    await Promise.all([registerProfile(selling, "통합검증 판매자"), registerProfile(bidding, "통합검증 구매자")]);
+    await section(bidding, "내 입찰");
+    await expect(bidding.getByText("아직 승인된 입찰이 없습니다.")).toBeVisible();
+    await section(bidding, "관심 경매");
+    await expect(bidding.getByText("아직 저장한 경매가 없습니다.")).toBeVisible();
+
+    const title = "통합검증 필름 카메라 " + randomUUID().slice(0, 8);
+    const auctionId = await registerAuction(selling, title);
+    await setClock(request, seller, "2030-01-01T12:10:00Z");
+    const search = new URLSearchParams({ q: title, sort: "RELEVANCE" });
+    await expect.poll(async () => {
+      const response = await request.get(runtime + "/api/v1/listings/search?" + search);
+      return response.ok() && (await response.json()).items.some((item: { auctionId: string }) => item.auctionId === auctionId);
+    }, { timeout: 15_000 }).toBe(true);
+
+    await bidding.getByRole("navigation", { name: "주 메뉴" }).getByRole("link", { name: "경매" }).click();
+    await bidding.getByRole("searchbox", { name: "검색어", exact: true }).fill(title);
+    await bidding.getByRole("button", { name: "검색", exact: true }).click();
+    const save = bidding.getByRole("button", { name: title + " 관심 경매 저장" });
+    await expect(save).toBeEnabled();
+    await save.focus();
+    await bidding.keyboard.press("Space");
+    await expect(bidding.getByRole("button", { name: title + " 관심 경매 해제" })).toHaveAttribute("aria-pressed", "true");
+    await bidding.getByRole("link", { name: title, exact: true }).click();
+    await expect(bidding.getByRole("button", { name: title + " 관심 경매 해제" })).toHaveAttribute("aria-pressed", "true");
+
+    await bidding.getByLabel("입찰 금액", { exact: true }).fill("12000");
+    await bidding.getByRole("button", { name: "입찰 내용 확인" }).click();
+    await bidding.getByRole("button", { name: "입찰 요청", exact: true }).click();
+    await expect(bidding.getByText("입찰이 승인되었습니다. 이 요청 처리 당시 최고 입찰자였습니다.")).toBeVisible({ timeout: 15_000 });
+    await setClock(request, seller, "2030-01-01T12:30:00Z");
+    await expect(bidding.getByText("낙찰 · 12,000원", { exact: true })).toBeVisible({ timeout: 15_000 });
+    await expect(bidding.getByText("내가 낙찰받았습니다.")).toBeVisible({ timeout: 15_000 });
+
+    await bidding.getByRole("link", { name: "마이페이지" }).click();
+    await section(bidding, "낙찰 내역");
+    const bid = bidding.getByRole("list", { name: "입찰한 경매" }).getByRole("listitem").filter({ hasText: title });
+    await expect(bid.getByText("확정 낙찰가")).toBeVisible();
+    await expect(bid.getByText("12,000원", { exact: true }).first()).toBeVisible();
+    await section(bidding, "내 판매");
+    await expect(bidding.getByText("아직 등록한 경매가 없습니다.")).toBeVisible();
+    await section(bidding, "관심 경매");
+    await bidding.getByRole("combobox", { name: "경매 상태" }).selectOption("SOLD");
+    const bookmark = bidding.getByRole("list", { name: "저장한 경매" }).getByRole("listitem").filter({ hasText: title });
+    await expect(bookmark.getByText("낙찰 확정", { exact: true })).toBeVisible();
+    await expect(bookmark.getByText("12,000원", { exact: true })).toBeVisible();
+    expect(await bidding.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+
+    await selling.getByRole("link", { name: "마이페이지" }).click();
+    await section(selling, "내 입찰");
+    await expect(selling.getByText("아직 승인된 입찰이 없습니다.")).toBeVisible();
+    await section(selling, "관심 경매");
+    await expect(selling.getByText("아직 저장한 경매가 없습니다.")).toBeVisible();
+
+    await selling.route(api + "/api/v1/me/sales", route => route.fulfill({
+      status: 503, headers: { "access-control-allow-origin": web }, json: {},
+    }), { times: 1 });
+    await section(selling, "내 판매");
+    await expect(selling.getByRole("alert")).toHaveText("등록한 경매 목록을 불러오지 못했습니다.");
+    await selling.getByRole("button", { name: "다시 시도" }).click();
+    await expect(selling.getByRole("list", { name: "등록한 경매" }).getByRole("link", { name: title, exact: true })).toBeVisible();
+    await selling.getByRole("combobox", { name: "경매 상태" }).selectOption("SOLD");
+    const sale = selling.getByRole("list", { name: "등록한 경매" }).getByRole("listitem").filter({ hasText: title });
+    await expect(sale.getByText("낙찰 확정", { exact: true })).toBeVisible();
+    await expect(sale.getByText("12,000원", { exact: true })).toBeVisible();
+    await sale.getByRole("link", { name: title + " 상세 보기" }).click();
+    await expect(selling.getByText("낙찰 · 12,000원", { exact: true })).toBeVisible();
+    await expect(selling.getByText("승인된 입찰 내역이 없습니다.")).toBeVisible();
+  } finally {
+    await Promise.all([sellerContext.close(), buyerContext.close()]);
+  }
+});
