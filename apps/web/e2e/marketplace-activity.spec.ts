@@ -171,6 +171,16 @@ test("two accounts publish, bookmark, bid, and see only their own closing activi
     expect((await request.get(trade, { headers: auth(visitor) })).status()).toBe(404);
     expect((await request.patch(trade + "/confirmation", { headers: auth(visitor) })).status()).toBe(404);
 
+    const received = async (account: TestAccount) => {
+      const response = await request.get(runtime + "/api/v1/me/notifications", { headers: auth(account) });
+      await expect(response).toBeOK();
+      const { items } = await response.json();
+      return items.filter((item: { auctionId: string; kind: string }) => item.auctionId === auctionId && item.kind === "TRADE_COMPLETED");
+    };
+    const history = runtime + "/api/v1/me/trades";
+    expect((await request.get(history)).status()).toBe(401);
+    expect(await (await request.get(history, { headers: auth(visitor) })).json()).toEqual({ items: [], nextCursor: null });
+
     const capture = async (page: Page, name: string) => {
       await page.setViewportSize({ width: 1360, height: 900 });
       await page.screenshot({ path: testInfo.outputPath(name + "-desktop.png"), fullPage: true });
@@ -189,12 +199,23 @@ test("two accounts publish, bookmark, bid, and see only their own closing activi
     await selling.getByRole("button", { name: "거래 확인하기" }).click();
     await selling.getByRole("button", { name: "내 확인 제출" }).click();
     await expect(selling.getByText("상대 확인 대기")).toBeVisible();
-    await capture(selling, "616-awaiting");
+
 
     const waiting = await (await request.get(trade, { headers: auth(seller) })).json();
     expect(waiting).toMatchObject({ status: "AWAITING_OTHER", buyerConfirmedAt: null, completedAt: null, finalPrice: 12000 });
     const retry = await request.patch(trade + "/confirmation", { headers: auth(seller) });
     expect(await retry.json()).toMatchObject({ sellerConfirmedAt: waiting.sellerConfirmedAt, completedAt: null });
+    expect(await received(seller)).toEqual([]);
+    expect(await received(buyer)).toEqual([]);
+
+    await selling.getByRole("link", { name: "거래 내역으로 돌아가기" }).click();
+    await selling.getByLabel("거래 유형").selectOption("SELLER");
+    await selling.getByLabel("거래 상태").selectOption("PENDING");
+    const sellingTrade = selling.getByRole("list", { name: "거래 내역 목록" }).getByRole("listitem").filter({ hasText: title });
+    await expect(sellingTrade.getByText("상대 확인 대기")).toBeVisible();
+    await capture(selling, "618-trade-pending");
+    await sellingTrade.getByRole("link", { name: title + " 거래 상세" }).click();
+
 
     await section(bidding, "낙찰 내역");
     await bidding.getByRole("link", { name: title + " 거래 확인" }).click();
@@ -204,7 +225,7 @@ test("two accounts publish, bookmark, bid, and see only their own closing activi
     await bidding.getByRole("button", { name: "거래 확인하기" }).click();
     await bidding.getByRole("button", { name: "내 확인 제출" }).click();
     await expect(bidding.getByText("거래 완료", { exact: true })).toBeVisible();
-    await capture(bidding, "616-completed");
+
 
     await selling.getByRole("button", { name: "상태 새로고침" }).click();
     await expect(selling.getByText("거래 완료", { exact: true })).toBeVisible();
@@ -216,6 +237,31 @@ test("two accounts publish, bookmark, bid, and see only their own closing activi
     expect(await repeated.json()).toEqual(complete);
     expect(await (await request.get(runtime + "/api/v1/auctions/" + auctionId)).json())
       .toMatchObject({ outcome: "SOLD", finalPrice: 12000, status: "ENDED" });
+    for (const actor of [seller, buyer]) {
+      const notices = await received(actor);
+      expect(notices).toHaveLength(1);
+      expect(notices[0]).toMatchObject({ occurredAt: complete.completedAt, readAt: null });
+    }
+    expect(await received(visitor)).toEqual([]);
+    await bidding.getByRole("link", { name: "거래 내역으로 돌아가기" }).click();
+    await bidding.getByLabel("거래 유형").selectOption("SELLER");
+    await expect(bidding.getByText("선택한 조건에 해당하는 거래가 없습니다.")).toBeVisible();
+    await bidding.getByLabel("거래 유형").selectOption("BUYER");
+    await bidding.getByLabel("거래 상태").selectOption("COMPLETED");
+    const buyingTrade = bidding.getByRole("list", { name: "거래 내역 목록" }).getByRole("listitem").filter({ hasText: title });
+    await expect(buyingTrade.getByText("거래 완료", { exact: true })).toBeVisible();
+    await expect(buyingTrade.getByText("12,000원", { exact: true })).toBeVisible();
+    await expect(buyingTrade.getByText("거래 완료 시각")).toBeVisible();
+    await capture(bidding, "618-trade-completed");
+
+    await section(bidding, "경매 알림");
+    const completion = bidding.getByRole("listitem").filter({ hasText: "양쪽이 확인해 거래가 완료되었습니다" });
+    await expect(completion.getByRole("link", { name: title })).toHaveAttribute("href", "/me/trades/" + auctionId);
+    await capture(bidding, "618-trade-notification");
+    await completion.getByRole("link", { name: title }).click();
+    await expect(bidding.getByText("거래 완료", { exact: true })).toBeVisible();
+    await expect.poll(async () => (await received(buyer))[0]?.readAt).toBeTruthy();
+
   } finally {
     await Promise.all([sellerContext.close(), buyerContext.close()]);
   }
