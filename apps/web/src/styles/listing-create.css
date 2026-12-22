@@ -174,3 +174,17 @@
 .listing-photo .ui-button {
   width: 100%;
 }
+
+.listing-source-photos {
+  margin-block-end: var(--space-4);
+}
+
+.listing-source-photos h3 {
+  margin: 0 0 var(--space-2);
+  font-size: var(--type-label-size);
+}
+
+.seller-product-photo-actions {
+  display: flex;
+  flex-wrap: wrap;
+}

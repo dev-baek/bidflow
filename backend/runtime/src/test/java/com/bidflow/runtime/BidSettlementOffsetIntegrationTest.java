@@ -258,6 +258,31 @@ class BidSettlementOffsetIntegrationTest {
         assertThat(redis.findByAuctionId(auction)).get().extracting(AuctionRedisState::endsAt).isEqualTo(newEnd);
     }
 
+    @Test
+    void publishesOnlyTheCatalogRevisionThatPassesTheAuctionClockAndVersionFence() {
+        UUID auction = UUID.randomUUID();
+        UUID approved = UUID.randomUUID();
+        UUID pending = UUID.randomUUID();
+        Instant start = NOW.plusSeconds(600);
+        seedAuction(auction);
+        jdbc.update("""
+                update product set description=null, condition_grade=null, catalog_has_thumbnail=true
+                where product_id=(select product_id from auction where auction_id=?)
+                """, auction);
+        jdbc.update("update auction set status='SCHEDULED', starts_at=?, ends_at=? where auction_id=?",
+                Timestamp.from(start), Timestamp.from(start.plusSeconds(1200)), auction);
+        var transaction = Fixture.transaction(jdbc);
+        var before = new JdbcSellerAuctions(jdbc, transaction, Clock.fixed(NOW, ZoneOffset.UTC));
+        assertThat(before.updateProduct(auction, "seller", 1, "Prepared in Catalog", List.of(), approved, "offset-test"))
+                .isEqualTo(JdbcSellerAuctions.Result.OK);
+        assertThat(before.updateProduct(auction, "seller", 1, "Stale Catalog edit", List.of(), pending, "offset-test"))
+                .isEqualTo(JdbcSellerAuctions.Result.VERSION_MISMATCH);
+        var atStart = new JdbcSellerAuctions(jdbc, transaction, Clock.fixed(start, ZoneOffset.UTC));
+        assertThat(atStart.updateProduct(auction, "seller", 2, "Late Catalog edit", List.of(), pending, "offset-test"))
+                .isEqualTo(JdbcSellerAuctions.Result.NOT_EDITABLE);
+        assertThat(atStart.find(auction, "seller")).get().extracting(JdbcSellerAuctions.Entry::revision).isEqualTo(approved);
+    }
+
     private DirectBidCommandKafkaListener settlementAt(Instant now) {
         var clock = Clock.fixed(now, ZoneOffset.UTC);
         var tx = Fixture.transaction(jdbc);

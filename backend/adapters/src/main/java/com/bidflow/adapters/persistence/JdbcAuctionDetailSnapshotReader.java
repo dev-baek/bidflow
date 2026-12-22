@@ -25,7 +25,7 @@ public final class JdbcAuctionDetailSnapshotReader implements AuctionDetailSnaps
                        a.starting_price,
                        (select count(*) from bid_ledger l where l.auction_id = a.auction_id and l.decision = 'ACCEPTED') as accepted_bid_count,
                        p.status = 'PUBLISHED' and a.status <> 'CANCELLED' as public_product,
-                       p.catalog_has_thumbnail is not null as catalog_product,
+                       (p.catalog_has_thumbnail is not null or a.catalog_product_revision is not null) as catalog_product,
                        p.category_id, p.condition_grade, p.description
                   from auction a
                   join product p on p.product_id = a.product_id

@@ -225,6 +225,38 @@ test("seller edits and cancels scheduled auctions, then relists an unsold produc
     expect(stale.status()).toBe(409);
     expect(await stale.json()).toEqual({ code: "AUCTION_VERSION_MISMATCH" });
 
+    const description = "렌즈와 스트랩을 포함한 필름 카메라입니다. 셔터와 이송 레버를 확인했습니다.";
+    const imageEndpoint = runtime + "/api/v1/auctions/" + edited + "/images";
+    const originalIds = (await (await request.get(imageEndpoint)).json()).imageIds;
+    const productChanges = { version: scheduled.version + 1, description, images: [{ imageId: originalIds[0] }] };
+    expect((await request.patch(endpoint(edited) + "/product", {
+      headers: requestHeaders(buyer), data: productChanges,
+    })).status()).toBe(404);
+    expect((await request.patch(endpoint(edited) + "/product", {
+      headers: requestHeaders(seller), data: { ...productChanges, images: [{ uploadId: randomUUID() }] },
+    })).status()).toBe(400);
+    await selling.getByRole("link", { name: editedTitle + " 수정·취소" }).click();
+    await selling.getByRole("link", { name: "상품 설명·사진 편집" }).click();
+    await selling.getByLabel("공개 상품 설명").fill(description);
+    await selling.getByLabel(/상품 사진 \(/).setInputFiles(auctionPhoto);
+    await selling.getByRole("button", { name: "사진 2 앞으로" }).click();
+    await capture(selling, "611-product-edit");
+    await selling.getByRole("button", { name: "상품 정보 저장" }).click();
+    await expect(selling).toHaveURL(/\/me\/sales\?state=SCHEDULED$/, { timeout: 15_000 });
+    expect(await publicDetail(edited)).toMatchObject({ product: { description }, auctionVersion: scheduled.version + 2 });
+    const editedIds = (await (await request.get(imageEndpoint)).json()).imageIds;
+    expect(editedIds).toHaveLength(2);
+    expect(editedIds[1]).toBe(originalIds[0]);
+    const thumbnail = await request.get(imageEndpoint + "/thumbnail", { maxRedirects: 0 });
+    const firstImage = await request.get(imageEndpoint + "/" + editedIds[0], { maxRedirects: 0 });
+    expect(thumbnail.status()).toBe(307);
+    expect(firstImage.status()).toBe(307);
+    expect(new URL(thumbnail.headers().location).pathname).toBe(new URL(firstImage.headers().location).pathname);
+
+    expect((await request.patch(endpoint(edited) + "/product", {
+      headers: requestHeaders(seller), data: productChanges,
+    })).status()).toBe(409);
+
     await selling.getByRole("link", { name: cancelledTitle + " 수정·취소" }).click();
     const cancelVersion = (await (await request.get(endpoint(cancelled), { headers: requestHeaders(seller) })).json()).version;
     await selling.getByRole("button", { name: "경매 취소", exact: true }).click();
@@ -273,6 +305,10 @@ test("seller edits and cancels scheduled auctions, then relists an unsold produc
     });
     expect(await lateEdit.json()).toEqual({ code: "AUCTION_NOT_EDITABLE" });
 
+    expect((await request.patch(endpoint(edited) + "/product", {
+      headers: requestHeaders(seller), data: { ...productChanges, version: scheduled.version + 2 },
+    })).status()).toBe(409);
+
     await setClock(request, seller, changes.endsAt);
     await expect.poll(async () => (await publicDetail(edited)).outcome).toBe("UNSOLD");
     expect((await request.get(endpoint(edited) + "/relist", { headers: requestHeaders(buyer) })).status()).toBe(404);
@@ -282,7 +318,7 @@ test("seller edits and cancels scheduled auctions, then relists an unsold produc
     await selling.getByRole("link", { name: editedTitle + " 재등록" }).click();
     await expect(selling.getByRole("heading", { name: "유찰 경매 재등록" })).toBeVisible();
     await expect(selling.getByLabel("상품 제목")).toHaveValue(editedTitle);
-    await expect(selling.getByLabel("상품 설명")).toHaveValue(/테스트용 필름 카메라/);
+    await expect(selling.getByLabel("상품 설명")).toHaveValue(description);
     await expect(selling.getByLabel("카테고리")).toHaveValue("DIGITAL");
     await expect(selling.getByLabel("상품 상태")).toHaveValue("GOOD");
     await expect(selling.getByLabel("시작가 (원)")).toHaveValue("");
@@ -291,9 +327,12 @@ test("seller edits and cancels scheduled auctions, then relists an unsold produc
     await selling.getByLabel("시작가 (원)").fill("15000");
     await selling.getByLabel("시작 시각 (UTC)").fill("2030-01-01T14:00");
     await selling.getByLabel("마감 시각 (UTC)").fill("2030-01-01T14:40");
-    await selling.getByLabel("사진 추가").setInputFiles(auctionPhoto);
+    expect((await request.post(endpoint(edited) + "/relist/images/" + editedIds[0], {
+      headers: requestHeaders(buyer), data: {},
+    })).status()).toBe(404);
+    await selling.getByRole("button", { name: "이전 사진 1 가져오기" }).click();
     await expect(selling.getByText("업로드 완료")).toBeVisible({ timeout: 15_000 });
-    await capture(selling, "04-relist");
+    await capture(selling, "611-relist-photos");
     await selling.getByRole("button", { name: "상품 등록", exact: true }).click();
     const link = selling.getByRole("link", { name: "경매 상세 보기" });
     await expect(link).toHaveAttribute("href", /^\/auctions\/[a-f0-9-]{36}$/, { timeout: 15_000 });
@@ -301,6 +340,10 @@ test("seller edits and cancels scheduled auctions, then relists an unsold produc
     expect(relisted).not.toBe(edited);
     expect(await publicDetail(relisted)).toMatchObject({ title: editedTitle + " 재출품", startingPrice: 15000,
       status: "SCHEDULED", acceptedBidCount: 0 });
+    const copiedIds = (await (await request.get(runtime + "/api/v1/auctions/" + relisted + "/images")).json()).imageIds;
+    expect(copiedIds).toHaveLength(1);
+    expect(editedIds).not.toContain(copiedIds[0]);
+    expect((await (await request.get(imageEndpoint)).json()).imageIds).toEqual(editedIds);
     expect(await publicDetail(edited)).toMatchObject({ title: editedTitle, startingPrice: 17000,
       outcome: "UNSOLD", acceptedBidCount: 0 });
     await bidding.getByRole("link", { name: "마이페이지" }).click();

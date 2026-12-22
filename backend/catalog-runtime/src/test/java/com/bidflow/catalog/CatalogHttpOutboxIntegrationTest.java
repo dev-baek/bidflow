@@ -248,6 +248,32 @@ class CatalogHttpOutboxIntegrationTest {
                     .contains(firstUpload.path("uploadId").asText(), "X-Amz-Signature");
             assertThat(request(app, "GET", path + "/thumbnail", null, null, null, 200).path("signedUrl").asText())
                     .contains(secondUpload.path("uploadId").asText(), "X-Amz-Signature");
+            UUID revision = UUID.randomUUID();
+            String productPath = "/internal/v1/auctions/" + auction + "/product";
+            String stage = """
+                    {"seller":"seller","revision":"%s","edit":{"description":"Revised public description",
+                     "images":[{"imageId":"%s"},{"imageId":"%s"}]}}
+                    """.formatted(revision, first, second);
+            request(app, "POST", productPath + "-revisions", null, null, stage.replace("\"seller\",\"revision\"", "\"other\",\"revision\""), 404);
+            request(app, "POST", productPath + "-revisions", null, null, stage.replace(first.toString(), foreign.toString()), 400);
+            request(app, "POST", productPath + "-revisions", null, null, stage, 204);
+            assertThat(request(app, "GET", productPath, null, null, null, 200).path("product").path("description").asText())
+                    .isEqualTo("Test");
+            String selection = "?revision=" + revision;
+            assertThat(request(app, "GET", productPath + selection, null, null, null, 200)
+                    .path("product").path("description").asText()).isEqualTo("Revised public description");
+            assertThat(JSON.convertValue(request(app, "GET", path + selection, null, null, null, 200).path("imageIds"),
+                    new TypeReference<List<String>>() { })).containsExactly(first.toString(), second.toString());
+            assertThat(request(app, "GET", path + "/thumbnail" + selection, null, null, null, 200).path("signedUrl").asText())
+                    .contains(firstUpload.path("uploadId").asText(), "X-Amz-Signature");
+
+            UUID copied = UUID.randomUUID();
+            String copy = """
+                    {"seller":"seller","revision":"%s","imageId":"%s","uploadId":"%s"}
+                    """.formatted(revision, first, copied);
+            request(app, "POST", productPath.replace("/product", "/image-copies"), null, null, copy, 204);
+            assertThat(app.getBean(com.bidflow.application.storage.ObjectStorage.class)
+                    .headObject("products/seller/" + copied)).isPresent();
             jdbc.update("update catalog_product_image set object_key='missing' where image_id=?", first);
             request(app, "GET", path + "/" + first, null, null, null, 404);
             request(app, "GET", path + "/" + foreign, null, null, null, 404);
