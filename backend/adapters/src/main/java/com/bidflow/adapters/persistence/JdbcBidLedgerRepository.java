@@ -77,7 +77,7 @@ public final class JdbcBidLedgerRepository implements BidLedgerRepository {
             if (auctionUpdated != 1) {
                 throw new IllegalStateException("auction update did not apply");
             }
-            insertOutbox(command, "BidAccepted", acceptedPayload(command));
+            insertOutbox(command, "BidAccepted", acceptedPayload(command, before));
             if (!before.endsAt().equals(command.result().endsAt())) {
                 insertOutbox(command, "AuctionExtended", extensionPayload(command, before.endsAt()));
             }
@@ -92,9 +92,9 @@ public final class JdbcBidLedgerRepository implements BidLedgerRepository {
     private AuctionSnapshot lockAuction(UUID auctionId) {
         // Exclude close/settlement writers without blocking FK checks for ledger inserts.
         return jdbc.queryForObject("""
-                select status, ends_at, version from auction where auction_id = ? for no key update
+                select status, ends_at, version, current_winner_id from auction where auction_id = ? for no key update
                 """, (resultSet, rowNum) -> new AuctionSnapshot(AuctionStatus.valueOf(resultSet.getString("status")),
-                resultSet.getTimestamp("ends_at").toInstant(), resultSet.getLong("version")), auctionId);
+                resultSet.getTimestamp("ends_at").toInstant(), resultSet.getLong("version"), resultSet.getString("current_winner_id")), auctionId);
     }
 
     private void insertOutbox(BidSettlementCommand command, String eventType, String payload) {
@@ -105,13 +105,16 @@ public final class JdbcBidLedgerRepository implements BidLedgerRepository {
                 Timestamp.from(command.processedAt()));
     }
 
-    private String acceptedPayload(BidSettlementCommand command) {
+    private String acceptedPayload(BidSettlementCommand command, AuctionSnapshot before) {
         Map<String, Object> payload = basePayload(command);
         payload.put("currentPrice", command.result().currentPrice());
         payload.put("auctionVersion", command.result().version());
         payload.put("processedAt", command.processedAt().toString());
         payload.put("endsAt", command.result().endsAt().toString());
         payload.put("isHighestBidder", command.bidderId().equals(command.result().winnerId()));
+        if (before.winnerId() != null && !before.winnerId().isBlank() && !before.winnerId().equals(command.result().winnerId())) {
+            payload.put("outbidSubject", before.winnerId());
+        }
         return json(payload);
     }
 
@@ -148,6 +151,6 @@ public final class JdbcBidLedgerRepository implements BidLedgerRepository {
         }
     }
 
-    private record AuctionSnapshot(AuctionStatus status, Instant endsAt, long version) {
+    private record AuctionSnapshot(AuctionStatus status, Instant endsAt, long version, String winnerId) {
     }
 }

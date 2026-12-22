@@ -16,6 +16,7 @@ import { MyActivityLayout, MyActivityPage } from "../pages/account/MyActivityPag
 import { MemberAccountPage } from "../pages/auth/MemberAccountPage";
 import { AuctionDetailPage } from "../pages/auction-detail/AuctionDetailPage";
 import { useAuth } from "../features/auth/auth-context";
+import { AuctionNotificationsPage } from "../pages/account/AuctionNotificationsPage";
 import { SiteLayout } from "./SiteLayout";
 
 export function createAppRouter(apiBaseUrl: string, wsBaseUrl: string) {
@@ -30,7 +31,7 @@ export function createAppRouter(apiBaseUrl: string, wsBaseUrl: string) {
     { path: "/auth/reset-password", element: <AccountPage key="reset" mode="reset" /> },
     { path: "/auth/callback", element: <Navigate to="/login" replace /> },
     {
-      element: <WatchlistProvider apiBaseUrl={apiBaseUrl}><SiteLayout /></WatchlistProvider>,
+      element: <WatchlistProvider apiBaseUrl={apiBaseUrl}><SiteLayout apiBaseUrl={apiBaseUrl} /></WatchlistProvider>,
       children: [
         { path: "/", element: <HomePage /> },
         { path: "/listings", element: <ListingSearchPage apiBaseUrl={apiBaseUrl} returnSlot={searchReturn} /> },
@@ -42,6 +43,7 @@ export function createAppRouter(apiBaseUrl: string, wsBaseUrl: string) {
             { path: "sales", element: <MySalesHistoryPage apiBaseUrl={apiBaseUrl} /> },
             { path: "sales/:auctionId/edit", element: <SellerAuctionRoute apiBaseUrl={apiBaseUrl} /> },
             { path: "sales/:auctionId/product", element: <SellerAuctionRoute apiBaseUrl={apiBaseUrl} product /> },
+            { path: "notifications", element: <AuctionNotificationsPage apiBaseUrl={apiBaseUrl} /> },
             { path: "watchlist", element: <MyWatchlistPage apiBaseUrl={apiBaseUrl} /> },
             { path: "settings", element: <MemberAccountPage apiBaseUrl={apiBaseUrl} /> },
           ] },

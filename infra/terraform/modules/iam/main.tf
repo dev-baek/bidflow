@@ -115,7 +115,7 @@ resource "aws_iam_role_policy" "application_msk" {
       {
         Effect = "Allow"
         Action = ["kafka-cluster:DescribeGroup", "kafka-cluster:AlterGroup"]
-        Resource = [for group in ["bid-settlement", "realtime-projection", "auction-finalization", "search-projection"] :
+        Resource = [for group in ["bid-settlement", "realtime-projection", "auction-finalization", "auction-notifications", "search-projection"] :
           "${replace(var.msk.cluster_arn, ":cluster/", ":group/")}/${group}"
         ]
       },

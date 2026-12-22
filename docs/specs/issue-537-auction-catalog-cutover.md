@@ -4,7 +4,7 @@
 
 ## D/B · 왜 동시에 켜지 않는가
 
-기존 Auction 런타임과 분리 Auction은 거래 DB와 `bid-settlement`, `realtime-projection`, `auction-finalization` 그룹을 공유한다. HTTP 트래픽을 없애더라도 기존 스케줄러와 소비자는 실행 중일 수 있다. 두 런타임이 동시에 동작하면 서로 다른 버전이 같은 그룹의 일부 메시지와 같은 DB 쓰기를 나눠 처리할 수 있다. 기존 검색 소비자 `search-projection`도 레거시 검색 이벤트의 정리가 끝났는지 확인한다. Search의 독립 `search-service-v1` 그룹은 이 중단 대상이 아니다.
+기존 Auction 런타임과 분리 Auction은 거래 DB와 `bid-settlement`, `realtime-projection`, `auction-finalization`, `auction-notifications` 그룹을 공유한다. HTTP 트래픽을 없애더라도 기존 스케줄러와 소비자는 실행 중일 수 있다. 두 런타임이 동시에 동작하면 서로 다른 버전이 같은 그룹의 일부 메시지와 같은 DB 쓰기를 나눠 처리할 수 있다. 기존 검색 소비자 `search-projection`도 레거시 검색 이벤트의 정리가 끝났는지 확인한다. Search의 독립 `search-service-v1` 그룹은 이 중단 대상이 아니다.
 
 ## I · 순서와 중단 조건
 

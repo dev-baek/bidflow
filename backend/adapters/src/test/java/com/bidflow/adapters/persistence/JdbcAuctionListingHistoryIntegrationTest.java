@@ -127,6 +127,36 @@ class JdbcAuctionListingHistoryIntegrationTest {
         assertThat(watchlist.savedAmong("watcher-b", List.of(active, ended))).containsExactly(active);
     }
 
+    @Test
+    void deduplicatesNotificationReplayAndPaginatesEqualTimesWithoutSharingReadStatus() {
+        var notices = new JdbcAuctionNotifications(jdbc);
+        var watchlist = new JdbcAuctionWatchlist(jdbc);
+        UUID auction = listing("notification-seller", "ENDED", NOW.minusSeconds(600), NOW);
+        UUID outbid = UUID.randomUUID(), extension = UUID.randomUUID(), closing = UUID.randomUUID();
+        assertThat(watchlist.save("watch-notified", auction, NOW.minusSeconds(1))).isTrue();
+        assertThat(watchlist.save("late-watcher", auction, NOW.plusSeconds(1))).isTrue();
+        jdbc.update("insert into auction_result values (?, 'UNSOLD', null, null, ?)", auction, Timestamp.from(NOW));
+
+        for (int replay = 0; replay < 2; replay++) {
+            notices.outbid(outbid, auction, NOW, "watch-notified");
+            notices.extended(extension, auction, NOW, NOW.plusSeconds(300));
+            notices.ended(closing, auction, NOW);
+        }
+        assertThat(notices.find("watch-notified", null, null, 20))
+                .extracting(JdbcAuctionNotifications.Entry::kind).containsExactlyInAnyOrder("OUTBID", "EXTENDED", "WATCH_UNSOLD");
+        assertThat(notices.find("notification-seller", null, null, 20))
+                .extracting(JdbcAuctionNotifications.Entry::kind).containsExactly("UNSOLD");
+        assertThat(notices.find("late-watcher", null, null, 20)).isEmpty();
+        var first = notices.find("watch-notified", null, null, 1).getFirst();
+        assertThat(notices.find("watch-notified", first.occurredAt(), first.id(), 20))
+                .hasSize(2).noneMatch(item -> item.id().equals(first.id()));
+        assertThat(notices.markRead("late-watcher", first.id(), NOW)).isFalse();
+        assertThat(notices.markRead("watch-notified", first.id(), NOW)).isTrue();
+        assertThat(notices.markRead("watch-notified", first.id(), NOW.plusSeconds(20))).isTrue();
+        assertThat(notices.find("watch-notified", null, null, 1).getFirst().readAt()).isEqualTo(NOW);
+        assertThat(notices.hasUnread("watch-notified")).isTrue();
+    }
+
     private static UUID listing(String seller, String status, Instant startsAt, Instant endsAt) {
         UUID product = UUID.randomUUID();
         UUID auction = UUID.randomUUID();

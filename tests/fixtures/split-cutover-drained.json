@@ -15,6 +15,7 @@
     "bid-settlement": { "members": 0, "lag": 0 },
     "realtime-projection": { "members": 0, "lag": 0 },
     "auction-finalization": { "members": 0, "lag": 0 },
+    "auction-notifications": { "members": 0, "lag": 0 },
     "search-projection": { "members": 0, "lag": 0 }
   }
 }

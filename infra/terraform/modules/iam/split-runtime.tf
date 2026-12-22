@@ -32,7 +32,7 @@ locals {
     auction = {
       read    = ["bid-command", "bid-event", "auction-creation-command"]
       write   = ["bid-command", "bid-event", "bid-command.DLT", "bid-event.DLT", "auction-creation-command.DLT", "auction-creation-result", "search-state-event"]
-      groups  = ["bid-settlement", "realtime-projection", "auction-finalization", "auction-catalog-creation"]
+      groups  = ["bid-settlement", "realtime-projection", "auction-finalization", "auction-notifications", "auction-catalog-creation"]
       secrets = ["auction-runtime", "auction-database", "redis"]
     }
     catalog = {

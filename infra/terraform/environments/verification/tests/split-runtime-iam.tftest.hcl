@@ -105,6 +105,16 @@ run "split_roles_are_granted_only_their_service_resources" {
     error_message = "Every Kafka topic write, including the DLTs, must name its exact topic."
   }
   assert {
+    condition = alltrue([
+      for service in ["auction", "catalog", "search"] :
+      contains(flatten([
+        for entry in jsondecode(aws_iam_role_policy.split_runtime[service].policy).Statement :
+        entry.Resource if contains(entry.Action, "kafka-cluster:AlterGroup")
+      ]), "arn:aws:kafka:ap-northeast-1:123456789012:group/bidflow-verification-kafka/00aabbcc-1/auction-notifications") == (service == "auction")
+    ])
+    error_message = "Only the Auction runtime may join the auction notification consumer group."
+  }
+  assert {
     condition = toset(flatten([
       for policy in aws_iam_role_policy.split_runtime : [
         for entry in jsondecode(policy.policy).Statement : [

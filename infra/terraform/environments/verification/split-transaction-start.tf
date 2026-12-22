@@ -20,7 +20,7 @@ locals {
     local.cutover_snapshot.legacyRuntime.maxSize == 0 &&
     local.cutover_snapshot.legacyRuntime.instances == 0 &&
     alltrue([
-      for group in ["bid-settlement", "realtime-projection", "auction-finalization", "search-projection"] :
+      for group in ["bid-settlement", "realtime-projection", "auction-finalization", "auction-notifications", "search-projection"] :
       local.cutover_snapshot.groups[group].members == 0 && local.cutover_snapshot.groups[group].lag == 0
     ]),
     false,
