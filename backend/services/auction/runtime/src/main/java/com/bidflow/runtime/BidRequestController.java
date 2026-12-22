@@ -1,7 +1,9 @@
 package com.bidflow.runtime;
 import com.bidflow.application.bid.*;
 import com.bidflow.domain.bid.WonAmount;
-import com.fasterxml.jackson.databind.JsonNode;
+import com.bidflow.runtime.bid.request.dto.BidRequestErrorResponse;
+import com.bidflow.runtime.bid.request.dto.SubmitBidRequest;
+import com.bidflow.runtime.bid.request.dto.SubmitBidResponse;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.UUID;
 import java.util.Map;
@@ -24,8 +26,8 @@ class BidRequestController {
     void setMemberAccounts(MemberAccounts members) { this.members = members; }
     @PostMapping("/{auctionId}/bid-requests")
     @ResponseStatus(HttpStatus.ACCEPTED)
-    Response create(Principal actor, @RequestHeader("Idempotency-Key") String key, @PathVariable UUID auctionId,
-            @RequestBody Request request, HttpServletRequest servletRequest) {
+    SubmitBidResponse create(Principal actor, @RequestHeader("Idempotency-Key") String key, @PathVariable UUID auctionId,
+            @RequestBody SubmitBidRequest request, HttpServletRequest servletRequest) {
         if (key.isBlank()) throw new IllegalArgumentException("invalid request headers");
         var command = new BidRequestCommand(auctionId, request.bidKind(), WonAmountJson.read(request.amount()));
         String correlationId = MDC.get("correlationId");
@@ -43,16 +45,16 @@ class BidRequestController {
         try (LogContext.Scope ignored = LogContext.fields(Map.of("event", "bid.request.received", "bidRequestId", bidRequestId.toString(), "auctionId", auctionId.toString(), "outcome", "RECEIVED"))) {
             log.info("bid request received");
         }
-        return new Response(bidRequestId, "RECEIVED");
+        return new SubmitBidResponse(bidRequestId, "RECEIVED");
     }
-    record Request(String bidKind, JsonNode amount) {}
-    record Response(UUID bidRequestId, String status) {}
-    @ExceptionHandler(IllegalArgumentException.class) @ResponseStatus(HttpStatus.BAD_REQUEST) Error invalid() { return new Error("INVALID_BID_REQUEST"); }
+
+    @ExceptionHandler(IllegalArgumentException.class)
+    @ResponseStatus(HttpStatus.BAD_REQUEST)
+    BidRequestErrorResponse invalid() { return new BidRequestErrorResponse("INVALID_BID_REQUEST"); }
     @ExceptionHandler(WonAmount.Invalid.class) @ResponseStatus(HttpStatus.BAD_REQUEST)
-    Error invalidAmount() { return new Error("INVALID_WON_AMOUNT"); }
+    BidRequestErrorResponse invalidAmount() { return new BidRequestErrorResponse("INVALID_WON_AMOUNT"); }
     @ExceptionHandler(BidRequestPayloadMismatchException.class) @ResponseStatus(HttpStatus.CONFLICT)
-    Error payloadMismatch() { return new Error("IDEMPOTENCY_KEY_PAYLOAD_MISMATCH"); }
+    BidRequestErrorResponse payloadMismatch() { return new BidRequestErrorResponse("IDEMPOTENCY_KEY_PAYLOAD_MISMATCH"); }
     @ExceptionHandler(OwnAuctionBidForbiddenException.class) @ResponseStatus(HttpStatus.FORBIDDEN)
-    Error ownAuctionBid() { return new Error("OWN_AUCTION_BID_FORBIDDEN"); }
-    record Error(String code) {}
+    BidRequestErrorResponse ownAuctionBid() { return new BidRequestErrorResponse("OWN_AUCTION_BID_FORBIDDEN"); }
 }

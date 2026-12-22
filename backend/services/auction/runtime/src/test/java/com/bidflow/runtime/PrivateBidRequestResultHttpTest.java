@@ -6,7 +6,6 @@ import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
-import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.bidflow.adapters.persistence.JdbcBidRequestRepository;
@@ -14,6 +13,7 @@ import java.util.Optional;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.json.JsonCompareMode;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
 class PrivateBidRequestResultHttpTest {
@@ -30,8 +30,9 @@ class PrivateBidRequestResultHttpTest {
                 new JdbcBidRequestRepository.BidRequestResult(id, auction, "REJECTED", "BID_TOO_LOW")));
         mvc.perform(get(PATH, id).principal(() -> "buyer"))
                 .andExpect(status().isOk()).andExpect(header().string("Cache-Control", "no-store"))
-                .andExpect(jsonPath("$.bidRequestId").value(id.toString())).andExpect(jsonPath("$.status").value("REJECTED"))
-                .andExpect(jsonPath("$.reason").value("BID_TOO_LOW"));
+                .andExpect(content().json("""
+                        {"bidRequestId":"%s","auctionId":"%s","status":"REJECTED","reason":"BID_TOO_LOW"}
+                        """.formatted(id, auction), JsonCompareMode.STRICT));
         for (var hiddenId : new UUID[]{id, UUID.randomUUID()}) {
             mvc.perform(get(PATH, hiddenId).principal(() -> "other"))
                     .andExpect(status().isNotFound()).andExpect(header().string("Cache-Control", "no-store"))
@@ -58,7 +59,9 @@ class PrivateBidRequestResultHttpTest {
 
         mvc.perform(get(BY_KEY, auction).principal(() -> "buyer").header("Idempotency-Key", key))
                 .andExpect(status().isOk()).andExpect(header().string("Cache-Control", "no-store"))
-                .andExpect(jsonPath("$.bidRequestId").value(id.toString())).andExpect(jsonPath("$.amount").doesNotHaveJsonPath());
+                .andExpect(content().json("""
+                        {"bidRequestId":"%s","auctionId":"%s","status":"RECEIVED","reason":null}
+                        """.formatted(id, auction), JsonCompareMode.STRICT));
         mvc.perform(get(BY_KEY, auction).principal(() -> "other").header("Idempotency-Key", key))
                 .andExpect(status().isNotFound()).andExpect(header().string("Cache-Control", "no-store"));
         mvc.perform(get(BY_KEY, UUID.randomUUID()).principal(() -> "buyer").header("Idempotency-Key", key))
