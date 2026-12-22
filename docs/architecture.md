@@ -59,6 +59,8 @@ Kafka의 순서는 같은 Partition 안에서만 보장된다. 이 설계는 exa
 
 ## B. 백엔드 책임 분리
 
+현재 서비스별 소스 경로는 [README의 백엔드 코드 위치](../README.md#백엔드-코드-위치)에서 확인한다.
+
 ```text
 domain          순수 입찰·자동 연장·낙찰 규칙
 application     Use case와 Port

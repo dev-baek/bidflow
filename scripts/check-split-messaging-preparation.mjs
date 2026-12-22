@@ -4,7 +4,7 @@ import { isDeepStrictEqual } from 'node:util';
 
 const readJson = file => JSON.parse(readFileSync(file, 'utf8'));
 const contract = readJson(new URL('../infra/kafka/split-topics.json', import.meta.url));
-const { mappings } = readJson(new URL('../backend/search-runtime/src/main/resources/search-index.json', import.meta.url));
+const { mappings } = readJson(new URL('../backend/services/search/runtime/src/main/resources/search-index.json', import.meta.url));
 const index = 'bidflow-search-v1';
 const expectedAliases = { [index]: { aliases: {
   'bidflow-search-read': {},

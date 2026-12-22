@@ -5,8 +5,8 @@
 | 서비스 | Dockerfile | 이미지 URI의 저장소 | 컨테이너 포트 |
 | --- | --- | --- | --- |
 | Auction | `Dockerfile` | 기존 `bidflow-verification-application` | 8080 |
-| Catalog | `backend/catalog-runtime/Dockerfile` | `bidflow-verification-catalog` | 8082 |
-| Search | `backend/search-runtime/Dockerfile` | `bidflow-verification-search` | 8080 |
+| Catalog | `backend/services/catalog/runtime/Dockerfile` | `bidflow-verification-catalog` | 8082 |
+| Search | `backend/services/search/runtime/Dockerfile` | `bidflow-verification-search` | 8080 |
 
 ## B · 로컬 이미지
 
@@ -15,7 +15,7 @@
 ```bash
 set -euo pipefail
 revision=$(git rev-parse HEAD)
-for entry in auction:Dockerfile catalog:backend/catalog-runtime/Dockerfile search:backend/search-runtime/Dockerfile; do
+for entry in auction:Dockerfile catalog:backend/services/catalog/runtime/Dockerfile search:backend/services/search/runtime/Dockerfile; do
   service=${entry%%:*}
   dockerfile=${entry#*:}
   tag="bidflow-${service}:${revision}"

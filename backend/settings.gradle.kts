@@ -1,11 +1,16 @@
 rootProject.name = "bidflow-backend"
 
-include("domain")
-include("application")
-include("event-contract")
-include("adapters")
-include("runtime")
-include("search-runtime")
-include("search-query")
-include("catalog-runtime")
-include("listing-io")
+mapOf(
+    "runtime" to "services/auction/runtime",
+    "adapters" to "services/auction/adapters",
+    "catalog-runtime" to "services/catalog/runtime",
+    "search-runtime" to "services/search/runtime",
+    "search-query" to "services/search/query",
+    "domain" to "shared/domain",
+    "application" to "shared/application",
+    "event-contract" to "shared/event-contract",
+    "listing-io" to "shared/listing-io",
+).forEach { (name, directory) ->
+    include(name)
+    project(":$name").projectDir = file(directory)
+}

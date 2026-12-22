@@ -66,7 +66,7 @@ try{
   assert(ready);
   summary.server=docker(psql('postgres'),'SHOW server_version;');
   assert.match(summary.server,/^17\.5\b/);
-  const migrations=new URL('../backend/adapters/src/main/resources/db/migration/',import.meta.url);
+  const migrations=new URL('../backend/services/auction/adapters/src/main/resources/db/migration/',import.meta.url);
   const files=(await readdir(migrations)).filter(name=>/^V\d+__.*\.sql$/.test(name)).sort((a,b)=>parseInt(a.slice(1))-parseInt(b.slice(1)));
   assert(files.length>0);
   const schema=(await Promise.all(files.map(name=>readFile(new URL(name,migrations),'utf8')))).join('\n');

@@ -11,7 +11,7 @@
 
 ## D/I · Search 인덱스
 
-- 독립 Search의 기준은 `bidflow-search-v1`과 [런타임 매핑 원본](../../backend/search-runtime/src/main/resources/search-index.json)이다. `bidflow-search-read`와 `bidflow-search-write` 모두 그 단일 인덱스를 가리키며 쓰기 alias에는 `is_write_index: true`를 지정한다. 필터나 라우팅은 사용하지 않는다. `bidflow-products-*`는 레거시 모드라 재사용하지 않는다.
+- 독립 Search의 기준은 `bidflow-search-v1`과 [런타임 매핑 원본](../../backend/services/search/runtime/src/main/resources/search-index.json)이다. `bidflow-search-read`와 `bidflow-search-write` 모두 그 단일 인덱스를 가리키며 쓰기 alias에는 `is_write_index: true`를 지정한다. 필터나 라우팅은 사용하지 않는다. `bidflow-products-*`는 레거시 모드라 재사용하지 않는다.
 - 승인된 OpenSearch 도메인의 사설 HTTPS 관리 경로에서만 임시 운영 역할로 [SigV4 서명](https://docs.aws.amazon.com/opensearch-service/latest/developerguide/managedomains-signing-service-requests.html)을 붙인다. 최초 준비 시 이름과 alias 충돌이 없음을 확인한 뒤 매핑과 두 alias를 같은 인덱스 생성 요청으로 준비한다. 기존 인덱스가 계약과 일치하면 재사용하고, 일부만 있거나 다른 인덱스도 가리키면 중단한다. 매핑을 덮어쓰거나 alias를 자동으로 옮기거나 인덱스를 삭제하지 않는다.
 - 운영자 권한은 지정 도메인에서 필요한 인덱스 준비와 메타데이터 조회 경로에 한정한다. Search 실행 역할에는 추가 권한을 주지 않는다. alias 조회와 버전 지정 문서 쓰기가 실제 IAM 경로에 매칭되는지는 실제 계정에서 Search 역할로 따로 확인한다.
 

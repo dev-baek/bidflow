@@ -63,7 +63,7 @@ function realIo(output,waits) {
   const command=async(program,args,timeout=5000,operation='SETUP_METADATA')=>
     (await trace.run(operation,program,args,timeout)).stdout.trim();
   let runtime,priorCommand,previousCpu=os.cpus(),started=false;
-  const jar=root+'/backend/runtime/build/libs/runtime-0.0.1-SNAPSHOT.jar';
+  const jar=root+'/backend/services/auction/runtime/build/libs/runtime-0.0.1-SNAPSHOT.jar';
   const hash=async()=>createHash('sha256').update(await readFile(jar)).digest('hex');
   const apiState=async()=>{
     const pid=await command('lsof',['-t','-iTCP:8080','-sTCP:LISTEN']);

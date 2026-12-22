@@ -7,7 +7,7 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { checkPreparation } from '../../scripts/check-split-messaging-preparation.mjs';
 
-const mapping = JSON.parse(readFileSync(new URL('../../backend/search-runtime/src/main/resources/search-index.json', import.meta.url))).mappings;
+const mapping = JSON.parse(readFileSync(new URL('../../backend/services/search/runtime/src/main/resources/search-index.json', import.meta.url))).mappings;
 const topics = [
   'bid-command', 'bid-event', 'bid-command.DLT', 'bid-event.DLT',
   'auction-creation-command', 'auction-creation-result',
