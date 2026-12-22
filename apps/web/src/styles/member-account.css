@@ -484,3 +484,10 @@
 .auction-trade__back {
   font-size: var(--type-label-size);
 }
+
+.trade-history__filters,
+.trade-history__badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}

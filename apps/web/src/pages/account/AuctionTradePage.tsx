@@ -3,24 +3,12 @@ import { Link, useParams } from "react-router-dom";
 import { useAuth } from "../../features/auth/auth-context";
 import { joinApiUrl, protectApiRequest, type AccessTokenSource } from "../../shared/api/api-client";
 import { Button } from "../../shared/ui/Button";
-import { Badge, StatusMessage, type FeedbackTone } from "../../shared/ui/Feedback";
+import { Badge, StatusMessage } from "../../shared/ui/Feedback";
 
-type Status = "AWAITING_BOTH" | "AWAITING_YOU" | "AWAITING_OTHER" | "COMPLETED";
-type Trade = {
-  auctionId: string; title: string; finalPrice: number; soldAt: string; role: "SELLER" | "BUYER";
-  status: Status; sellerConfirmedAt: string | null; buyerConfirmedAt: string | null; completedAt: string | null;
-};
+import { tradeDate, tradeStatuses, type Trade } from "../../features/auction-trade/trade";
+import { notificationChanged } from "../../features/notifications/NotificationLink";
+
 type View = { status: "loading" | "unavailable" | "error" } | { status: "ready"; trade: Trade };
-
-const states: Record<Status, { label: string; tone: FeedbackTone }> = {
-  AWAITING_BOTH: { label: "양쪽 확인 대기", tone: "neutral" },
-  AWAITING_YOU: { label: "내 확인 필요", tone: "info" },
-  AWAITING_OTHER: { label: "상대 확인 대기", tone: "warning" },
-  COMPLETED: { label: "거래 완료", tone: "success" },
-};
-const date = new Intl.DateTimeFormat("ko-KR", {
-  timeZone: "Asia/Seoul", dateStyle: "medium", timeStyle: "short", hourCycle: "h23",
-});
 
 export function AuctionTradePage({ apiBaseUrl }: Readonly<{ apiBaseUrl: string }>) {
   const { auctionId } = useParams();
@@ -80,6 +68,7 @@ function TradePanel({ apiBaseUrl, access, auctionId }: Readonly<{
       const trade: Trade = await response.json();
       setView({ status: "ready", trade });
       setConfirming(false);
+      if (trade.status === "COMPLETED") window.dispatchEvent(new Event(notificationChanged));
     } catch {
       setSaveError("거래 확인을 저장하지 못했습니다. 다시 시도해 주세요.");
     } finally {
@@ -89,7 +78,7 @@ function TradePanel({ apiBaseUrl, access, auctionId }: Readonly<{
 
   const trade = view.status === "ready" ? view.trade : undefined;
   const seller = trade?.role === "SELLER";
-  const state = trade ? states[trade.status] : undefined;
+  const state = trade ? tradeStatuses[trade.status] : undefined;
 
   return <section className="auction-history auction-trade" aria-labelledby="auction-trade-title">
     <div className="auction-history__heading-actions">
@@ -129,8 +118,8 @@ function TradePanel({ apiBaseUrl, access, auctionId }: Readonly<{
           : !(seller ? trade.sellerConfirmedAt : trade.buyerConfirmedAt) &&
             <Button onClick={() => setConfirming(true)}>거래 확인하기</Button>}
       </div>
-      <Link className="auction-trade__back" to={seller ? "/me/sales?state=SOLD" : "/me/bids?state=WON"}>
-        {seller ? "내 판매로 돌아가기" : "낙찰 내역으로 돌아가기"}
+      <Link className="auction-trade__back" to="/me/trades">
+        거래 내역으로 돌아가기
       </Link>
     </>}
   </section>;
@@ -144,5 +133,5 @@ function Party({ label, at }: Readonly<{ label: string; at: string | null }>) {
 }
 
 function TradeTime({ value }: Readonly<{ value: string }>) {
-  return <time dateTime={value}>{date.format(new Date(value))} KST</time>;
+  return <time dateTime={value}>{tradeDate.format(new Date(value))} KST</time>;
 }

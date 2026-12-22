@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { NavLink, useLocation } from "react-router-dom";
 import { joinApiUrl, protectApiRequest, type AccessTokenSource } from "../../shared/api/api-client";
 
-export const notificationRead = "bidflow:notification-read";
+export const notificationChanged = "bidflow:notification-changed";
 export const notificationEndpoint = "/api/v1/me/notifications";
 
 export function NotificationLink({ apiBaseUrl, access }: Readonly<{ apiBaseUrl: string; access: AccessTokenSource }>) {
@@ -28,12 +28,12 @@ export function NotificationLink({ apiBaseUrl, access }: Readonly<{ apiBaseUrl: 
       if (document.visibilityState === "visible") void refresh();
     }, 30_000);
     window.addEventListener("focus", refresh);
-    window.addEventListener(notificationRead, refresh);
+    window.addEventListener(notificationChanged, refresh);
     return () => {
       active?.abort();
       window.clearInterval(interval);
       window.removeEventListener("focus", refresh);
-      window.removeEventListener(notificationRead, refresh);
+      window.removeEventListener(notificationChanged, refresh);
     };
   }, [access, apiBaseUrl, pathname]);
 

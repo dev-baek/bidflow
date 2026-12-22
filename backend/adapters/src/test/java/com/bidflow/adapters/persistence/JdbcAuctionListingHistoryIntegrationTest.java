@@ -192,6 +192,46 @@ class JdbcAuctionListingHistoryIntegrationTest {
         assertThat(completed.completedAt()).isEqualTo(NOW.plusSeconds(2));
         assertThat(trades.confirm(auction, "trade-seller", NOW.plusSeconds(20))).isTrue();
         assertThat(trades.find(auction, "trade-seller")).contains(completed);
+        var notices = new JdbcAuctionNotifications(jdbc);
+        for (String participant : List.of("trade-seller", "trade-buyer")) {
+            assertThat(notices.find(participant, null, null, 20)).singleElement().satisfies(notice -> {
+                assertThat(notice.auctionId()).isEqualTo(auction);
+                assertThat(notice.kind()).isEqualTo("TRADE_COMPLETED");
+                assertThat(notice.occurredAt()).isEqualTo(completed.completedAt());
+            });
+        }
+        assertThat(notices.find("visitor", null, null, 20)).isEmpty();
+
+    }
+
+    @Test
+    void listsTradesByRoleAndStateAcrossEqualSaleTimesIncludingOldUnconfirmedSales() {
+        UUID pending = listing("history-member", "ENDED", NOW.minusSeconds(600), NOW);
+        UUID completed = listing("other-merchant", "ENDED", NOW.minusSeconds(600), NOW);
+        UUID unknown = listing("other-merchant", "ENDED", NOW.minusSeconds(600), NOW);
+        jdbc.update("""
+                insert into auction_result values
+                (?, 'SOLD', 'future-buyer', 17000, ?), (?, 'SOLD', 'history-member', 17200, ?),
+                (?, 'UNSOLD', null, null, ?)
+                """, pending, Timestamp.from(NOW), completed, Timestamp.from(NOW), unknown, Timestamp.from(NOW));
+        var trades = new JdbcAuctionTrades(jdbc);
+        // A completed trade created before notifications was added stays visible without sending a late alert.
+        jdbc.update("insert into auction_trade_confirmation (auction_id,seller_confirmed_at,buyer_confirmed_at) values (?,?,?)",
+                completed, Timestamp.from(NOW), Timestamp.from(NOW));
+        assertThat(trades.confirm(completed, "history-member", NOW.plusSeconds(50))).isTrue();
+        assertThat(new JdbcAuctionNotifications(jdbc).find("history-member", null, null, 20)).isEmpty();
+        assertThat(trades.history("history-member", JdbcAuctionTrades.Role.SELLER, JdbcAuctionTrades.HistoryState.PENDING,
+                null, null, 20)).singleElement().satisfies(trade -> {
+            assertThat(trade.auctionId()).isEqualTo(pending);
+            assertThat(trade.status()).isEqualTo(JdbcAuctionTrades.Status.AWAITING_BOTH);
+        });
+        assertThat(trades.history("history-member", JdbcAuctionTrades.Role.BUYER, JdbcAuctionTrades.HistoryState.COMPLETED,
+                null, null, 20)).singleElement().extracting(JdbcAuctionTrades.Trade::auctionId).isEqualTo(completed);
+        assertThat(trades.history("stranger", null, null, null, null, 20)).isEmpty();
+        var first = trades.history("history-member", null, null, null, null, 1).getFirst();
+        var second = trades.history("history-member", null, null, first.soldAt(), first.auctionId(), 1).getFirst();
+        assertThat(List.of(first.auctionId(), second.auctionId())).containsExactlyInAnyOrder(pending, completed);
+        assertThat(trades.history("history-member", null, null, second.soldAt(), second.auctionId(), 1)).isEmpty();
     }
 
     private static UUID listing(String seller, String status, Instant startsAt, Instant endsAt) {

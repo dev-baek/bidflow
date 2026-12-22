@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { useAuth } from "../../features/auth/auth-context";
-import { notificationEndpoint, notificationRead } from "../../features/notifications/NotificationLink";
+import { notificationEndpoint, notificationChanged } from "../../features/notifications/NotificationLink";
 import { joinApiUrl, protectApiRequest, type AccessTokenSource } from "../../shared/api/api-client";
 import { Button } from "../../shared/ui/Button";
 import { Badge, StatusMessage } from "../../shared/ui/Feedback";
@@ -20,6 +20,7 @@ const labels: Readonly<Record<string, string>> = {
   SOLD: "내가 등록한 경매가 낙찰되었습니다",
   UNSOLD: "내가 등록한 경매가 유찰되었습니다",
   WATCH_SOLD: "관심 경매가 낙찰로 종료되었습니다",
+  TRADE_COMPLETED: "양쪽이 확인해 거래가 완료되었습니다",
   WATCH_UNSOLD: "관심 경매가 유찰로 종료되었습니다",
 };
 const date = new Intl.DateTimeFormat("ko-KR", {
@@ -73,7 +74,7 @@ function Inbox({ apiBaseUrl, access }: Readonly<{ apiBaseUrl: string; access: Ac
       if (!response.ok) throw new Error("mark read failed");
       const readAt = new Date().toISOString();
       setPage(previous => ({ ...previous, items: previous.items.map(row => row.id === item.id ? { ...row, readAt } : row) }));
-      window.dispatchEvent(new Event(notificationRead));
+      window.dispatchEvent(new Event(notificationChanged));
     } catch {
       setReadError(true);
     } finally {
@@ -90,7 +91,7 @@ function Inbox({ apiBaseUrl, access }: Readonly<{ apiBaseUrl: string; access: Ac
       {page.items.map(item => <li key={item.id} className="notification-list__item" data-unread={!item.readAt}>
         <div className="notification-list__body">
           <Badge tone={item.readAt ? "neutral" : "info"}>{item.readAt ? "읽음" : "읽지 않음"}</Badge>
-          <h3><Link to={`/auctions/${encodeURIComponent(item.auctionId)}`} onClick={() => void mark(item)}>{item.title}</Link></h3>
+          <h3><Link to={`${item.kind === "TRADE_COMPLETED" ? "/me/trades" : "/auctions"}/${encodeURIComponent(item.auctionId)}`} onClick={() => void mark(item)}>{item.title}</Link></h3>
           <p>{labels[item.kind] ?? "경매 상태가 변경되었습니다"}</p>
           {item.endsAt && <p>새 마감 <time dateTime={item.endsAt}>{date.format(new Date(item.endsAt))} KST</time></p>}
           <time className="notification-list__date" dateTime={item.occurredAt}>{date.format(new Date(item.occurredAt))} KST</time>
