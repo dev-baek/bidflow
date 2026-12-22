@@ -2,6 +2,7 @@ package com.bidflow.runtime;
 
 import com.bidflow.adapters.persistence.JdbcPublicAuctionImageReader;
 import com.bidflow.application.auction.PublicAuctionProduct;
+import com.bidflow.application.auction.SellerProductEdit;
 import com.bidflow.application.listing.CutoverProof;
 import com.fasterxml.jackson.core.JsonParser;
 import com.fasterxml.jackson.databind.DeserializationFeature;
@@ -26,12 +27,19 @@ final class CatalogPublicAuctionRoute implements AutoCloseable {
     private static final Duration TIMEOUT = Duration.ofSeconds(2);
     private final JdbcPublicAuctionImageReader ownership;
     private final ObjectReader json;
+    private final ObjectMapper mapper;
+    private CutoverProof localProof;
     private final String root;
     private final HttpClient http;
     private final CatalogRegistrationRoute.Destination aws;
 
     CatalogPublicAuctionRoute(JdbcPublicAuctionImageReader ownership, ObjectMapper mapper, int port) {
         this(ownership, mapper, localOrigin(port), null, client());
+    }
+
+    CatalogPublicAuctionRoute(JdbcPublicAuctionImageReader ownership, ObjectMapper mapper, int port, String secret) {
+        this(ownership, mapper, port);
+        if (!secret.isBlank()) localProof = new CutoverProof(secret);
     }
 
     CatalogPublicAuctionRoute(JdbcPublicAuctionImageReader ownership, ObjectMapper mapper, CatalogRegistrationRoute.Destination aws) {
@@ -45,6 +53,7 @@ final class CatalogPublicAuctionRoute implements AutoCloseable {
     private CatalogPublicAuctionRoute(JdbcPublicAuctionImageReader ownership, ObjectMapper mapper, URI origin,
                                CatalogRegistrationRoute.Destination aws, HttpClient http) {
         this.ownership = ownership;
+        this.mapper = mapper;
         this.http = http;
         this.aws = aws;
         json = mapper.readerFor(JsonNode.class).with(JsonParser.Feature.STRICT_DUPLICATE_DETECTION)
@@ -93,8 +102,44 @@ final class CatalogPublicAuctionRoute implements AutoCloseable {
         return node.textValue();
     }
 
+    void stage(UUID auction, String seller, UUID previous, UUID revision, SellerProductEdit edit) {
+        post(auction, "/product-revisions", new Stage(seller, previous, revision, edit));
+    }
+
+    void copy(UUID auction, String seller, UUID revision, UUID image, UUID upload) {
+        post(auction, "/image-copies", new Copy(seller, revision, image, upload, null));
+    }
+
+    void copyLegacy(UUID auction, String seller, String source, UUID upload) {
+        post(auction, "/image-copies", new Copy(seller, null, null, upload, source));
+    }
+
+    private void post(UUID auction, String suffix, Object data) {
+        Duration timeout = Duration.ofSeconds(15);
+        try {
+            var builder = HttpRequest.newBuilder(URI.create(root + auction + suffix)).timeout(timeout)
+                    .header("Content-Type", "application/json");
+            CutoverProof proof = aws == null ? localProof : aws.registrationProof();
+            if (proof != null) builder.header(CutoverProof.HEADER, proof.outbound());
+            var request = builder.POST(HttpRequest.BodyPublishers.ofByteArray(mapper.writeValueAsBytes(data))).build();
+            int status = http.send(request, HttpResponse.BodyHandlers.discarding()).statusCode();
+            if (status == 400 || status == 404) throw new IllegalArgumentException("Catalog rejected product change");
+            if (status != 204) throw new Unavailable();
+        } catch (InterruptedException failure) {
+            Thread.currentThread().interrupt();
+            throw new Unavailable();
+        } catch (IOException failure) {
+            throw new Unavailable();
+        }
+    }
+
+    private record Stage(String seller, UUID previous, UUID revision, SellerProductEdit edit) {}
+    private record Copy(String seller, UUID revision, UUID imageId, UUID uploadId, String legacySource) {}
+
     private Optional<JsonNode> get(UUID auctionId, String suffix, String field) {
-        var request = HttpRequest.newBuilder(URI.create(root + auctionId + suffix))
+        UUID revision = ownership.catalogRevision(auctionId);
+        String query = revision == null ? "" : "?revision=" + revision;
+        var request = HttpRequest.newBuilder(URI.create(root + auctionId + suffix + query))
                 .timeout(TIMEOUT).header("Accept", "application/json").GET();
         if (aws != null) request.header(CutoverProof.HEADER, aws.registrationProof().outbound());
         var pending = http.sendAsync(request.build(), info -> info.statusCode() == 200

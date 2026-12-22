@@ -37,6 +37,11 @@ public final class JdbcPublicAuctionImageReader implements PublicAuctionImageRea
                 """.formatted(CATALOG_OWNED), Boolean.class, auctionId));
     }
 
+    public UUID catalogRevision(UUID auctionId) {
+        return jdbc.query("select catalog_product_revision from auction where auction_id=?",
+                rows -> rows.next() ? rows.getObject(1, UUID.class) : null, auctionId);
+    }
+
     @Override
     public Optional<List<UUID>> findImageIds(UUID auctionId) {
         return jdbc.query("select i.image_id " + PUBLIC_AUCTION_IMAGES + " order by i.display_order", rows -> {

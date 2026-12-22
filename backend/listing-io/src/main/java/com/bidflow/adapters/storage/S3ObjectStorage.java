@@ -141,6 +141,15 @@ public final class S3ObjectStorage implements ObjectStorage, AutoCloseable {
     }
 
     @Override
+    public void copyListingImage(String sourceKey, String destinationKey) {
+        headObject(sourceKey).filter(ProductImagePolicy::accepts)
+                .orElseThrow(() -> new IllegalArgumentException("source image is unavailable"));
+        s3Client.copyObject(builder -> builder.sourceBucket(bucket).sourceKey(sourceKey)
+                .destinationBucket(bucket).destinationKey(destinationKey)
+                .overrideConfiguration(config -> config.apiCallTimeout(THUMBNAIL_IO_TIMEOUT)));
+    }
+
+    @Override
     public Optional<String> createListingThumbnail(StoredObject original) {
         if (original.contentLength() <= ListingThumbnail.MAX_BYTES || original.contentLength() > MAX_THUMBNAIL_INPUT
                 || !Set.of("image/jpeg", "image/png").contains(original.contentType())) return Optional.empty();

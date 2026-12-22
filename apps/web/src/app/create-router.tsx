@@ -9,6 +9,7 @@ import { RequireAuthenticated } from "../pages/auth/RequireAuthenticated";
 import { MyWatchlistPage } from "../pages/account/MyWatchlistPage";
 import { WatchlistProvider } from "../features/watchlist/watchlist";
 import { SellerAuctionPage, SellerAuctionRelistPage } from "../pages/account/SellerAuctionPage";
+import { SellerProductPage } from "../pages/account/SellerProductPage";
 import { MySalesHistoryPage } from "../pages/account/MySalesHistoryPage";
 import { MyBidHistoryPage } from "../pages/account/MyBidHistoryPage";
 import { MyActivityLayout, MyActivityPage } from "../pages/account/MyActivityPage";
@@ -40,6 +41,7 @@ export function createAppRouter(apiBaseUrl: string, wsBaseUrl: string) {
             { path: "bids", element: <MyBidHistoryPage apiBaseUrl={apiBaseUrl} /> },
             { path: "sales", element: <MySalesHistoryPage apiBaseUrl={apiBaseUrl} /> },
             { path: "sales/:auctionId/edit", element: <SellerAuctionRoute apiBaseUrl={apiBaseUrl} /> },
+            { path: "sales/:auctionId/product", element: <SellerAuctionRoute apiBaseUrl={apiBaseUrl} product /> },
             { path: "watchlist", element: <MyWatchlistPage apiBaseUrl={apiBaseUrl} /> },
             { path: "settings", element: <MemberAccountPage apiBaseUrl={apiBaseUrl} /> },
           ] },
@@ -57,11 +59,11 @@ function ListingCreateRoute({ apiBaseUrl }: Readonly<{ apiBaseUrl: string }>) {
   return <ListingCreatePage key={cognitoAccess?.id} apiBaseUrl={apiBaseUrl} cognitoAccess={cognitoAccess} />;
 }
 
-function SellerAuctionRoute({ apiBaseUrl, relist }: Readonly<{ apiBaseUrl: string; relist?: boolean }>) {
+function SellerAuctionRoute({ apiBaseUrl, relist, product }: Readonly<{ apiBaseUrl: string; relist?: boolean; product?: boolean }>) {
   const { auctionId } = useParams();
   const { cognitoAccess } = useAuth();
   if (!auctionId || !cognitoAccess) return <NotFoundPage />;
-  const Page = relist ? SellerAuctionRelistPage : SellerAuctionPage;
+  const Page = product ? SellerProductPage : relist ? SellerAuctionRelistPage : SellerAuctionPage;
   return <Page key={cognitoAccess.id + ":" + auctionId} apiBaseUrl={apiBaseUrl}
     auctionId={auctionId} access={cognitoAccess} />;
 }

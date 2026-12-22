@@ -10,6 +10,10 @@ public interface ObjectStorage {
 
     URI presignRead(String objectKey);
 
+    default void copyListingImage(String sourceKey, String destinationKey) {
+        throw new UnsupportedOperationException("image copying is unavailable");
+    }
+
     /** An optional list-only derivative; empty means the original is still used. */
     default Optional<String> createListingThumbnail(StoredObject original) { return Optional.empty(); }
 }

@@ -62,7 +62,8 @@ class AwsCatalogReceiverTest {
                                 .header(CutoverProof.HEADER, FORWARD, FORWARD))
                         .andExpect(status().isServiceUnavailable());
             }
-            for (String path : List.of(UPLOAD, LISTINGS)) {
+            for (String path : List.of(UPLOAD, LISTINGS, "/internal/v1/auctions/" + AUCTION + "/product-revisions",
+                    "/internal/v1/auctions/" + AUCTION + "/image-copies")) {
                 mvc.perform(post(path).header("X-Actor-Id", "seller").header("Idempotency-Key", "same-key")
                                 .header(CutoverProof.HEADER, REVERSE).contentType("application/json").content("{}"))
                         .andExpect(status().isServiceUnavailable());

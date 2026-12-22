@@ -11,7 +11,7 @@ import {
   validateListingDraft,
   validatePhotoSelection,
 } from "../../features/listing-form/listing-form-state";
-import { ApiError, createApiClient, createProtectedApiClient, type AccessTokenSource, type ApiClient } from "../../shared/api/api-client";
+import { ApiError, createApiClient, createProtectedApiClient, joinApiUrl, type AccessTokenSource, type ApiClient } from "../../shared/api/api-client";
 import { useListingRegistration } from "../../features/listing-form/use-listing-registration";
 import { MAX_WON_AMOUNT, MIN_WON_AMOUNT, WON_AMOUNT_MESSAGE } from "../../shared/won-amount";
 import { Button } from "../../shared/ui/Button";
@@ -27,6 +27,7 @@ export type ListingCreatePageProps = Readonly<{
   client?: ApiClient;
   upload?: typeof fetch;
   relist?: ListingProductSeed;
+  sourcePhotos?: { auctionId: string; imageIds: string[] };
 }>;
 
 type PresignedUpload = Readonly<{ uploadId: string; objectKey: string; uploadUrl: string; requiredHeaders: Record<string, string> }>;
@@ -49,7 +50,7 @@ export function ListingCreatePage(props: ListingCreatePageProps) {
   return <ListingCreateForm key={JSON.stringify([props.apiBaseUrl, Boolean(props.cognitoAccess)])} {...props} />;
 }
 
-function ListingCreateForm({ now = () => new Date(), apiBaseUrl = "", cognitoAccess, client, upload = fetch, relist }: ListingCreatePageProps) {
+function ListingCreateForm({ now = () => new Date(), apiBaseUrl = "", cognitoAccess, client, upload = fetch, relist, sourcePhotos }: ListingCreatePageProps) {
   const [state, dispatch] = useReducer(
     listingFormReducer,
     undefined,
@@ -128,6 +129,26 @@ function ListingCreateForm({ now = () => new Date(), apiBaseUrl = "", cognitoAcc
     }
   };
 
+  async function importPhoto(imageId: string) {
+    if (!sourcePhotos || formLocked || state.draft.images.length >= listingImageLimit) return;
+    const localId = imageId;
+    const source = encodeURIComponent(sourcePhotos.auctionId);
+    const image = encodeURIComponent(imageId);
+    setSelectionError(undefined);
+    dispatch({ type: "IMAGES_SELECTED", images: [{
+      localId, fileName: "이전 경매 사진", contentType: "", size: 0, status: "UPLOADING",
+      sourceUrl: joinApiUrl(apiBaseUrl, `/api/v1/auctions/${source}/images/${image}`),
+    }] });
+    try {
+      const { uploadId } = await resolvedClient.post<{ uploadId: string }>(
+        `/api/v1/me/sales/${source}/relist/images/${image}`, {});
+      dispatch({ type: "IMAGE_UPLOAD_COMPLETED", localId, uploadId });
+    } catch {
+      dispatch({ type: "IMAGE_REMOVED", localId });
+      setSelectionError("기존 사진을 가져오지 못했습니다. 다시 시도하세요.");
+    }
+  }
+
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (formLocked) return;
@@ -149,7 +170,7 @@ function ListingCreateForm({ now = () => new Date(), apiBaseUrl = "", cognitoAcc
     <PageLayout width="form">
       <form className="listing-create-form" ref={form} noValidate onSubmit={submit} aria-labelledby="listing-create-title">
         <h1 id="listing-create-title">{relist ? "유찰 경매 재등록" : "상품 등록"}</h1>
-        {relist && <StatusMessage kind="warning">기존 유찰 경매는 판매 이력에 남습니다. 새 사진, 시작가와 일정을 입력해 주세요.</StatusMessage>}
+        {relist && <StatusMessage kind="warning">기존 유찰 경매는 판매 이력에 남습니다. 이전 사진을 가져오거나 새 사진을 추가하고, 시작가와 일정을 입력해 주세요.</StatusMessage>}
 
         <section className="listing-create-section" aria-labelledby="listing-photos-title">
           <div className="listing-create-heading">
@@ -159,6 +180,22 @@ function ListingCreateForm({ now = () => new Date(), apiBaseUrl = "", cognitoAcc
           <div>
             <p id="listing-photos-help" className="listing-photos-help">JPEG·PNG·WebP, 각 10 MiB 이하 · {state.draft.images.length}/{listingImageLimit}장</p>
             {photosError && <p id="listing-photos-error" className="ui-field__error" role="alert">{photosError}</p>}
+            {!!sourcePhotos?.imageIds.length && <div className="listing-source-photos">
+              <h3>이전 경매 사진</h3>
+              <ul className="listing-photo-grid" aria-label="이전 경매 사진">
+                {sourcePhotos.imageIds.map((id, index) => {
+                  const selected = state.draft.images.some(image => image.localId === id);
+                  const path = `/api/v1/auctions/${encodeURIComponent(sourcePhotos.auctionId)}/images/${encodeURIComponent(id)}`;
+                  return <li className="listing-photo" key={id}>
+                    <div className="listing-photo-media"><img src={joinApiUrl(apiBaseUrl, path)} alt={`이전 사진 ${index + 1}`} /></div>
+                    <Button variant="secondary" size="sm" disabled={selected || formLocked || state.draft.images.length >= listingImageLimit}
+                      onClick={() => void importPhoto(id)} aria-label={`이전 사진 ${index + 1} 가져오기`}>
+                      {selected ? "추가됨" : "가져오기"}
+                    </Button>
+                  </li>;
+                })}
+              </ul>
+            </div>}
             <ul className="listing-photo-grid" role="list" aria-label="출품 사진">
               <li className="listing-photo-picker">
                 <label htmlFor="listing-images">사진 추가<span aria-hidden="true" /></label>
@@ -169,7 +206,7 @@ function ListingCreateForm({ now = () => new Date(), apiBaseUrl = "", cognitoAcc
               {state.draft.images.map((image, index) => (
                 <li className="listing-photo" key={image.localId}>
                   <div className="listing-photo-media">
-                    <PhotoPreview file={files.current.get(image.localId)} />
+                    {image.sourceUrl ? <img src={image.sourceUrl} alt="" /> : <PhotoPreview file={files.current.get(image.localId)} />}
                     {index === 0 && <span className="listing-photo-cover">대표 사진</span>}
                   </div>
                   <p className="listing-photo-name">{image.fileName}</p>

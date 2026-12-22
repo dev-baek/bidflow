@@ -9,6 +9,7 @@ export type ListingImage = Readonly<{
   size: number;
   status: ImageUploadStatus;
   uploadId?: string;
+  sourceUrl?: string;
   objectKey?: string;
   errorCode?: string;
 }>;
@@ -39,7 +40,7 @@ export type ListingFormAction =
   | Readonly<{ type: "FIELD_CHANGED"; field: Exclude<ListingField, "images">; value: string }>
   | Readonly<{ type: "IMAGES_SELECTED"; images: readonly ListingImage[] }>
   | Readonly<{ type: "IMAGE_UPLOAD_STARTED"; localId: string }>
-  | Readonly<{ type: "IMAGE_UPLOAD_COMPLETED"; localId: string; uploadId: string; objectKey: string }>
+  | Readonly<{ type: "IMAGE_UPLOAD_COMPLETED"; localId: string; uploadId: string; objectKey?: string }>
   | Readonly<{ type: "IMAGE_UPLOAD_FAILED"; localId: string; errorCode: string }>
   | Readonly<{ type: "IMAGE_REMOVED"; localId: string }>
   | Readonly<{ type: "VALIDATION_FAILED"; errors: ListingErrors }>;

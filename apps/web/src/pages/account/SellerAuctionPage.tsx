@@ -12,7 +12,7 @@ type Details = { title: string; startingPrice: number; startsAt: string; endsAt:
 type Props = Readonly<{ apiBaseUrl: string; access: AccessTokenSource; auctionId: string }>;
 type View<T> = { status: "loading" } | { status: "error"; message: string; retry: boolean } | { status: "ready"; data: T };
 
-function useSellerAuctionData<T>({ apiBaseUrl, access, auctionId }: Props, suffix = "") {
+export function useSellerAuctionData<T>({ apiBaseUrl, access, auctionId }: Props, suffix = "") {
   const [revision, setRevision] = useState(0);
   const [view, setView] = useState<View<T>>({ status: "loading" });
   const send = useMemo(() => protectApiRequest(apiBaseUrl, fetch, access), [apiBaseUrl, access]);
@@ -44,7 +44,7 @@ function useSellerAuctionData<T>({ apiBaseUrl, access, auctionId }: Props, suffi
   } };
 }
 
-function SellerPanel({ heading, children }: Readonly<{ heading: string; children: ReactNode }>) {
+export function SellerPanel({ heading, children }: Readonly<{ heading: string; children: ReactNode }>) {
   return <section className="auction-history seller-auction" aria-labelledby="seller-auction-title">
     <Link className="seller-auction__back" to="/me/sales">← 내 판매</Link>
     <h2 id="seller-auction-title">{heading}</h2>
@@ -52,7 +52,7 @@ function SellerPanel({ heading, children }: Readonly<{ heading: string; children
   </section>;
 }
 
-function RequestStatus({ view, reload }: Readonly<{ view: Exclude<View<unknown>, { status: "ready" }>; reload: () => void }>) {
+export function RequestStatus({ view, reload }: Readonly<{ view: Exclude<View<unknown>, { status: "ready" }>; reload: () => void }>) {
   return view.status === "loading"
     ? <StatusMessage kind="loading">경매 정보를 불러오는 중입니다.</StatusMessage>
     : <><StatusMessage kind="error">{view.message}</StatusMessage>
@@ -62,6 +62,8 @@ function RequestStatus({ view, reload }: Readonly<{ view: Exclude<View<unknown>,
 export function SellerAuctionPage(props: Props) {
   const query = useSellerAuctionData<Details>(props);
   return <SellerPanel heading="경매 수정·취소">
+    {query.view.status === "ready" && query.view.data.editable && <Link className="ui-button ui-button--secondary"
+      to={`/me/sales/${encodeURIComponent(props.auctionId)}/product`}>상품 설명·사진 편집</Link>}
     {query.view.status === "ready"
       ? <TermsForm details={query.view.data} send={query.send} endpoint={query.endpoint} reload={query.reload} />
       : <RequestStatus view={query.view} reload={query.reload} />}
@@ -69,9 +71,10 @@ export function SellerAuctionPage(props: Props) {
 }
 
 export function SellerAuctionRelistPage(props: Props) {
-  const query = useSellerAuctionData<ListingProductSeed>(props, "/relist");
+  const query = useSellerAuctionData<ListingProductSeed & { imageIds?: string[] }>(props, "/relist");
   return query.view.status === "ready"
-    ? <ListingCreatePage apiBaseUrl={props.apiBaseUrl} cognitoAccess={props.access} relist={query.view.data} />
+    ? <ListingCreatePage apiBaseUrl={props.apiBaseUrl} cognitoAccess={props.access} relist={query.view.data}
+      sourcePhotos={{ auctionId: props.auctionId, imageIds: query.view.data.imageIds ?? [] }} />
     : <main className="ui-page ui-page--form"><SellerPanel heading="유찰 경매 재등록">
       <RequestStatus view={query.view} reload={query.reload} />
     </SellerPanel></main>;

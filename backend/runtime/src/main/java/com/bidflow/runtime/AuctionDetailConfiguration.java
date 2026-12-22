@@ -30,8 +30,9 @@ class AuctionDetailConfiguration {
     @Bean
     @Profile("local & catalog-creation & !verification & !msk & !catalog-aws")
     CatalogPublicAuctionRoute localCatalogImages(JdbcTemplate jdbc, ObjectMapper mapper,
-                                         @Value("${bidflow.catalog.images-port:8082}") int port) {
-        return new CatalogPublicAuctionRoute(new JdbcPublicAuctionImageReader(jdbc), mapper, port);
+                                         @Value("${bidflow.catalog.images-port:8082}") int port,
+                                         @Value("${bidflow.catalog.cutover-secret:}") String secret) {
+        return new CatalogPublicAuctionRoute(new JdbcPublicAuctionImageReader(jdbc), mapper, port, secret);
     }
 
     @Bean
