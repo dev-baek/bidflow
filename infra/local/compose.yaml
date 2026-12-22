@@ -104,7 +104,7 @@ services:
     profiles: ["search-service"]
     build:
       context: ../..
-      dockerfile: backend/search-runtime/Dockerfile
+      dockerfile: backend/services/search/runtime/Dockerfile
     environment:
       KAFKA_BOOTSTRAP_SERVERS: kafka:29092
       BIDFLOW_SEARCH_ENDPOINT: http://opensearch:9200

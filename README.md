@@ -72,6 +72,16 @@ BidFlow는 단순한 CRUD 경매 서비스가 아니라 **동시 입찰의 정�
 
 Kafka는 전역 순서나 exactly-once를 보장한다고 주장하지 않는다. 같은 Partition의 순서와 at-least-once 전달을 전제로, `bidRequestId`·`eventId`·`consumer_event`로 결과를 멱등하게 만든다.
 
+## 백엔드 코드 위치
+
+| 서비스 | 실행 모듈 | 구현과 데이터 리소스 |
+|---|---|---|
+| Auction | [services/auction/runtime](backend/services/auction/runtime) · `:runtime` | [JDBC·Redis 어댑터](backend/services/auction/adapters), [Flyway 마이그레이션](backend/services/auction/adapters/src/main/resources/db/migration) |
+| Catalog | [services/catalog/runtime](backend/services/catalog/runtime) · `:catalog-runtime` | 실행 모듈의 [상품·이미지 처리](backend/services/catalog/runtime/src/main/java/com/bidflow/catalog)와 [Flyway 마이그레이션](backend/services/catalog/runtime/src/main/resources/db/catalog) |
+| Search | [services/search/runtime](backend/services/search/runtime) · `:search-runtime` | 실행 모듈의 [색인 매핑](backend/services/search/runtime/src/main/resources/search-index.json), [검색 API와 OpenSearch 조회](backend/services/search/query) |
+
+[backend/shared](backend/shared)에는 여러 서비스가 사용하는 도메인과 애플리케이션 코드, Kafka 이벤트 계약, 상품 이미지 저장소 구현을 둔다. Gradle 모듈 이름과 실제 경로는 [settings.gradle.kts](backend/settings.gradle.kts)에서 확인한다.
+
 ## 로컬 실행
 
 ### 필요 환경
@@ -139,7 +149,7 @@ make load-focused
 make load-distributed
 ```
 
-`unitTest`는 명시적인 `integration` 태그만 제외한다. 기존 `test`/`check`는 통합 테스트를 포함하며, 결과는 각각 `backend/<module>/build/reports/tests/unitTest/`와 `backend/<module>/build/reports/tests/test/`에 분리된다. `verify-integration`은 `check -Pbidflow.strictIntegration=true --rerun-tasks`로 다섯 모듈의 실제 실행을 요구하고 skip·빈 집합·결과 누락·축소 필터를 실패로 처리한다. 서비스 자동 시작/초기화는 하지 않는다. 엄격 속성이 없는 일반 `check`의 기존 동작은 유지되므로 두 명령의 성공 의미를 구분한다. [엄격 검증 사양](docs/specs/issue-020-integration-completeness.md)
+`unitTest`는 명시적인 `integration` 태그만 제외한다. 기존 `test`/`check`는 통합 테스트를 포함한다. 결과는 [각 모듈 디렉터리](backend/settings.gradle.kts) 아래의 `build/reports/tests/unitTest/`와 `build/reports/tests/test/`에 저장한다. `verify-integration`은 `check -Pbidflow.strictIntegration=true --rerun-tasks`로 모듈의 실제 실행을 요구하고 skip·빈 집합·결과 누락·축소 필터를 실패로 처리한다. 서비스 자동 시작/초기화는 하지 않는다. 엄격 속성이 없는 일반 `check`의 기존 동작은 유지되므로 두 명령의 성공 의미를 구분한다. [엄격 검증 사양](docs/specs/issue-020-integration-completeness.md)
 
 [최신 백엔드 통합 검증](docs/reports/issue-020-integration-completeness.md#405-병합-이후-로컬-재검증)에서는 250개(통합 태그 47개 포함)가 실패·오류·skip 없이 통과했다. [이전 실행의 Docker 소켓 문제](docs/reports/issue-020-backend-full-check.md)에서는 Gradle 성공에도 45개가 skip됐다. 이 Mac에서는 `TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE=/var/run/docker.sock`을 실행할 때만 지정했으며 전역 설정은 바꾸지 않았다.
 

@@ -19,7 +19,7 @@ DB migration·새 인덱스·원장/Outbox 데이터 변경은 없다. 조회 �
 ## B/I. 설정·복원 계약
 
 - 기존 키 `bidflow.outbox.fixed-delay-ms`를 재사용한다. 새 설정 키·프로필·의존성·환경 자동 감지는 추가하지 않는다.
-- `backend/runtime/src/main/resources/application-local.yml`에 이 키의 100ms 설정만 추가한다. 공통 `application.yml`과 Scheduler의 `${bidflow.outbox.fixed-delay-ms:1000}`는 유지한다.
+- `backend/services/auction/runtime/src/main/resources/application-local.yml`에 이 키의 100ms 설정만 추가한다. 공통 `application.yml`과 Scheduler의 `${bidflow.outbox.fixed-delay-ms:1000}`는 유지한다.
 - DEBUG 로그는 기본으로 켜지 않는다. 발행 순서·limit 100·실패 전파·멱등 처리·Kafka Envelope·정산 트랜잭션도 바꾸지 않는다. 고정 간격 대신 fixed rate나 적응형 backoff로 전환하지 않는다.
 - 기존의 명시적 외부 property가 프로필 기본값보다 우선한다. 재시작 시 `--bidflow.outbox.fixed-delay-ms=1000`으로 이전 간격을 선택할 수 있다. 핫 리로드/런타임 관리 API는 만들지 않는다.
 - 정상 로컬 시작 명령은 그대로 둔다. 구현 PR에서는 README에 로컬 100ms 적용과 1,000ms 복원 명령·추가 조회 비용을 설명한다. 문서만 읽고 이미 100ms가 적용됐다고 오인하지 않도록 승인/구현 상태를 구분한다.

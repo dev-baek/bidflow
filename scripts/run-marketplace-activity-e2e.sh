@@ -56,7 +56,7 @@ SPRING_PROFILES_ACTIVE=local,e2e \
   BIDFLOW_SEARCH_MODE=local BIDFLOW_SEARCH_ROUTE=legacy \
   BIDFLOW_REALTIME_ALLOWED_ORIGIN_PATTERNS=http://localhost:15700 \
   BIDFLOW_MEMBERS_REQUIRE_PROFILE=true AWS_EC2_METADATA_DISABLED=true \
-  "$java_bin" -jar backend/runtime/build/libs/runtime-0.0.1-SNAPSHOT.jar \
+  "$java_bin" -jar backend/services/auction/runtime/build/libs/runtime-0.0.1-SNAPSHOT.jar \
   --server.address=127.0.0.1 --server.port=18085 \
   --bidflow.cognito.issuer-uri=http://127.0.0.1:18204 --bidflow.cognito.client-id=browserTest \
   >"$work/runtime.log" 2>&1 &

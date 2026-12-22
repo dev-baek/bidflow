@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtempSync,mkdirSync,copyFileSync,writeFileSync,readFileSync,readdirSync} from 'node:fs';
+import {mkdtempSync,mkdirSync,copyFileSync,writeFileSync,readFileSync,globSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {spawnSync} from 'node:child_process';
@@ -93,9 +93,12 @@ test('CI runs isolated UI and Cognito suites after verify and does not publish t
 });
 
 test('external tests have explicit tags, while the normal Test task keeps all tests',()=>{
-  function javaFiles(dir){return readdirSync(dir,{withFileTypes:true}).flatMap(e=>e.isDirectory()?javaFiles(join(dir,e.name)):e.name.endsWith('.java')?[join(dir,e.name)]:[]);}
+  const javaFiles = globSync([
+    'backend/services/*/*/src/test/java/**/*.java',
+    'backend/shared/*/src/test/java/**/*.java',
+  ]);
   let integrations=0;
-  for(const module of ['domain','application','event-contract','adapters','runtime','search-runtime','search-query','catalog-runtime'])for(const file of javaFiles(`backend/${module}/src/test/java`)){
+  for(const file of javaFiles){
     const source=readFileSync(file,'utf8');
     if(/@SpringBootTest|@Testcontainers/.test(source)){integrations++;assert.match(source,/@Tag\("integration"\)/,file);}
   }
