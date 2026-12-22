@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { Link } from "react-router-dom";
 import { ApiError, type ApiClient } from "../../shared/api/api-client";
 import { Button } from "../../shared/ui/Button";
 import { StatusMessage } from "../../shared/ui/Feedback";
@@ -39,6 +40,8 @@ export function PrivateAuctionOutcome({ auctionId, client }: Props) {
     <h2 id="auction-private-result-title">본인 입찰 결과</h2>
     {result.status === "LOADING" && <StatusMessage kind="loading">본인 결과를 조회하고 있습니다.</StatusMessage>}
     {result.status === "READY" && <StatusMessage kind={result.outcome === "WON" ? "success" : "empty"}>{messages[result.outcome]}</StatusMessage>}
+    {result.status === "READY" && result.outcome === "WON" &&
+      <Link className="ui-button ui-button--secondary" to={`/me/trades/${encodeURIComponent(auctionId)}`}>거래 확인</Link>}
     {result.status === "AUTH_REQUIRED" && <div className="auction-detail-message">
       <StatusMessage kind="error">본인 결과를 보려면 다시 로그인해 주세요.</StatusMessage>
       <a className="ui-button ui-button--secondary ui-button--md" href="/login">다시 로그인</a>

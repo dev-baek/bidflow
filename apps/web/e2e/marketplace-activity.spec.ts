@@ -74,10 +74,11 @@ async function registerAuction(page: Page, title: string, hour = "12") {
   return (await link.getAttribute("href"))!.split("/").at(-1)!;
 }
 
-test("two accounts publish, bookmark, bid, and see only their own closing activity", async ({ browser, request }) => {
+test("two accounts publish, bookmark, bid, and see only their own closing activity", async ({ browser, request }, testInfo) => {
+  test.setTimeout(120_000);
   const accounts = await request.get(oidc + "/accounts");
   await expect(accounts).toBeOK();
-  const [seller, buyer]: [TestAccount, TestAccount] = await accounts.json();
+  const [seller, buyer, visitor]: [TestAccount, TestAccount, TestAccount] = await accounts.json();
   expect(seller.subject).not.toBe(buyer.subject);
   const sellerContext = await browser.newContext({ ignoreHTTPSErrors: true });
   const buyerContext = await browser.newContext({ ignoreHTTPSErrors: true, viewport: { width: 390, height: 844 } });
@@ -127,6 +128,7 @@ test("two accounts publish, bookmark, bid, and see only their own closing activi
     await setClock(request, seller, "2030-01-01T12:30:00Z");
     await expect(bidding.getByText("낙찰 · 12,000원", { exact: true })).toBeVisible({ timeout: 15_000 });
     await expect(bidding.getByText("내가 낙찰받았습니다.")).toBeVisible({ timeout: 15_000 });
+    await expect(bidding.getByRole("link", { name: "거래 확인" })).toHaveAttribute("href", "/me/trades/" + auctionId);
 
     await bidding.getByRole("link", { name: "마이페이지" }).click();
     await section(bidding, "낙찰 내역");
@@ -162,6 +164,58 @@ test("two accounts publish, bookmark, bid, and see only their own closing activi
     await sale.getByRole("link", { name: title + " 상세 보기" }).click();
     await expect(selling.getByText("낙찰 · 12,000원", { exact: true })).toBeVisible();
     await expect(selling.getByText("승인된 입찰 내역이 없습니다.")).toBeVisible();
+
+    const trade = runtime + "/api/v1/me/auctions/" + auctionId + "/trade";
+    const auth = (account: TestAccount) => ({ Authorization: "Bearer " + account.token });
+    expect((await request.get(trade)).status()).toBe(401);
+    expect((await request.get(trade, { headers: auth(visitor) })).status()).toBe(404);
+    expect((await request.patch(trade + "/confirmation", { headers: auth(visitor) })).status()).toBe(404);
+
+    const capture = async (page: Page, name: string) => {
+      await page.setViewportSize({ width: 1360, height: 900 });
+      await page.screenshot({ path: testInfo.outputPath(name + "-desktop.png"), fullPage: true });
+      await page.setViewportSize({ width: 390, height: 844 });
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+      await page.screenshot({ path: testInfo.outputPath(name + "-mobile.png"), fullPage: true });
+    };
+    await selling.getByRole("link", { name: "마이페이지" }).click();
+    await section(selling, "내 판매");
+    await selling.getByRole("link", { name: title + " 거래 확인" }).click();
+    await expect(selling.getByText("양쪽 확인 대기")).toBeVisible();
+    await expect(selling.getByText("판매자 (나)")).toBeVisible();
+    await selling.getByRole("button", { name: "거래 확인하기" }).click();
+    await selling.getByRole("button", { name: "돌아가기", exact: true }).click();
+    await expect(selling.getByText("양쪽 확인 대기")).toBeVisible();
+    await selling.getByRole("button", { name: "거래 확인하기" }).click();
+    await selling.getByRole("button", { name: "내 확인 제출" }).click();
+    await expect(selling.getByText("상대 확인 대기")).toBeVisible();
+    await capture(selling, "616-awaiting");
+
+    const waiting = await (await request.get(trade, { headers: auth(seller) })).json();
+    expect(waiting).toMatchObject({ status: "AWAITING_OTHER", buyerConfirmedAt: null, completedAt: null, finalPrice: 12000 });
+    const retry = await request.patch(trade + "/confirmation", { headers: auth(seller) });
+    expect(await retry.json()).toMatchObject({ sellerConfirmedAt: waiting.sellerConfirmedAt, completedAt: null });
+
+    await section(bidding, "낙찰 내역");
+    await bidding.getByRole("link", { name: title + " 거래 확인" }).click();
+    await expect(bidding.getByText("내 확인 필요")).toBeVisible();
+    await expect(bidding.getByText("낙찰자 (나)")).toBeVisible();
+    await setClock(request, seller, "2030-01-01T12:32:00Z");
+    await bidding.getByRole("button", { name: "거래 확인하기" }).click();
+    await bidding.getByRole("button", { name: "내 확인 제출" }).click();
+    await expect(bidding.getByText("거래 완료", { exact: true })).toBeVisible();
+    await capture(bidding, "616-completed");
+
+    await selling.getByRole("button", { name: "상태 새로고침" }).click();
+    await expect(selling.getByText("거래 완료", { exact: true })).toBeVisible();
+    const complete = await (await request.get(trade, { headers: auth(buyer) })).json();
+    expect(complete).toMatchObject({ status: "COMPLETED", finalPrice: 12000, sellerConfirmedAt: waiting.sellerConfirmedAt });
+    expect(complete.buyerConfirmedAt).toBeTruthy();
+    expect(complete.completedAt).toBe("2030-01-01T12:32:00Z");
+    const repeated = await request.patch(trade + "/confirmation", { headers: auth(buyer) });
+    expect(await repeated.json()).toEqual(complete);
+    expect(await (await request.get(runtime + "/api/v1/auctions/" + auctionId)).json())
+      .toMatchObject({ outcome: "SOLD", finalPrice: 12000, status: "ENDED" });
   } finally {
     await Promise.all([sellerContext.close(), buyerContext.close()]);
   }
@@ -311,6 +365,9 @@ test("seller edits and cancels scheduled auctions, then relists an unsold produc
 
     await setClock(request, seller, changes.endsAt);
     await expect.poll(async () => (await publicDetail(edited)).outcome).toBe("UNSOLD");
+    const unsoldTrade = runtime + "/api/v1/me/auctions/" + edited + "/trade";
+    expect((await request.get(unsoldTrade, { headers: requestHeaders(seller) })).status()).toBe(404);
+    expect((await request.patch(unsoldTrade + "/confirmation", { headers: requestHeaders(seller) })).status()).toBe(404);
     expect((await request.get(endpoint(edited) + "/relist", { headers: requestHeaders(buyer) })).status()).toBe(404);
     expect((await request.get(endpoint(cancelled) + "/relist", { headers: requestHeaders(seller) })).status()).toBe(409);
     await selling.getByRole("combobox", { name: "경매 상태" }).selectOption("UNSOLD");
@@ -414,6 +471,9 @@ test("auction notifications separate participants from watchers and persist read
     await expect.poll(async () => (await load(watcher)).map(item => item.kind)).toEqual(["WATCH_SOLD", "EXTENDED"]);
     await expect.poll(async () => (await load(seller)).map(item => item.kind)).toEqual(["SOLD"]);
     await expect.poll(async () => (await load(firstBidder)).map(item => item.kind).sort()).toEqual(["EXTENDED", "LOST", "OUTBID"]);
+    const lostTrade = runtime + "/api/v1/me/auctions/" + auction + "/trade";
+    expect((await request.get(lostTrade, { headers: headers(firstBidder) })).status()).toBe(404);
+    expect((await request.patch(lostTrade + "/confirmation", { headers: headers(firstBidder) })).status()).toBe(404);
 
     await first.getByRole("navigation", { name: "주 메뉴" }).getByRole("link", { name: /^알림/ }).click();
     await expect(first.getByRole("heading", { name: "경매 알림" })).toBeVisible();
