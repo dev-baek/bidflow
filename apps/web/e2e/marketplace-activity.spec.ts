@@ -350,7 +350,94 @@ test("seller edits and cancels scheduled auctions, then relists an unsold produc
     await section(bidding, "관심 경매");
     await bidding.getByRole("combobox", { name: "경매 상태" }).selectOption("UNSOLD");
     await expect(bidding.getByRole("link", { name: editedTitle, exact: true })).toHaveAttribute("href", "/auctions/" + edited);
+    const types = async (account: TestAccount) => {
+      const response = await request.get(runtime + "/api/v1/me/notifications", { headers: requestHeaders(account) });
+      return response.ok() ? (await response.json()).items.filter((item: { auctionId: string }) => item.auctionId === edited)
+        .map((item: { kind: string }) => item.kind) : [];
+    };
+    await expect.poll(() => types(buyer)).toEqual(["WATCH_UNSOLD"]);
+    await expect.poll(() => types(seller)).toEqual(["UNSOLD"]);
+
   } finally {
     await Promise.all([sellerContext.close(), buyerContext.close()]);
+  }
+});
+
+test("auction notifications separate participants from watchers and persist read status", async ({ browser, request }, testInfo) => {
+  test.setTimeout(120_000);
+  const accounts = await request.get(oidc + "/accounts");
+  await expect(accounts).toBeOK();
+  const [seller, firstBidder, winner, watcher]: TestAccount[] = await accounts.json();
+  const headers = (actor: TestAccount) => ({ Authorization: "Bearer " + actor.token });
+  const inbox = runtime + "/api/v1/me/notifications";
+  const load = async (actor: TestAccount) => {
+    const response = await request.get(inbox, { headers: headers(actor) });
+    await expect(response).toBeOK();
+    return (await response.json()).items as Array<{ id: string; kind: string; readAt: string | null }>;
+  };
+  const sellerContext = await browser.newContext({ ignoreHTTPSErrors: true });
+  const bidderContext = await browser.newContext({ ignoreHTTPSErrors: true, viewport: { width: 1360, height: 900 } });
+  try {
+    const selling = await sellerContext.newPage();
+    const first = await bidderContext.newPage();
+    await setClock(request, seller, "2030-01-01T15:00:00Z");
+    await Promise.all([login(selling, seller), login(first, firstBidder)]);
+    await Promise.all([registerProfile(selling, "알림 검증 판매자"), registerProfile(first, "첫 입찰자")]);
+    const profile = await request.post(runtime + "/api/v1/me/profile", {
+      headers: headers(winner), data: { nickname: "낙찰 검증 계정" },
+    });
+    expect(profile.status()).toBe(201);
+    const title = "필름 카메라 렌즈 세트";
+    const auction = await registerAuction(selling, title, "15");
+    for (const actor of [firstBidder, watcher]) {
+      const saved = await request.patch(runtime + "/api/v1/me/watchlist/" + auction, { headers: headers(actor), data: { saved: true } });
+      expect(saved.status()).toBe(200);
+    }
+    await setClock(request, seller, "2030-01-01T15:10:00Z");
+    const bid = async (actor: TestAccount, amount: number) => {
+      const response = await request.post(runtime + "/api/v1/auctions/" + auction + "/bid-requests", {
+        headers: { ...headers(actor), "Idempotency-Key": randomUUID() }, data: { bidKind: "DIRECT", amount },
+      });
+      expect(response.status()).toBe(202);
+      const { bidRequestId } = await response.json();
+      await expect.poll(async () => {
+        const result = await request.get(runtime + "/api/v1/bid-requests/" + bidRequestId, { headers: headers(actor) });
+        return result.ok() ? (await result.json()).status : null;
+      }, { timeout: 15_000 }).toBe("ACCEPTED");
+    };
+    await bid(firstBidder, 11000);
+    await setClock(request, seller, "2030-01-01T15:29:00Z");
+    await bid(winner, 12000);
+    await expect.poll(async () => (await load(firstBidder)).map(item => item.kind).sort()).toEqual(["EXTENDED", "OUTBID"]);
+    await setClock(request, seller, "2030-01-01T15:35:00Z");
+    await expect.poll(async () => (await load(winner)).map(item => item.kind)).toEqual(["WON"]);
+    await expect.poll(async () => (await load(watcher)).map(item => item.kind)).toEqual(["WATCH_SOLD", "EXTENDED"]);
+    await expect.poll(async () => (await load(seller)).map(item => item.kind)).toEqual(["SOLD"]);
+    await expect.poll(async () => (await load(firstBidder)).map(item => item.kind).sort()).toEqual(["EXTENDED", "LOST", "OUTBID"]);
+
+    await first.getByRole("navigation", { name: "주 메뉴" }).getByRole("link", { name: /^알림/ }).click();
+    await expect(first.getByRole("heading", { name: "경매 알림" })).toBeVisible();
+    const rows = first.getByRole("list", { name: "경매 알림 목록" });
+    await expect(rows.getByRole("listitem")).toHaveCount(3);
+    await expect(rows.getByText("내 입찰이 패찰되었습니다")).toBeVisible();
+    const outbid = rows.getByRole("listitem").filter({ hasText: "다른 입찰자가 내 입찰가를 앞섰습니다" });
+    await expect(outbid.getByRole("link", { name: title })).toHaveAttribute("href", "/auctions/" + auction);
+    const outbidId = (await load(firstBidder)).find(item => item.kind === "OUTBID")!.id;
+    expect((await request.patch(inbox + "/" + outbidId + "/read", { headers: headers(watcher) })).status()).toBe(404);
+    await outbid.getByRole("button", { name: /읽음으로 표시/ }).click();
+    await expect(outbid.getByText("읽음", { exact: true })).toBeVisible();
+    const before = (await load(firstBidder)).find(item => item.id === outbidId)?.readAt;
+    expect(before).toBeTruthy();
+    expect((await request.patch(inbox + "/" + outbidId + "/read", { headers: headers(firstBidder) })).status()).toBe(204);
+    expect((await load(firstBidder)).find(item => item.id === outbidId)?.readAt).toBe(before);
+
+    await first.getByRole("button", { name: "새로고침" }).click();
+    await expect(outbid.getByText("읽음", { exact: true })).toBeVisible();
+    await first.screenshot({ path: testInfo.outputPath("614-inbox-desktop.png"), fullPage: true });
+    await first.setViewportSize({ width: 390, height: 844 });
+    expect(await first.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+    await first.screenshot({ path: testInfo.outputPath("614-inbox-mobile.png"), fullPage: true });
+  } finally {
+    await Promise.all([sellerContext.close(), bidderContext.close()]);
   }
 });

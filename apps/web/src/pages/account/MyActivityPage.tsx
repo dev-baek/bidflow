@@ -23,6 +23,7 @@ export function MyActivityLayout() {
           <Link to="/me/bids?state=WON" aria-current={won ? "page" : undefined}>낙찰 내역</Link>
           <NavLink to="/me/sales">내 판매</NavLink>
           <NavLink to="/me/watchlist">관심 경매</NavLink>
+          <NavLink to="/me/notifications">경매 알림</NavLink>
           <NavLink to="/me/settings">계정 설정</NavLink>
         </nav>
         <div className="member-workspace__content"><Outlet /></div>

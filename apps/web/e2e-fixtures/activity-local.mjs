@@ -26,7 +26,7 @@ createServer((req, res) => {
     "/.well-known/openid-configuration": { issuer, jwks_uri: issuer + "/jwks" },
     "/jwks": { keys: [key] },
   }[req.url];
-  const response = req.url === "/accounts" ? [randomUUID(), randomUUID()].map(subject => ({ subject, token: issueToken(subject) })) : json;
+  const response = req.url === "/accounts" ? Array.from({ length: 4 }, () => randomUUID()).map(subject => ({ subject, token: issueToken(subject) })) : json;
   res.writeHead(response ? 200 : 404, { "content-type": "application/json", "cache-control": "no-store" });
   res.end(JSON.stringify(response ?? {}));
 }).listen(18204, host);

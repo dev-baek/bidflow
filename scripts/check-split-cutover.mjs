@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 
-const legacyGroups = ['bid-settlement', 'realtime-projection', 'auction-finalization', 'search-projection'];
+const legacyGroups = ['bid-settlement', 'realtime-projection', 'auction-finalization', 'auction-notifications', 'search-projection'];
 
 export function checkSplitCutover(evidence) {
   const { database, legacyRuntime, groups } = evidence ?? {};

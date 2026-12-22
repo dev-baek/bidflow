@@ -1,11 +1,12 @@
 import { Link, NavLink, Outlet, useLocation, useMatch } from "react-router-dom";
 import { useAuth } from "../features/auth/auth-context";
+import { NotificationLink } from "../features/notifications/NotificationLink";
 import { BrandLink } from "../shared/ui/BrandLink";
 import { Button } from "../shared/ui/Button";
 import { MarketplaceSearch } from "../features/listing-search/MarketplaceSearch";
 
-export function SiteLayout() {
-  const { state, signOut } = useAuth();
+export function SiteLayout({ apiBaseUrl }: Readonly<{ apiBaseUrl?: string }>) {
+  const { state, signOut, cognitoAccess } = useAuth();
   const auctionDetail = useMatch("/auctions/:auctionId") !== null;
   const home = useMatch("/") !== null;
   const listingSearch = useMatch("/listings") !== null;
@@ -17,6 +18,7 @@ export function SiteLayout() {
         <nav aria-label="주 메뉴" className="site-header__nav">
           <NavLink to="/" end>홈</NavLink>
           {auctionDetail ? <Link to="/listings" aria-current="location">경매</Link> : <NavLink to="/listings" end>경매</NavLink>}
+          {cognitoAccess && apiBaseUrl && <NotificationLink key={cognitoAccess.id} apiBaseUrl={apiBaseUrl} access={cognitoAccess} />}
         </nav>
         {!home && !listingSearch && <MarketplaceSearch key={key} placement="header" />}
         <div className="site-header__actions">

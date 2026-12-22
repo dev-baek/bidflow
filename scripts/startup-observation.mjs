@@ -1,7 +1,7 @@
 import {isUuid} from './final-settlement.mjs';
 import {parseObservation} from './outbox-delay-observation.mjs';
 
-const groups=['bid-settlement','realtime-projection','auction-finalization','search-projection'];
+const groups=['bid-settlement','realtime-projection','auction-finalization','auction-notifications','search-projection'];
 const topics=['bid-command','bid-event','listing-event'];
 const states=['UP','DOWN','OUT_OF_SERVICE','UNKNOWN'];
 const cases=['unsold','auto-finalization'];

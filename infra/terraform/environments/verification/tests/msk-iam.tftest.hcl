@@ -49,7 +49,7 @@ run "scope_msk_permissions_to_the_real_cluster_topics_and_groups" {
       {
         Effect = "Allow"
         Action = ["kafka-cluster:DescribeGroup", "kafka-cluster:AlterGroup"]
-        Resource = [for name in ["bid-settlement", "realtime-projection", "auction-finalization", "search-projection"] :
+        Resource = [for name in ["bid-settlement", "realtime-projection", "auction-finalization", "auction-notifications", "search-projection"] :
           "arn:aws:kafka:ap-northeast-1:123456789012:group/bidflow-verification-kafka/0123-abc-s1/${name}"
         ]
       },
