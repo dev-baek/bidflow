@@ -2,10 +2,12 @@ package com.bidflow.runtime;
 
 import com.bidflow.adapters.persistence.JdbcAuctionNotifications;
 import com.bidflow.application.auction.AuctionHistoryPosition;
+import com.bidflow.runtime.notification.dto.NotificationEntry;
+import com.bidflow.runtime.notification.dto.NotificationInboxResponse;
+import com.bidflow.runtime.notification.dto.UnreadNotificationResponse;
 import java.security.Principal;
 import java.time.Clock;
 import java.time.format.DateTimeParseException;
-import java.util.List;
 import java.util.UUID;
 import org.springframework.http.CacheControl;
 import org.springframework.http.ResponseEntity;
@@ -24,7 +26,7 @@ class AuctionNotificationController {
     }
 
     @GetMapping
-    ResponseEntity<?> list(Principal viewer, @RequestParam(required = false) String cursor) {
+    ResponseEntity<NotificationInboxResponse> list(Principal viewer, @RequestParam(required = false) String cursor) {
         AuctionHistoryPosition position;
         try {
             position = cursor == null ? null : AuctionHistoryCursor.decode(cursor);
@@ -36,12 +38,13 @@ class AuctionNotificationController {
         boolean more = rows.size() > PAGE_SIZE;
         var items = more ? rows.subList(0, PAGE_SIZE) : rows;
         var next = more ? AuctionHistoryCursor.encode(new AuctionHistoryPosition(items.getLast().occurredAt(), items.getLast().id())) : null;
-        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(new Inbox(items, next));
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+                .body(new NotificationInboxResponse(items.stream().map(AuctionNotificationController::toEntry).toList(), next));
     }
 
     @GetMapping("/unread")
-    ResponseEntity<Unread> unread(Principal viewer) {
-        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(new Unread(notifications.hasUnread(viewer.getName())));
+    ResponseEntity<UnreadNotificationResponse> unread(Principal viewer) {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(new UnreadNotificationResponse(notifications.hasUnread(viewer.getName())));
     }
 
     @PatchMapping("/{id}/read")
@@ -50,6 +53,7 @@ class AuctionNotificationController {
         return ResponseEntity.status(status).cacheControl(CacheControl.noStore()).build();
     }
 
-    record Inbox(List<JdbcAuctionNotifications.Entry> items, String nextCursor) {}
-    record Unread(boolean unread) {}
+    private static NotificationEntry toEntry(JdbcAuctionNotifications.Entry row) {
+        return new NotificationEntry(row.id(), row.auctionId(), row.title(), row.kind(), row.occurredAt(), row.endsAt(), row.readAt());
+    }
 }
