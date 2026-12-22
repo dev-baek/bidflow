@@ -1,13 +1,15 @@
 package com.bidflow.catalog;
 
-import com.bidflow.application.auction.PublicAuctionProduct;
 import com.bidflow.application.auction.SellerProductEdit;
-import org.springframework.web.bind.annotation.PostMapping;
-import org.springframework.web.bind.annotation.RequestBody;
-import org.springframework.web.bind.annotation.RequestParam;
 import com.bidflow.application.listing.ListingRegistrationUnavailableException;
+import com.bidflow.catalog.media.dto.CopyCatalogImageRequest;
+import com.bidflow.catalog.media.dto.ProductDetailsResponse;
+import com.bidflow.catalog.media.dto.ProductDetailsView;
+import com.bidflow.catalog.media.dto.ProductEditRequest;
+import com.bidflow.catalog.media.dto.ProductImagesResponse;
+import com.bidflow.catalog.media.dto.SignedImageResponse;
+import com.bidflow.catalog.media.dto.StageProductRevisionRequest;
 import jakarta.servlet.http.HttpServletRequest;
-import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import org.springframework.http.CacheControl;
@@ -16,7 +18,10 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 @RestController
@@ -33,40 +38,42 @@ class CatalogImagesController {
     }
 
     @GetMapping("/images")
-    ResponseEntity<ImageList> list(@PathVariable UUID auctionId, @RequestParam(required = false) UUID revision, HttpServletRequest request) {
+    ResponseEntity<ProductImagesResponse> list(@PathVariable UUID auctionId, @RequestParam(required = false) UUID revision, HttpServletRequest request) {
         requireCaller(request);
-        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(new ImageList(images.imageIds(auctionId, revision)));
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(new ProductImagesResponse(images.imageIds(auctionId, revision)));
     }
 
     @GetMapping("/images/{imageId}")
-    ResponseEntity<SignedImage> image(@PathVariable UUID auctionId, @PathVariable UUID imageId, @RequestParam(required = false) UUID revision, HttpServletRequest request) {
+    ResponseEntity<SignedImageResponse> image(@PathVariable UUID auctionId, @PathVariable UUID imageId, @RequestParam(required = false) UUID revision, HttpServletRequest request) {
         requireCaller(request);
         return images.signedUrl(auctionId, imageId, revision).map(this::signed)
                 .orElseGet(() -> ResponseEntity.status(HttpStatus.NOT_FOUND).cacheControl(CacheControl.noStore()).build());
     }
 
     @GetMapping("/images/thumbnail")
-    ResponseEntity<SignedImage> thumbnail(@PathVariable UUID auctionId, @RequestParam(required = false) UUID revision, HttpServletRequest request) {
+    ResponseEntity<SignedImageResponse> thumbnail(@PathVariable UUID auctionId, @RequestParam(required = false) UUID revision, HttpServletRequest request) {
         requireCaller(request);
         return images.thumbnail(auctionId, revision).map(this::signed)
                 .orElseGet(() -> ResponseEntity.status(HttpStatus.NOT_FOUND).cacheControl(CacheControl.noStore()).build());
     }
 
     @GetMapping("/product")
-    ResponseEntity<ProductDetails> product(@PathVariable UUID auctionId, @RequestParam(required = false) UUID revision, HttpServletRequest request) {
+    ResponseEntity<ProductDetailsResponse> product(@PathVariable UUID auctionId, @RequestParam(required = false) UUID revision, HttpServletRequest request) {
         requireCaller(request);
-        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(new ProductDetails(images.product(auctionId, revision)));
+        var product = images.product(auctionId, revision);
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(new ProductDetailsResponse(
+                new ProductDetailsView(product.categoryId(), product.conditionGrade(), product.description())));
     }
 
     @PostMapping("/product-revisions")
-    ResponseEntity<Void> stage(@PathVariable UUID auctionId, @RequestBody Stage input, HttpServletRequest request) {
+    ResponseEntity<Void> stage(@PathVariable UUID auctionId, @RequestBody StageProductRevisionRequest input, HttpServletRequest request) {
         requireWriteCaller(request);
-        images.stage(auctionId, input.previous(), input.revision(), input.seller(), input.edit());
+        images.stage(auctionId, input.previous(), input.revision(), input.seller(), toProductEdit(input.edit()));
         return ResponseEntity.noContent().cacheControl(CacheControl.noStore()).build();
     }
 
     @PostMapping("/image-copies")
-    ResponseEntity<Void> copy(@PathVariable UUID auctionId, @RequestBody Copy input, HttpServletRequest request) {
+    ResponseEntity<Void> copy(@PathVariable UUID auctionId, @RequestBody CopyCatalogImageRequest input, HttpServletRequest request) {
         requireWriteCaller(request);
         if (input.legacySource() == null) {
             images.copy(auctionId, input.revision(), input.seller(), input.imageId(), input.uploadId());
@@ -74,6 +81,15 @@ class CatalogImagesController {
             images.copyLegacy(input.seller(), input.legacySource(), input.uploadId());
         }
         return ResponseEntity.noContent().cacheControl(CacheControl.noStore()).build();
+    }
+
+    private static SellerProductEdit toProductEdit(ProductEditRequest edit) {
+        if (edit == null) return null;
+        var requestedImages = edit.images();
+        var edits = requestedImages == null ? null : requestedImages.stream()
+                .map(image -> image == null ? null : new SellerProductEdit.Image(image.imageId(), image.uploadId()))
+                .toList();
+        return new SellerProductEdit(edit.description(), edits);
     }
 
     private void requireWriteCaller(HttpServletRequest request) {
@@ -87,9 +103,6 @@ class CatalogImagesController {
     ResponseEntity<Void> invalid() {
         return ResponseEntity.badRequest().cacheControl(CacheControl.noStore()).build();
     }
-
-    record Stage(String seller, UUID previous, UUID revision, SellerProductEdit edit) {}
-    record Copy(String seller, UUID revision, UUID imageId, UUID uploadId, String legacySource) {}
 
     private void requireCaller(HttpServletRequest request) {
         guard.ifPresent(gate -> gate.require(request, false));
@@ -106,11 +119,7 @@ class CatalogImagesController {
                 .cacheControl(CacheControl.noStore()).build();
     }
 
-    private ResponseEntity<SignedImage> signed(String url) {
-        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(new SignedImage(url));
+    private ResponseEntity<SignedImageResponse> signed(String url) {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(new SignedImageResponse(url));
     }
-
-    record ProductDetails(PublicAuctionProduct product) { }
-    record ImageList(List<UUID> imageIds) { }
-    record SignedImage(String signedUrl) { }
 }

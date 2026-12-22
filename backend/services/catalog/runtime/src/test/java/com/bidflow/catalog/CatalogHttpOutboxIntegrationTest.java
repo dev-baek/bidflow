@@ -256,9 +256,12 @@ class CatalogHttpOutboxIntegrationTest {
                     """.formatted(revision, first, second);
             request(app, "POST", productPath + "-revisions", null, null, stage.replace("\"seller\",\"revision\"", "\"other\",\"revision\""), 404);
             request(app, "POST", productPath + "-revisions", null, null, stage.replace(first.toString(), foreign.toString()), 400);
+            request(app, "POST", productPath + "-revisions", null, null,
+                    stage.replace("{\"imageId\":\"" + first + "\"}", "null"), 400);
             request(app, "POST", productPath + "-revisions", null, null, stage, 204);
-            assertThat(request(app, "GET", productPath, null, null, null, 200).path("product").path("description").asText())
-                    .isEqualTo("Test");
+            assertThat(request(app, "GET", productPath, null, null, null, 200)).isEqualTo(JSON.readTree("""
+                    {"product":{"categoryId":"DIGITAL","conditionGrade":"GOOD","description":"Test"}}
+                    """));
             String selection = "?revision=" + revision;
             assertThat(request(app, "GET", productPath + selection, null, null, null, 200)
                     .path("product").path("description").asText()).isEqualTo("Revised public description");
@@ -395,6 +398,7 @@ class CatalogHttpOutboxIntegrationTest {
             receipt = request(app, "POST", LISTINGS, "alice", receiptKey, body, 202);
             assertThat(receipt.path("state").asText()).isEqualTo("PENDING");
             assertThat(receipt.has("auctionId")).isFalse();
+            assertThat(receipt.has("reasonCode")).isFalse();
             request(app, "POST", LISTINGS, "bob", "stolen-upload", body, 409);
             request(app, "POST", LISTINGS, "alice", receiptKey, body.replace("Catalog Camera", "Another Camera"), 409);
             request(app, "GET", STATUS, "bob", receiptKey, null, 404);
