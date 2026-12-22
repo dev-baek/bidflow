@@ -83,6 +83,8 @@ Kafka는 전역 순서나 exactly-once를 보장한다고 주장하지 않는다
 [backend/shared](backend/shared)에는 여러 서비스가 사용하는 도메인과 애플리케이션 코드, Kafka 이벤트 계약, 상품 이미지 저장소 구현을 둔다. Gradle 모듈 이름과 실제 경로는 [settings.gradle.kts](backend/settings.gradle.kts)에서 확인한다.
 
 Auction의 입찰 접수·결과 API 타입은 [bid/request/dto](backend/services/auction/runtime/src/main/java/com/bidflow/runtime/bid/request/dto)에, 내 입찰 이력 API 타입은 [bid/history/dto](backend/services/auction/runtime/src/main/java/com/bidflow/runtime/bid/history/dto)에 둔다.
+거래 상세·내역은 [trade/dto](backend/services/auction/runtime/src/main/java/com/bidflow/runtime/trade/dto)에, 알림 목록과 읽음 상태는 [notification/dto](backend/services/auction/runtime/src/main/java/com/bidflow/runtime/notification/dto)에 둔다.
+
 Catalog의 [등록·업로드 DTO](backend/services/catalog/runtime/src/main/java/com/bidflow/catalog/registration/dto)와 [상품·이미지 DTO](backend/services/catalog/runtime/src/main/java/com/bidflow/catalog/media/dto)는 Catalog 실행 모듈에 둔다. [검색 DTO](backend/services/search/query/src/main/java/com/bidflow/searchquery/web/dto)는 Search의 조회 모듈에 둔다.
 
 ## 로컬 실행

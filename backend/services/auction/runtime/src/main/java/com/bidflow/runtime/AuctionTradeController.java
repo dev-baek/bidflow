@@ -2,11 +2,12 @@ package com.bidflow.runtime;
 
 import com.bidflow.adapters.persistence.JdbcAuctionTrades;
 import com.bidflow.application.auction.AuctionHistoryPosition;
+import com.bidflow.runtime.trade.dto.TradeDetailsResponse;
+import com.bidflow.runtime.trade.dto.TradeErrorResponse;
+import com.bidflow.runtime.trade.dto.TradeHistoryResponse;
 import java.security.Principal;
 import java.time.Clock;
-import java.time.Instant;
 import java.time.format.DateTimeParseException;
-import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import org.springframework.http.CacheControl;
@@ -56,7 +57,7 @@ class AuctionTradeController {
             filter = state == null ? null : JdbcAuctionTrades.HistoryState.valueOf(state);
             after = cursor == null ? null : AuctionHistoryCursor.decode(cursor);
         } catch (IllegalArgumentException | DateTimeParseException invalid) {
-            return ResponseEntity.badRequest().cacheControl(CacheControl.noStore()).body(new Error("INVALID_TRADE_HISTORY_QUERY"));
+            return ResponseEntity.badRequest().cacheControl(CacheControl.noStore()).body(new TradeErrorResponse("INVALID_TRADE_HISTORY_QUERY"));
         }
         final int limit = 20;
         var rows = trades.history(viewer.getName(), side, filter, after == null ? null : after.createdAt(),
@@ -66,23 +67,18 @@ class AuctionTradeController {
                 ? AuctionHistoryCursor.encode(new AuctionHistoryPosition(visible.getLast().soldAt(), visible.getLast().auctionId()))
                 : null;
         return ResponseEntity.ok().cacheControl(CacheControl.noStore())
-                .body(new Page(visible.stream().map(Details::from).toList(), next));
+                .body(new TradeHistoryResponse(visible.stream().map(AuctionTradeController::toDetails).toList(), next));
     }
 
     private static ResponseEntity<?> response(Optional<JdbcAuctionTrades.Trade> trade) {
-        return trade.<ResponseEntity<?>>map(value -> ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(
-                Details.from(value)))
-                .orElseGet(() -> ResponseEntity.status(404).cacheControl(CacheControl.noStore()).body(new Error("TRADE_NOT_FOUND")));
+        return trade.map(AuctionTradeController::toDetails)
+                .<ResponseEntity<?>>map(details -> ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(details))
+                .orElseGet(() -> ResponseEntity.status(404).cacheControl(CacheControl.noStore()).body(new TradeErrorResponse("TRADE_NOT_FOUND")));
     }
 
-    record Details(UUID auctionId, String title, long finalPrice, Instant soldAt, JdbcAuctionTrades.Role role,
-                   JdbcAuctionTrades.Status status, Instant sellerConfirmedAt, Instant buyerConfirmedAt, Instant completedAt,
-                   boolean hasThumbnail) {
-        static Details from(JdbcAuctionTrades.Trade trade) {
-            return new Details(trade.auctionId(), trade.title(), trade.finalPrice(), trade.soldAt(), trade.role(),
-                    trade.status(), trade.sellerConfirmedAt(), trade.buyerConfirmedAt(), trade.completedAt(), trade.hasThumbnail());
-        }
+    private static TradeDetailsResponse toDetails(JdbcAuctionTrades.Trade trade) {
+        return new TradeDetailsResponse(trade.auctionId(), trade.title(), trade.finalPrice(), trade.soldAt(),
+                trade.role().name(), trade.status().name(), trade.sellerConfirmedAt(), trade.buyerConfirmedAt(),
+                trade.completedAt(), trade.hasThumbnail());
     }
-    record Page(List<Details> items, String nextCursor) {}
-    record Error(String code) {}
 }
