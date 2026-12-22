@@ -24,6 +24,8 @@ export type ListingDraft = Readonly<{
   images: readonly ListingImage[];
 }>;
 
+export type ListingProductSeed = Readonly<Pick<ListingDraft, "title" | "description" | "categoryId" | "conditionGrade">>;
+
 export type ListingField = keyof Omit<ListingDraft, "images"> | "images";
 export type ListingErrors = Readonly<Partial<Record<ListingField, string>>>;
 export type ListingFormState = Readonly<{
@@ -69,6 +71,10 @@ export function createListingFormState(
     draft,
     errors: {},
   };
+}
+
+export function createRelistFormState(product: ListingProductSeed | undefined): ListingFormState {
+  return createListingFormState({ ...initialDraft, ...product });
 }
 
 export function listingFormReducer(

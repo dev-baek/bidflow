@@ -1,12 +1,13 @@
 import { useEffect, useMemo, useReducer, useRef, useState, type ChangeEvent, type FormEvent } from "react";
 import { Link } from "react-router-dom";
 import {
-  createListingFormState,
+  createRelistFormState,
   listingImageAccept,
   listingImageLimit,
   listingFormReducer,
   type ListingField,
   type ListingImage,
+  type ListingProductSeed,
   validateListingDraft,
   validatePhotoSelection,
 } from "../../features/listing-form/listing-form-state";
@@ -25,6 +26,7 @@ export type ListingCreatePageProps = Readonly<{
   cognitoAccess?: AccessTokenSource;
   client?: ApiClient;
   upload?: typeof fetch;
+  relist?: ListingProductSeed;
 }>;
 
 type PresignedUpload = Readonly<{ uploadId: string; objectKey: string; uploadUrl: string; requiredHeaders: Record<string, string> }>;
@@ -47,11 +49,11 @@ export function ListingCreatePage(props: ListingCreatePageProps) {
   return <ListingCreateForm key={JSON.stringify([props.apiBaseUrl, Boolean(props.cognitoAccess)])} {...props} />;
 }
 
-function ListingCreateForm({ now = () => new Date(), apiBaseUrl = "", cognitoAccess, client, upload = fetch }: ListingCreatePageProps) {
+function ListingCreateForm({ now = () => new Date(), apiBaseUrl = "", cognitoAccess, client, upload = fetch, relist }: ListingCreatePageProps) {
   const [state, dispatch] = useReducer(
     listingFormReducer,
     undefined,
-    () => createListingFormState(),
+    () => createRelistFormState(relist),
   );
   const form = useRef<HTMLFormElement>(null);
   const files = useRef(new Map<string, File>());
@@ -146,7 +148,8 @@ function ListingCreateForm({ now = () => new Date(), apiBaseUrl = "", cognitoAcc
   return (
     <PageLayout width="form">
       <form className="listing-create-form" ref={form} noValidate onSubmit={submit} aria-labelledby="listing-create-title">
-        <h1 id="listing-create-title">상품 등록</h1>
+        <h1 id="listing-create-title">{relist ? "유찰 경매 재등록" : "상품 등록"}</h1>
+        {relist && <StatusMessage kind="warning">기존 유찰 경매는 판매 이력에 남습니다. 새 사진, 시작가와 일정을 입력해 주세요.</StatusMessage>}
 
         <section className="listing-create-section" aria-labelledby="listing-photos-title">
           <div className="listing-create-heading">
@@ -266,13 +269,17 @@ function ListingCreateForm({ now = () => new Date(), apiBaseUrl = "", cognitoAcc
             <>
               <StatusMessage kind="success">경매가 생성됐어요.</StatusMessage>
               <Link className="ui-button ui-button--primary ui-button--md" to={`/auctions/${encodeURIComponent(view.auctionId)}`}>경매 상세 보기</Link>
-              {actions.canReset && <Button variant="secondary" onClick={() => {
-                if (registration.reset()) {
-                  files.current.clear();
-                  setSelectionError(undefined);
-                  dispatch({ type: "RESET_DRAFT" });
-                }
-              }}>새 상품 등록</Button>}
+              {actions.canReset && (relist
+                ? <Link className="ui-button ui-button--secondary" to="/listings/new" replace onClick={event => {
+                  if (!registration.reset()) event.preventDefault();
+                }}>새 상품 등록</Link>
+                : <Button variant="secondary" onClick={() => {
+                  if (registration.reset()) {
+                    files.current.clear();
+                    setSelectionError(undefined);
+                    dispatch({ type: "RESET_DRAFT" });
+                  }
+                }}>새 상품 등록</Button>)}
             </>
           )}
           {actions.showSubmit && (
