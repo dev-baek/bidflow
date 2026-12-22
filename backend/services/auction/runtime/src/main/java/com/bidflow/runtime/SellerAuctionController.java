@@ -6,7 +6,6 @@ import com.bidflow.application.auction.PublicAuctionProduct;
 import com.bidflow.domain.bid.WonAmount;
 import com.bidflow.application.auction.SellerProductEdit;
 import com.bidflow.application.storage.ObjectStorage;
-import java.util.HashSet;
 import java.util.List;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.ExceptionHandler;
@@ -21,8 +20,6 @@ import org.slf4j.MDC;
 import org.springframework.http.CacheControl;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
-import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -34,14 +31,16 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/api/v1/me/sales/{auctionId}")
 class SellerAuctionController {
     private final JdbcSellerAuctions auctions;
+    private final SellerProductEditUseCase productEdits;
     private final MemberAccounts members;
     private final Clock clock;
     private final ObjectStorage storage;
     private final Optional<CatalogPublicAuctionRoute> catalog;
 
-    SellerAuctionController(JdbcTemplate jdbc, TransactionTemplate transaction, MemberAccounts members,
+    SellerAuctionController(JdbcSellerAuctions auctions, SellerProductEditUseCase productEdits, MemberAccounts members,
                             Clock clock, Optional<CatalogPublicAuctionRoute> catalog, ObjectStorage storage) {
-        this.auctions = new JdbcSellerAuctions(jdbc, transaction, clock);
+        this.auctions = auctions;
+        this.productEdits = productEdits;
         this.members = members;
         this.clock = clock;
         this.catalog = catalog;
@@ -92,19 +91,8 @@ class SellerAuctionController {
     ResponseEntity<?> editProduct(Principal viewer, @PathVariable UUID auctionId, @RequestBody ProductUpdate request) {
         Long version = version(request.version());
         if (version == null) return error(HttpStatus.BAD_REQUEST, "INVALID_AUCTION_VERSION");
-        String seller = viewer.getName();
-        var entry = auctions.find(auctionId, seller).orElse(null);
-        if (entry == null) return result(Result.NOT_FOUND);
-        if (!entry.editableAt(clock.instant())) return result(Result.NOT_EDITABLE);
-        if (entry.auction().version() != version) return result(Result.VERSION_MISMATCH);
-        members.checkTrade(seller);
-        var edit = new SellerProductEdit(request.description(), request.images());
-        String description = edit.validatedDescription();
-        UUID revision = entry.catalogMedia() ? UUID.randomUUID() : null;
-        List<JdbcSellerAuctions.Photo> photos = revision == null ? legacyPhotos(entry, seller, edit) : List.of();
-        if (revision != null) catalogRequired().stage(auctionId, seller, entry.revision(), revision, edit);
-        return result(members.trade(seller, () -> auctions.updateProduct(
-                auctionId, seller, version, description, photos, revision, correlationId())));
+        return result(productEdits.edit(auctionId, viewer.getName(), version,
+                new SellerProductEdit(request.description(), request.images()), SellerAuctionController::correlationId));
     }
 
     @GetMapping("/relist")
@@ -149,20 +137,6 @@ class SellerAuctionController {
 
     private CatalogPublicAuctionRoute catalogRequired() {
         return catalog.orElseThrow(CatalogPublicAuctionRoute.Unavailable::new);
-    }
-
-    private List<JdbcSellerAuctions.Photo> legacyPhotos(JdbcSellerAuctions.Entry entry, String seller, SellerProductEdit edit) {
-        var existing = auctions.photos(entry.auction().productId());
-        var selected = edit.images().stream().map(image -> {
-            if (image.imageId() == null) return new JdbcSellerAuctions.Photo(
-                    UUID.randomUUID(), SellerProductEdit.uploadKey(seller, image.uploadId(), storage));
-            return existing.stream().filter(photo -> photo.id().equals(image.imageId()))
-                    .findFirst().orElseThrow(() -> new IllegalArgumentException("unknown image"));
-        }).toList();
-        if (new HashSet<>(selected.stream().map(JdbcSellerAuctions.Photo::objectKey).toList()).size() != selected.size()) {
-            throw new IllegalArgumentException("duplicate images");
-        }
-        return selected;
     }
 
     @ExceptionHandler(IllegalArgumentException.class)
