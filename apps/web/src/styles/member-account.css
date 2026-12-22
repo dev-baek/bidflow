@@ -442,3 +442,45 @@
   color: var(--color-text-muted);
   font-size: var(--type-label-size);
 }
+
+.auction-trade__summary {
+  background: var(--color-surface-subtle);
+  border-radius: var(--radius-card);
+  padding: var(--space-4);
+}
+
+.auction-trade__summary h3 {
+  margin: var(--space-2) 0 var(--space-4);
+  overflow-wrap: anywhere;
+}
+
+.auction-trade__summary dl,
+.auction-trade__parties {
+  display: grid;
+  gap: var(--space-3);
+  margin: 0;
+}
+
+.auction-trade__summary dl {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));
+}
+
+.auction-trade dl dd {
+  margin: var(--space-1) 0 0;
+}
+
+.auction-trade__parties > div {
+  border-block-end: 1px solid var(--color-divider);
+  padding-block-end: var(--space-3);
+}
+
+.auction-trade__parties dd {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.auction-trade__back {
+  font-size: var(--type-label-size);
+}

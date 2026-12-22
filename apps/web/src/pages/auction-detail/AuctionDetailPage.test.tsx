@@ -1,8 +1,14 @@
 import { fixtureAccess } from "../../features/auth/test-member.fixture";
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render as renderComponent, screen, waitFor, within } from "@testing-library/react";
+import type { ReactElement } from "react";
+import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiError, type ApiClient } from "../../shared/api/api-client";
 import { AuctionDetailPage } from "./AuctionDetailPage";
+
+function render(element: ReactElement) {
+  return renderComponent(element, { wrapper: MemoryRouter });
+}
 
 const detail = { auctionId: "auction-1", title: "카메라", hasThumbnail: false, currentPrice: 21_000, endsAt: "2030-01-01T12:00:00Z", status: "ACTIVE" as const, auctionVersion: 2, outcome: null, finalPrice: null };
 const updated = { ...detail, currentPrice: 22_000, auctionVersion: 3 };

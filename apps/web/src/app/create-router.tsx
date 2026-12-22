@@ -17,6 +17,7 @@ import { MemberAccountPage } from "../pages/auth/MemberAccountPage";
 import { AuctionDetailPage } from "../pages/auction-detail/AuctionDetailPage";
 import { useAuth } from "../features/auth/auth-context";
 import { AuctionNotificationsPage } from "../pages/account/AuctionNotificationsPage";
+import { AuctionTradePage } from "../pages/account/AuctionTradePage";
 import { SiteLayout } from "./SiteLayout";
 
 export function createAppRouter(apiBaseUrl: string, wsBaseUrl: string) {
@@ -43,6 +44,7 @@ export function createAppRouter(apiBaseUrl: string, wsBaseUrl: string) {
             { path: "sales", element: <MySalesHistoryPage apiBaseUrl={apiBaseUrl} /> },
             { path: "sales/:auctionId/edit", element: <SellerAuctionRoute apiBaseUrl={apiBaseUrl} /> },
             { path: "sales/:auctionId/product", element: <SellerAuctionRoute apiBaseUrl={apiBaseUrl} product /> },
+            { path: "trades/:auctionId", element: <AuctionTradePage apiBaseUrl={apiBaseUrl} /> },
             { path: "notifications", element: <AuctionNotificationsPage apiBaseUrl={apiBaseUrl} /> },
             { path: "watchlist", element: <MyWatchlistPage apiBaseUrl={apiBaseUrl} /> },
             { path: "settings", element: <MemberAccountPage apiBaseUrl={apiBaseUrl} /> },

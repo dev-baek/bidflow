@@ -9,6 +9,9 @@ import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Tag;
@@ -155,6 +158,40 @@ class JdbcAuctionListingHistoryIntegrationTest {
         assertThat(notices.markRead("watch-notified", first.id(), NOW.plusSeconds(20))).isTrue();
         assertThat(notices.find("watch-notified", null, null, 1).getFirst().readAt()).isEqualTo(NOW);
         assertThat(notices.hasUnread("watch-notified")).isTrue();
+    }
+
+    @Test
+    void simultaneousSellerAndBuyerConfirmationCompletesTheSameTradeOnce() throws Exception {
+        UUID auction = listing("trade-seller", "ENDED", NOW.minusSeconds(600), NOW);
+        jdbc.update("""
+                insert into auction_result values (?, 'SOLD', 'trade-buyer', 17200, ?)
+                """, auction, Timestamp.from(NOW));
+        var trades = new JdbcAuctionTrades(jdbc);
+        assertThat(trades.find(auction, "visitor")).isEmpty();
+        assertThat(trades.confirm(auction, "visitor", NOW)).isFalse();
+        assertThat(trades.find(auction, "trade-buyer")).get().extracting(JdbcAuctionTrades.Trade::status)
+                .isEqualTo(JdbcAuctionTrades.Status.AWAITING_BOTH);
+        var barrier = new CyclicBarrier(2);
+        try (var pool = Executors.newFixedThreadPool(2)) {
+            var seller = pool.submit(() -> {
+                barrier.await(5, TimeUnit.SECONDS);
+                return trades.confirm(auction, "trade-seller", NOW.plusSeconds(1));
+            });
+            var buyer = pool.submit(() -> {
+                barrier.await(5, TimeUnit.SECONDS);
+                return trades.confirm(auction, "trade-buyer", NOW.plusSeconds(2));
+            });
+            assertThat(seller.get(5, TimeUnit.SECONDS)).isTrue();
+            assertThat(buyer.get(5, TimeUnit.SECONDS)).isTrue();
+        }
+        var completed = trades.find(auction, "trade-seller").orElseThrow();
+        assertThat(completed.status()).isEqualTo(JdbcAuctionTrades.Status.COMPLETED);
+        assertThat(completed.finalPrice()).isEqualTo(17200);
+        assertThat(completed.sellerConfirmedAt()).isEqualTo(NOW.plusSeconds(1));
+        assertThat(completed.buyerConfirmedAt()).isEqualTo(NOW.plusSeconds(2));
+        assertThat(completed.completedAt()).isEqualTo(NOW.plusSeconds(2));
+        assertThat(trades.confirm(auction, "trade-seller", NOW.plusSeconds(20))).isTrue();
+        assertThat(trades.find(auction, "trade-seller")).contains(completed);
     }
 
     private static UUID listing(String seller, String status, Instant startsAt, Instant endsAt) {
