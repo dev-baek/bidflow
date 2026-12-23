@@ -55,7 +55,11 @@ async function setClock(request: APIRequestContext, account: TestAccount, instan
   expect(response.status()).toBe(204);
 }
 
-async function registerAuction(page: Page, title: string, hour = "12") {
+function activitySchedule(hour: string) {
+  return { start: `2030-01-01T${hour}:10`, end: `2030-01-01T${hour}:30` };
+}
+
+async function registerAuction(page: Page, title: string, schedule = activitySchedule("12")) {
   const reset = page.getByRole("button", { name: "새 상품 등록" });
   if (await reset.isVisible()) await reset.click();
   else await page.getByRole("link", { name: "상품 등록", exact: true }).click();
@@ -64,11 +68,18 @@ async function registerAuction(page: Page, title: string, hour = "12") {
   await page.getByLabel("카테고리").selectOption("DIGITAL");
   await page.getByLabel("상품 상태").selectOption("GOOD");
   await page.getByLabel("시작가 (원)").fill("10000");
-  await page.getByLabel("시작 시각 (UTC)").fill(`2030-01-01T${hour}:10`);
-  await page.getByLabel("마감 시각 (UTC)").fill(`2030-01-01T${hour}:30`);
+  await page.getByLabel("시작 시각 (UTC)").fill(schedule.start);
+  await page.getByLabel("마감 시각 (UTC)").fill(schedule.end);
   await page.getByLabel("사진 추가").setInputFiles(auctionPhoto);
   await expect(page.getByText("업로드 완료")).toBeVisible({ timeout: 15_000 });
-  await page.getByRole("button", { name: "상품 등록", exact: true }).click();
+  const [response] = await Promise.all([
+    page.waitForResponse(result => result.url() === api + "/api/v1/listings" && result.request().method() === "POST"),
+    page.getByRole("button", { name: "상품 등록", exact: true }).click(),
+  ]);
+  if (process.env.BIDFLOW_SPLIT_PRODUCT_EDIT === "1") {
+    expect(response.status()).toBe(202);
+    expect(await response.json()).toMatchObject({ state: "PENDING" });
+  }
   const link = page.getByRole("link", { name: "경매 상세 보기" });
   await expect(link).toHaveAttribute("href", /^\/auctions\/[a-f0-9-]{36}$/, { timeout: 15_000 });
   return (await link.getAttribute("href"))!.split("/").at(-1)!;
@@ -293,8 +304,8 @@ test("seller edits and cancels scheduled auctions, then relists an unsold produc
     await Promise.all([registerProfile(selling, "판매 관리 검증"), registerProfile(bidding, "구매자 접근 검증")]);
     const editedTitle = "올림푸스 필름 카메라";
     const cancelledTitle = "휴대용 CD 플레이어";
-    const edited = await registerAuction(selling, editedTitle, "13");
-    const cancelled = await registerAuction(selling, cancelledTitle, "13");
+    const edited = await registerAuction(selling, editedTitle, activitySchedule("13"));
+    const cancelled = await registerAuction(selling, cancelledTitle, activitySchedule("13"));
     const scheduled = await (await request.get(endpoint(edited), { headers: requestHeaders(seller) })).json();
     const changes = { version: scheduled.version, startingPrice: 17000,
       startsAt: "2030-01-01T13:20:00Z", endsAt: "2030-01-01T13:40:00Z" };
@@ -491,7 +502,7 @@ test("auction notifications separate participants from watchers and persist read
     });
     expect(profile.status()).toBe(201);
     const title = "필름 카메라 렌즈 세트";
-    const auction = await registerAuction(selling, title, "15");
+    const auction = await registerAuction(selling, title, activitySchedule("15"));
     for (const actor of [firstBidder, watcher]) {
       const saved = await request.patch(runtime + "/api/v1/me/watchlist/" + auction, { headers: headers(actor), data: { saved: true } });
       expect(saved.status()).toBe(200);
@@ -545,5 +556,92 @@ test("auction notifications separate participants from watchers and persist read
     await first.screenshot({ path: testInfo.outputPath("614-inbox-mobile.png"), fullPage: true });
   } finally {
     await Promise.all([sellerContext.close(), bidderContext.close()]);
+  }
+});
+
+test("seller edits Catalog product details and photos across split services", async ({ browser, request }) => {
+  test.skip(process.env.BIDFLOW_SPLIT_PRODUCT_EDIT !== "1", "Requires the split-service activity fixture.");
+  const accounts = await request.get(oidc + "/accounts");
+  await expect(accounts).toBeOK();
+  const [seller, buyer]: [TestAccount, TestAccount] = await accounts.json();
+  const sellerContext = await browser.newContext({ ignoreHTTPSErrors: true });
+  const buyerContext = await browser.newContext({ ignoreHTTPSErrors: true });
+
+  try {
+    const retirement = await request.get(runtime + "/internal/v1/listing-cutover/retirement");
+    expect(retirement.status()).toBe(401);
+    const selling = await sellerContext.newPage();
+    const buying = await buyerContext.newPage();
+    await Promise.all([login(selling, seller), login(buying, buyer)]);
+    await registerProfile(selling, "분리 출품 검증");
+    const now = Date.now();
+    await setClock(request, seller, new Date(now).toISOString());
+    const title = "분리 서비스 수정 카메라 " + randomUUID().slice(0, 8);
+    const id = await registerAuction(selling, title, {
+      start: new Date(now + 30 * 60_000).toISOString().slice(0, 16),
+      end: new Date(now + 60 * 60_000).toISOString().slice(0, 16),
+    });
+
+    const query = new URLSearchParams({ q: title });
+    await expect.poll(async () => {
+      const response = await request.get("http://127.0.0.1:18087/api/v1/listings/search?" + query);
+      return response.ok() && (await response.json()).items.some((item: { auctionId: string }) => item.auctionId === id);
+    }, { timeout: 20_000 }).toBe(true);
+
+    await buying.getByRole("navigation", { name: "주 메뉴" }).getByRole("link", { name: "경매" }).click();
+    await buying.getByRole("searchbox", { name: "검색어", exact: true }).fill(title);
+    await buying.getByRole("button", { name: "검색", exact: true }).click();
+    await buying.getByRole("link", { name: title, exact: true }).click();
+    await expect(buying).toHaveURL(web + "/auctions/" + id);
+
+    const catalogProduct = "http://127.0.0.1:18086/internal/v1/auctions/" + id + "/product";
+    const publicAuction = runtime + "/api/v1/auctions/" + id;
+    const before = await request.get(publicAuction);
+    const originalCatalog = await request.get(catalogProduct);
+    const originalImages = await request.get(publicAuction + "/images");
+    await expect(before).toBeOK();
+    await expect(originalCatalog).toBeOK();
+    await expect(originalImages).toBeOK();
+    const original = await before.json();
+    const originalProduct = await originalCatalog.json();
+    const { imageIds: [originalId] } = await originalImages.json();
+    expect(originalId).toBeTruthy();
+    expect(original.product).toEqual(originalProduct.product);
+    await expect(buying.getByText(original.product.description, { exact: true })).toBeVisible();
+
+    const description = "분리 서비스에서 사진 순서와 함께 수정한 카메라 설명입니다.";
+    await selling.getByRole("link", { name: "마이페이지" }).click();
+    await section(selling, "내 판매");
+    await selling.getByRole("combobox", { name: "경매 상태" }).selectOption("SCHEDULED");
+    await selling.getByRole("link", { name: title + " 수정·취소" }).click();
+    await selling.getByRole("link", { name: "상품 설명·사진 편집" }).click();
+    await selling.getByLabel("공개 상품 설명").fill(description);
+    await selling.getByLabel(/상품 사진 \(/).setInputFiles(auctionPhoto);
+    await selling.getByRole("button", { name: "사진 2 앞으로" }).click();
+    await selling.getByRole("button", { name: "상품 정보 저장" }).click();
+    await expect(selling).toHaveURL(/\/me\/sales\?state=SCHEDULED$/);
+
+    const after = await request.get(publicAuction);
+    const updatedImages = await request.get(publicAuction + "/images");
+    const baseAfter = await request.get(catalogProduct);
+    await expect(after).toBeOK();
+    await expect(updatedImages).toBeOK();
+    await expect(baseAfter).toBeOK();
+    expect(await after.json()).toMatchObject({
+      status: "SCHEDULED", auctionVersion: original.auctionVersion + 1, product: { description },
+    });
+    expect(await baseAfter.json()).toEqual(originalProduct);
+    const { imageIds } = await updatedImages.json();
+    expect(imageIds).toHaveLength(2);
+    expect(imageIds[0]).not.toBe(originalId);
+    expect(imageIds[1]).toBe(originalId);
+
+    await buying.reload();
+    await expect(buying.getByText(description, { exact: true })).toBeVisible();
+    const firstPhoto = buying.getByRole("img", { name: title + " 사진 1", exact: true });
+    await expect(firstPhoto).toHaveAttribute("src", new RegExp("/images/" + imageIds[0] + "$"));
+    await expect.poll(() => firstPhoto.evaluate(image => (image as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
+  } finally {
+    await Promise.all([sellerContext.close(), buyerContext.close()]);
   }
 });

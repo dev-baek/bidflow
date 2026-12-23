@@ -51,7 +51,7 @@ class CognitoHttpSecurityConfiguration {
         }
         return http
                 .authorizeHttpRequests(authorize -> {
-                    if (environment.matchesProfiles("catalog-aws")) {
+                    if (environment.matchesProfiles(CatalogRegistrationRoute.LOCAL_CUTOVER_PROFILE, "catalog-aws")) {
                         // The controller verifies the dedicated Catalog-to-Auction proof, not a buyer token.
                         authorize.requestMatchers(HttpMethod.GET, CutoverProof.RETIREMENT_PATH).permitAll();
                     }
