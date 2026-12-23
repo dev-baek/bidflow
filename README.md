@@ -127,6 +127,14 @@ sh scripts/run-marketplace-activity-e2e.sh --split-registration-recovery
 
 경매 생성 컨슈머를 처음에는 중지해 Catalog의 `202 PENDING`을 재현한다. 같은 탭을 새로고침하고 판매자가 다시 로그인해 같은 접수를 조회하면 실행기가 격리 Auction 프로세스를 종료한다. 브라우저가 조회 실패를 확인한 뒤 컨슈머를 켜서 재시작하고, 같은 접수가 `CREATED`로 바뀌는지 확인한다. 출품 POST, Auction DB의 경매, 독립 Search 결과는 각각 한 건이어야 한다. 실행기는 브라우저 신호를 최대 90초, 서비스 준비 상태를 최대 60초 기다린다. 실패 시 출력한 임시 로그 디렉터리에서 Auction의 시작 전후 로그를 확인할 수 있다.
 
+분리 서비스에서 출품부터 입찰·낙찰·거래 완료까지 확인하려면 다음 명령을 실행한다.
+
+```sh
+sh scripts/run-marketplace-activity-e2e.sh --split-trade
+```
+
+독립 Search의 상품 노출·가격 갱신·마감 후 제외, 공개 낙찰가, 판매자와 낙찰자의 거래 확인, 완료 알림 중복 방지와 제3자의 조회·확인 차단을 검증한다. Search의 테스트 시각은 마감 직전으로 고정하므로 결과에서 상품이 사라지려면 마감 이벤트가 색인에 반영돼야 한다.
+
 ```bash
 SPRING_PROFILES_ACTIVE=local ./backend/gradlew -p backend :runtime:bootRun \
   --args='--bidflow.outbox.fixed-delay-ms=1000'

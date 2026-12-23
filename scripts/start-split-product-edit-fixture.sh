@@ -47,9 +47,19 @@ SPRING_PROFILES_ACTIVE=local-catalog,catalog-creation,catalog-cutover SPRING_FLY
   --bidflow.catalog.auction-port=18085 > "$work/catalog.log" 2>&1 &
 catalog_pid=$!
 
+set --
+if [ "$trade" = 1 ]; then
+  start_seconds=$(( ($(date +%s) / 60 + 30) * 60 ))
+  end_seconds=$((start_seconds + 20 * 60))
+  export BIDFLOW_SPLIT_TRADE_START_MS=$((start_seconds * 1000))
+  export BIDFLOW_SPLIT_TRADE_END_MS=$((end_seconds * 1000))
+  # Before the close so a missing close event would leave the listing visible, within the event's future-skew allowance.
+  search_clock=$(node -p "new Date(($end_seconds - 30) * 1000).toISOString()")
+  set -- --spring.profiles.active=local-split-e2e --bidflow.search.e2e-clock="$search_clock"
+fi
 KAFKA_BOOTSTRAP_SERVERS=127.0.0.1:19092 BIDFLOW_SEARCH_ENDPOINT=http://127.0.0.1:19200 \
   "$java_bin" -jar backend/services/search/runtime/build/libs/search-runtime-0.0.1-SNAPSHOT.jar \
-  --server.address=127.0.0.1 --server.port=18087 > "$work/search.log" 2>&1 &
+  --server.address=127.0.0.1 --server.port=18087 "$@" > "$work/search.log" 2>&1 &
 search_pid=$!
 
 export BIDFLOW_DATABASE_USER=bidflow_auction_runtime BIDFLOW_DATABASE_PASSWORD="$AUCTION_RUNTIME_PASSWORD"

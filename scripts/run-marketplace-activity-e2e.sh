@@ -3,11 +3,13 @@ set -eu
 cd "$(dirname "$0")/.."
 
 recovery=0
+trade=0
 case "$#:$*" in
   0:) split=0 ;;
   1:--split-product-edit) split=1; export POSTGRES_DB=postgres ;;
   1:--split-registration-recovery) split=1; recovery=1; export POSTGRES_DB=postgres ;;
-  *) printf '%s\n' "Usage: $0 [--split-product-edit | --split-registration-recovery]" >&2; exit 2 ;;
+  1:--split-trade) split=1; trade=1; export POSTGRES_DB=postgres ;;
+  *) printf '%s\n' "Usage: $0 [--split-product-edit | --split-registration-recovery | --split-trade]" >&2; exit 2 ;;
 esac
 
 umask 077
@@ -113,13 +115,17 @@ wait_ready 18085 "$runtime_pid"
 if [ "$split" = 1 ]; then
   wait_ready 18086 "$catalog_pid"
   wait_ready 18087 "$search_pid"
-  set -- --grep 'product details and photos across split services'
+  if [ "$trade" = 1 ]; then
+    set -- --grep 'two accounts publish, bookmark, bid, and see only their own closing activity'
+  else
+    set -- --grep 'product details and photos across split services'
+  fi
 else
   set --
 fi
 run_browser() (
   cd apps/web
-  export BIDFLOW_ACTIVITY_E2E=1 BIDFLOW_SPLIT_PRODUCT_EDIT="$split"
+  export BIDFLOW_ACTIVITY_E2E=1 BIDFLOW_SPLIT_PRODUCT_EDIT="$((split - recovery - trade))"
   exec node node_modules/@playwright/test/cli.js test --config playwright.activity.config.ts "$@"
 )
 
