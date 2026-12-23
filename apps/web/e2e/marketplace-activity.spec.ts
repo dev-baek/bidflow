@@ -269,7 +269,7 @@ test("two accounts publish, bookmark, bid, and see only their own closing activi
     const complete = await (await request.get(trade, { headers: auth(buyer) })).json();
     expect(complete).toMatchObject({ status: "COMPLETED", finalPrice: 12000, sellerConfirmedAt: waiting.sellerConfirmedAt });
     expect(complete.buyerConfirmedAt).toBeTruthy();
-    expect(complete.completedAt).toBe(confirmedAt);
+    expect(Date.parse(complete.completedAt)).toBe(Date.parse(confirmedAt));
     const repeated = await request.patch(trade + "/confirmation", { headers: auth(buyer) });
     expect(await repeated.json()).toEqual(complete);
     expect(await (await request.get(runtime + "/api/v1/auctions/" + auctionId)).json())
