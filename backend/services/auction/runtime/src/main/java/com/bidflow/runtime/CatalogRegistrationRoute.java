@@ -45,8 +45,9 @@ import org.springframework.web.servlet.config.annotation.InterceptorRegistry;
 import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
 
 @RestController
-@Profile({"local & catalog-creation & catalog-cutover & !verification & !msk", "catalog-aws", "catalog-aws-events"})
+@Profile({CatalogRegistrationRoute.LOCAL_CUTOVER_PROFILE, "catalog-aws", "catalog-aws-events"})
 class CatalogRegistrationRoute implements HandlerInterceptor, WebMvcConfigurer, AutoCloseable {
+    static final String LOCAL_CUTOVER_PROFILE = "local & catalog-creation & catalog-cutover & !verification & !msk";
     private static final String UPLOAD = "/api/v1/uploads/presign";
     private static final String LISTINGS = "/api/v1/listings";
     private static final String RECEIPT = "/api/v1/me/listing-registration";

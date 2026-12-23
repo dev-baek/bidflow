@@ -27,3 +27,10 @@ dependencies {
     testImplementation("org.springframework:spring-test")
     testImplementation("org.testcontainers:kafka:1.21.3")
 }
+
+// The loopback Catalog launcher is only available on the test classpath.
+tasks.register("printSplitActivityClasspath") {
+    val testSource = sourceSets.test.get()
+    dependsOn(testSource.classesTaskName)
+    doLast { println(testSource.runtimeClasspath.asPath) }
+}

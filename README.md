@@ -113,6 +113,12 @@ make local-up-search
 
 Catalog·Auction·Search를 별도 실행해 출품·검색·입찰·낙찰과 Auction 중단 후 동일 등록 복구를 검증하려면 [분리 서비스 브라우저 실행 절차 및 결과](docs/reports/issue-507-local-split-marketplace-journey.md)를 참고한다. 이 문서는 ID 기반 인증 제거 전의 검증 증적이며 실행 절차는 현재 인증 계약에 맞춰 재검증해야 한다.
 
+현재 인증 계약으로 분리 서비스의 판매자 상품 수정을 검증하려면 Java 21, Node 24, Docker와 Playwright Chromium을 준비한 뒤 아래 명령을 실행한다. 격리 Compose와 서비스별 PostgreSQL DB를 사용한다. 브라우저는 Cognito 대역으로 로그인하고 실제 로컬 서비스에서 출품 접수, 독립 Search 색인, 설명·사진 수정과 구매자 상세를 확인한다.
+
+```sh
+sh scripts/run-marketplace-activity-e2e.sh --split-product-edit
+```
+
 ```bash
 SPRING_PROFILES_ACTIVE=local ./backend/gradlew -p backend :runtime:bootRun \
   --args='--bidflow.outbox.fixed-delay-ms=1000'
