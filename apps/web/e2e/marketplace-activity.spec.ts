@@ -83,7 +83,7 @@ async function submitListing(page: Page, title: string, schedule: ReturnType<typ
 
 async function registerAuction(page: Page, title: string, schedule = activitySchedule("12")) {
   const response = await submitListing(page, title, schedule);
-  if (process.env.BIDFLOW_SPLIT_PRODUCT_EDIT === "1") {
+  if (process.env.BIDFLOW_SPLIT_PRODUCT_EDIT === "1" || process.env.BIDFLOW_SPLIT_TRADE_START_MS) {
     expect(response.status()).toBe(202);
     expect(await response.json()).toMatchObject({ state: "PENDING" });
   }
@@ -94,6 +94,13 @@ async function registerAuction(page: Page, title: string, schedule = activitySch
 
 test("two accounts publish, bookmark, bid, and see only their own closing activity", async ({ browser, request }, testInfo) => {
   test.setTimeout(120_000);
+  const tradeStart = process.env.BIDFLOW_SPLIT_TRADE_START_MS;
+  const startsAt = tradeStart ? new Date(Number(tradeStart)) : new Date("2030-01-01T12:10:00Z");
+  const endsAt = tradeStart
+    ? new Date(Number(process.env.BIDFLOW_SPLIT_TRADE_END_MS))
+    : new Date("2030-01-01T12:30:00Z");
+  const confirmedAt = new Date(endsAt.getTime() + 2 * 60_000).toISOString();
+  const schedule = { start: startsAt.toISOString().slice(0, 16), end: endsAt.toISOString().slice(0, 16) };
   const accounts = await request.get(oidc + "/accounts");
   await expect(accounts).toBeOK();
   const [seller, buyer, visitor]: [TestAccount, TestAccount, TestAccount] = await accounts.json();
@@ -103,7 +110,7 @@ test("two accounts publish, bookmark, bid, and see only their own closing activi
   try {
     const selling = await sellerContext.newPage();
     const bidding = await buyerContext.newPage();
-    await setClock(request, seller, "2030-01-01T12:00:00Z");
+    await setClock(request, seller, tradeStart ? new Date().toISOString() : "2030-01-01T12:00:00Z");
     await Promise.all([login(selling, seller), login(bidding, buyer)]);
     await Promise.all([registerProfile(selling, "통합검증 판매자"), registerProfile(bidding, "통합검증 구매자")]);
     await section(bidding, "내 입찰");
@@ -112,13 +119,17 @@ test("two accounts publish, bookmark, bid, and see only their own closing activi
     await expect(bidding.getByText("아직 저장한 경매가 없습니다.")).toBeVisible();
 
     const title = "통합검증 필름 카메라 " + randomUUID().slice(0, 8);
-    const auctionId = await registerAuction(selling, title);
-    await setClock(request, seller, "2030-01-01T12:10:00Z");
+    const auctionId = await registerAuction(selling, title, schedule);
+    await setClock(request, seller, startsAt.toISOString());
     const search = new URLSearchParams({ q: title, sort: "RELEVANCE" });
-    await expect.poll(async () => {
-      const response = await request.get(runtime + "/api/v1/listings/search?" + search);
-      return response.ok() && (await response.json()).items.some((item: { auctionId: string }) => item.auctionId === auctionId);
-    }, { timeout: 15_000 }).toBe(true);
+    const searchUrl = (tradeStart ? "http://127.0.0.1:18087" : runtime) + "/api/v1/listings/search?" + search;
+    const searchResults = async () => {
+      const response = await request.get(searchUrl);
+      return response.ok() ? (await response.json()).items : null;
+    };
+    await expect.poll(searchResults, { timeout: 15_000 }).toEqual(
+      expect.arrayContaining([expect.objectContaining({ auctionId, status: "ACTIVE" })]),
+    );
 
     await bidding.getByRole("navigation", { name: "주 메뉴" }).getByRole("link", { name: "경매" }).click();
     await bidding.getByRole("searchbox", { name: "검색어", exact: true }).fill(title);
@@ -143,9 +154,17 @@ test("two accounts publish, bookmark, bid, and see only their own closing activi
     await expect(bidding.getByText("입찰이 승인되었습니다. 이 요청 처리 당시 최고 입찰자였습니다.")).toBeVisible({ timeout: 15_000 });
     await expect(bidding.getByText("승인 입찰 요청", { exact: true }).locator("..")).toHaveText(/1건/);
     await expect(bidding.getByText("최소 입찰가", { exact: true }).locator("..")).toHaveText(/13,000원/);
-    await setClock(request, seller, "2030-01-01T12:30:00Z");
+    if (tradeStart) {
+      await expect.poll(searchResults, { timeout: 20_000 }).toEqual(
+        expect.arrayContaining([expect.objectContaining({ auctionId, currentPrice: 12000, status: "ACTIVE" })]),
+      );
+    }
+    await setClock(request, seller, endsAt.toISOString());
     await expect(bidding.getByText("낙찰 · 12,000원", { exact: true })).toBeVisible({ timeout: 15_000 });
     await expect(bidding.getByText("내가 낙찰받았습니다.")).toBeVisible({ timeout: 15_000 });
+    if (tradeStart) {
+      await expect.poll(searchResults, { timeout: 20_000 }).toEqual([]);
+    }
     await expect(bidding.getByRole("link", { name: "거래 확인" })).toHaveAttribute("href", "/me/trades/" + auctionId);
 
     await bidding.getByRole("link", { name: "마이페이지" }).click();
@@ -239,7 +258,7 @@ test("two accounts publish, bookmark, bid, and see only their own closing activi
     await bidding.getByRole("link", { name: title + " 거래 확인" }).click();
     await expect(bidding.getByText("내 확인 필요")).toBeVisible();
     await expect(bidding.getByText("낙찰자 (나)")).toBeVisible();
-    await setClock(request, seller, "2030-01-01T12:32:00Z");
+    await setClock(request, seller, confirmedAt);
     await bidding.getByRole("button", { name: "거래 확인하기" }).click();
     await bidding.getByRole("button", { name: "내 확인 제출" }).click();
     await expect(bidding.getByText("거래 완료", { exact: true })).toBeVisible();
@@ -250,7 +269,7 @@ test("two accounts publish, bookmark, bid, and see only their own closing activi
     const complete = await (await request.get(trade, { headers: auth(buyer) })).json();
     expect(complete).toMatchObject({ status: "COMPLETED", finalPrice: 12000, sellerConfirmedAt: waiting.sellerConfirmedAt });
     expect(complete.buyerConfirmedAt).toBeTruthy();
-    expect(complete.completedAt).toBe("2030-01-01T12:32:00Z");
+    expect(complete.completedAt).toBe(confirmedAt);
     const repeated = await request.patch(trade + "/confirmation", { headers: auth(buyer) });
     expect(await repeated.json()).toEqual(complete);
     expect(await (await request.get(runtime + "/api/v1/auctions/" + auctionId)).json())
@@ -261,6 +280,10 @@ test("two accounts publish, bookmark, bid, and see only their own closing activi
       expect(notices[0]).toMatchObject({ occurredAt: complete.completedAt, readAt: null });
     }
     expect(await received(visitor)).toEqual([]);
+    await selling.getByRole("link", { name: "거래 내역으로 돌아가기" }).click();
+    await selling.getByLabel("거래 유형").selectOption("SELLER");
+    await selling.getByLabel("거래 상태").selectOption("COMPLETED");
+    await expect(sellingTrade.getByText("거래 완료", { exact: true })).toBeVisible();
     await bidding.getByRole("link", { name: "거래 내역으로 돌아가기" }).click();
     await bidding.getByLabel("거래 유형").selectOption("SELLER");
     await expect(bidding.getByText("선택한 조건에 해당하는 거래가 없습니다.")).toBeVisible();
