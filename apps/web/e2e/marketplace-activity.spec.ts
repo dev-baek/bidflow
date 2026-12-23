@@ -1,3 +1,5 @@
+import { writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
 import { randomUUID } from "node:crypto";
 import { auctionPhoto } from "../e2e-fixtures/auction-photo";
@@ -59,7 +61,7 @@ function activitySchedule(hour: string) {
   return { start: `2030-01-01T${hour}:10`, end: `2030-01-01T${hour}:30` };
 }
 
-async function registerAuction(page: Page, title: string, schedule = activitySchedule("12")) {
+async function submitListing(page: Page, title: string, schedule: ReturnType<typeof activitySchedule>) {
   const reset = page.getByRole("button", { name: "새 상품 등록" });
   if (await reset.isVisible()) await reset.click();
   else await page.getByRole("link", { name: "상품 등록", exact: true }).click();
@@ -76,6 +78,11 @@ async function registerAuction(page: Page, title: string, schedule = activitySch
     page.waitForResponse(result => result.url() === api + "/api/v1/listings" && result.request().method() === "POST"),
     page.getByRole("button", { name: "상품 등록", exact: true }).click(),
   ]);
+  return response;
+}
+
+async function registerAuction(page: Page, title: string, schedule = activitySchedule("12")) {
+  const response = await submitListing(page, title, schedule);
   if (process.env.BIDFLOW_SPLIT_PRODUCT_EDIT === "1") {
     expect(response.status()).toBe(202);
     expect(await response.json()).toMatchObject({ state: "PENDING" });
@@ -643,5 +650,83 @@ test("seller edits Catalog product details and photos across split services", as
     await expect.poll(() => firstPhoto.evaluate(image => (image as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
   } finally {
     await Promise.all([sellerContext.close(), buyerContext.close()]);
+  }
+});
+
+test("seller recovers the same split registration after Auction restarts", async ({ browser, request }) => {
+  const fixtureDir = process.env.BIDFLOW_SPLIT_RECOVERY_DIR;
+  test.skip(!fixtureDir, "Requires the split registration recovery runner.");
+  test.setTimeout(120_000);
+  const accounts = await request.get(oidc + "/accounts");
+  await expect(accounts).toBeOK();
+  const [seller]: TestAccount[] = await accounts.json();
+  const context = await browser.newContext({ ignoreHTTPSErrors: true });
+  try {
+    const page = await context.newPage();
+    await login(page, seller);
+    await registerProfile(page, "출품 복구 검증");
+
+    const lookupUrl = api + "/api/v1/me/listing-registration";
+    let posts = 0;
+    const lookupKeys = new Set<string | undefined>();
+    page.on("request", call => {
+      if (call.url() === api + "/api/v1/listings" && call.method() === "POST") posts++;
+      if (call.url() === lookupUrl && call.method() === "GET") lookupKeys.add(call.headers()["idempotency-key"]);
+    });
+    const now = Date.now();
+    const title = "분리 출품 복구 " + randomUUID().slice(0, 8);
+    const receipt = await submitListing(page, title, {
+      start: new Date(now + 30 * 60_000).toISOString().slice(0, 16),
+      end: new Date(now + 60 * 60_000).toISOString().slice(0, 16),
+    });
+    expect(receipt.status()).toBe(202);
+    const pending = await receipt.json();
+    expect(pending).toMatchObject({ state: "PENDING" });
+    expect(pending).not.toHaveProperty("auctionId");
+    const key = await receipt.request().headerValue("idempotency-key");
+    expect(key).toBeTruthy();
+
+    const waiting = page.getByText("경매 생성 대기 중", { exact: false });
+    const detail = page.getByRole("link", { name: "경매 상세 보기" });
+    await expect(waiting).toBeVisible();
+
+    await page.reload();
+    // Cognito tokens are in memory. Sign in again in the same tab to restore the stored receipt.
+    await page.goto(web + "/login");
+    await submitNativeLogin(page);
+    await expect(page).toHaveURL(web + "/");
+    const [restored] = await Promise.all([
+      page.waitForResponse(response => response.url() === lookupUrl && response.ok(), { timeout: 20_000 }),
+      page.getByRole("main").getByRole("link", { name: "상품 등록하기" }).click(),
+    ]);
+    expect(await restored.json()).toEqual(pending);
+    await expect(waiting).toBeVisible();
+
+    const [outage] = await Promise.all([
+      page.waitForResponse(response => response.url() === lookupUrl && response.status() === 502, { timeout: 30_000 }),
+      writeFile(join(fixtureDir!, "stop-auction"), ""),
+    ]);
+    expect(outage.status()).toBe(502);
+    await expect(detail).toHaveCount(0);
+
+    const [confirmed] = await Promise.all([
+      page.waitForResponse(async response =>
+        response.url() === lookupUrl && response.ok() && (await response.json()).state === "CREATED",
+      { timeout: 60_000 }),
+      writeFile(join(fixtureDir!, "restart-auction"), ""),
+    ]);
+    const created = await confirmed.json();
+    expect(created).toMatchObject({ registrationId: pending.registrationId, productId: pending.productId });
+    await expect(detail).toHaveAttribute("href", "/auctions/" + created.auctionId);
+    expect(posts).toBe(1);
+    expect(Boolean(key && lookupKeys.size === 1 && lookupKeys.has(key)), "모든 조회는 첫 접수의 키를 사용한다.").toBe(true);
+
+    const search = "http://127.0.0.1:18087/api/v1/listings/search?" + new URLSearchParams({ q: title });
+    await expect.poll(async () => {
+      const response = await request.get(search);
+      return response.ok() ? (await response.json()).items.map((item: { auctionId: string }) => item.auctionId) : null;
+    }, { timeout: 20_000 }).toEqual([created.auctionId]);
+  } finally {
+    await context.close();
   }
 });

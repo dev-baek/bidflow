@@ -2,10 +2,12 @@
 set -eu
 cd "$(dirname "$0")/.."
 
+recovery=0
 case "$#:$*" in
   0:) split=0 ;;
   1:--split-product-edit) split=1; export POSTGRES_DB=postgres ;;
-  *) printf '%s\n' "Usage: $0 [--split-product-edit]" >&2; exit 2 ;;
+  1:--split-registration-recovery) split=1; recovery=1; export POSTGRES_DB=postgres ;;
+  *) printf '%s\n' "Usage: $0 [--split-product-edit | --split-registration-recovery]" >&2; exit 2 ;;
 esac
 
 umask 077
@@ -16,14 +18,15 @@ fixture_pid=
 runtime_pid=
 catalog_pid=
 search_pid=
+browser_pid=
 compose() { docker compose --env-file .env.example -f infra/local/compose.yaml --profile search "$@"; }
 cleanup() {
   result=$?
   trap - EXIT INT TERM
-  for pid in "$runtime_pid" "$catalog_pid" "$search_pid" "$fixture_pid"; do
+  for pid in "$runtime_pid" "$catalog_pid" "$search_pid" "$fixture_pid" "$browser_pid"; do
     if [ -n "$pid" ]; then kill "$pid" 2>/dev/null || :; fi
   done
-  for pid in "$runtime_pid" "$catalog_pid" "$search_pid" "$fixture_pid"; do
+  for pid in "$runtime_pid" "$catalog_pid" "$search_pid" "$fixture_pid" "$browser_pid"; do
     if [ -n "$pid" ]; then wait "$pid" 2>/dev/null || :; fi
   done
   compose down --volumes >/dev/null 2>&1 || :
@@ -71,7 +74,8 @@ if [ "$split" = 1 ]; then
   . ./scripts/start-split-product-edit-fixture.sh
 fi
 
-SPRING_PROFILES_ACTIVE="$auction_profiles" \
+start_auction() {
+  SPRING_KAFKA_LISTENER_AUTO_STARTUP="$1" SPRING_PROFILES_ACTIVE="$auction_profiles" \
   BIDFLOW_DATABASE_URL=jdbc:postgresql://127.0.0.1:16432/bidflow \
   BIDFLOW_REDIS_PORT=16379 BIDFLOW_KAFKA_BOOTSTRAP_SERVERS=localhost:19092 \
   BIDFLOW_STORAGE_ENDPOINT=http://127.0.0.1:18333 \
@@ -85,8 +89,9 @@ SPRING_PROFILES_ACTIVE="$auction_profiles" \
   --bidflow.catalog.registration-port=18086 --bidflow.catalog.images-port=18086 \
   --bidflow.e2e.clock-initial="$clock_initial" \
   --bidflow.cognito.issuer-uri=http://127.0.0.1:18204 --bidflow.cognito.client-id=browserTest \
-  >"$work/runtime.log" 2>&1 &
-runtime_pid=$!
+  >"$work/$2.log" 2>&1 &
+  runtime_pid=$!
+}
 
 wait_ready() {
   port=$1
@@ -99,16 +104,66 @@ wait_ready() {
     sleep 1
   done
 }
+if [ "$recovery" = 1 ]; then
+  start_auction false runtime
+else
+  start_auction true runtime
+fi
 wait_ready 18085 "$runtime_pid"
 if [ "$split" = 1 ]; then
   wait_ready 18086 "$catalog_pid"
   wait_ready 18087 "$search_pid"
-  set -- --grep 'split services'
+  set -- --grep 'product details and photos across split services'
 else
   set --
 fi
-(
+run_browser() (
   cd apps/web
-  BIDFLOW_ACTIVITY_E2E=1 BIDFLOW_SPLIT_PRODUCT_EDIT="$split" \
-    npm exec -- playwright test --config playwright.activity.config.ts "$@"
+  export BIDFLOW_ACTIVITY_E2E=1 BIDFLOW_SPLIT_PRODUCT_EDIT="$split"
+  exec node node_modules/@playwright/test/cli.js test --config playwright.activity.config.ts "$@"
 )
+
+if [ "$recovery" = 0 ]; then
+  run_browser "$@"
+  exit
+fi
+
+wait_signal() {
+  attempt=0
+  until [ -f "$work/$1" ]; do
+    kill -0 "$browser_pid" 2>/dev/null || return 1
+    attempt=$((attempt + 1))
+    if [ "$attempt" -ge 90 ]; then
+      printf '%s\n' "Timed out waiting for browser signal: $1" >&2
+      return 1
+    fi
+    sleep 1
+  done
+}
+auction_count() {
+  compose exec -T postgres psql -XAt -v ON_ERROR_STOP=1 -U bidflow -d bidflow \
+    -c 'select count(*) from auction'
+}
+require_auction_count() {
+  count=$(auction_count)
+  if [ "$count" != "$1" ]; then
+    printf '%s\n' "Expected $1 auctions in the isolated DB; found $count." >&2
+    return 1
+  fi
+}
+
+export BIDFLOW_SPLIT_RECOVERY_DIR="$work"
+run_browser --grep 'seller recovers the same split registration' &
+browser_pid=$!
+wait_signal stop-auction
+require_auction_count 0
+kill "$runtime_pid"
+wait "$runtime_pid" || :
+runtime_pid=
+wait_signal restart-auction
+clock_initial=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+start_auction true runtime-restarted
+wait_ready 18085 "$runtime_pid"
+wait "$browser_pid"
+browser_pid=
+require_auction_count 1
