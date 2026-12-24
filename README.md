@@ -137,6 +137,10 @@ sh scripts/run-marketplace-activity-e2e.sh --split-trade
 
 Catalog가 상품 수정본을 준비한 뒤 Auction에서 버전 충돌이 나는 경우는 `sh scripts/run-marketplace-activity-e2e.sh --split-revision-conflict`로 확인한다. 관측값과 보존 기준은 [Catalog 수정본 보존 사양](docs/specs/issue-630-catalog-revision-retention.md)에 기록했다.
 
+현재 Cognito 계약을 사용하는 출품·입찰 회귀는 `sh scripts/run-marketplace-activity-e2e.sh --bid-regression`으로 실행한다. 로컬 Cognito 대역과 인증된 WebSocket을 이용해 무입찰 유찰, 경쟁 자동 입찰과 마감 연장, 마감 이후 개인 거절 결과, 직접 입찰의 멱등 키 재사용을 검증한다.
+
+[이전 등록 브라우저 사양](apps/web/e2e/listing-registration.spec.ts)은 ID 인증 환경의 과거 실행을 재현하는 데 사용됐다. WebSocket 재연결 중 REST 보완, 실패 상관관계 수집 및 지연·동시성 관측 절차에는 이전 인증 방식이 남아 있다. 현재 분리 서비스의 출품 복구와 전체 거래는 위의 분리 실행 명령으로 확인하며 정산 부하 관측은 [#19](https://github.com/dev-baek/bidflow/issues/19)에서 관리한다.
+
 ```bash
 SPRING_PROFILES_ACTIVE=local ./backend/gradlew -p backend :runtime:bootRun \
   --args='--bidflow.outbox.fixed-delay-ms=1000'
