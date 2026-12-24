@@ -1,6 +1,7 @@
 #!/bin/sh
 set -eu
-cd "$(dirname "$0")/.."
+runner_root=$(cd "$(dirname "$0")/.." && pwd)
+cd "${BIDFLOW_SPLIT_E2E_TARGET_DIR:-$runner_root}"
 
 recovery=0
 trade=0
@@ -157,7 +158,7 @@ run_browser() (
   export BIDFLOW_BID_REGRESSION="$bid_regression"
   if [ -n "$report_dir" ]; then
     export BIDFLOW_SPLIT_E2E_REPORT_DIR="$report_dir"
-    set -- "$@" --reporter ./e2e-fixtures/split-e2e-reporter.ts
+    set -- "$@" --reporter "$runner_root/apps/web/e2e-fixtures/split-e2e-reporter.ts"
   fi
   exec node node_modules/@playwright/test/cli.js test --config playwright.activity.config.ts "$@"
 )

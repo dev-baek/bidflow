@@ -21,11 +21,24 @@ jobs:
             echo 'Enter a full 40-character commit SHA.' >&2
             exit 1
           fi
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Check out the E2E runner
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: harness
+          sparse-checkout: |
+            scripts/run-marketplace-activity-e2e.sh
+            apps/web/e2e-fixtures/split-e2e-reporter.ts
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: Check out the commit under test
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.commit }}
+          path: target
           persist-credentials: false
       - name: Verify checked-out commit
+        working-directory: target
         env:
           TARGET_COMMIT: ${{ inputs.commit }}
         run: test "$(git rev-parse HEAD)" = "$TARGET_COMMIT"
@@ -37,8 +50,10 @@ jobs:
         with:
           node-version: '24'
       - run: npm --prefix apps/web ci
+        working-directory: target
       - name: Install Chromium headless shell
         run: npm --prefix apps/web exec -- playwright install --with-deps --only-shell chromium
+        working-directory: target
       - name: Prepare host for OpenSearch
         run: |
           if (( $(sysctl -n vm.max_map_count) < 262144 )); then
@@ -47,8 +62,9 @@ jobs:
       - name: Run seller product edit against split services
         run: |
           export BIDFLOW_SPLIT_E2E_REPORT_DIR="$RUNNER_TEMP/split-e2e"
+          export BIDFLOW_SPLIT_E2E_TARGET_DIR="$GITHUB_WORKSPACE/target"
           mkdir -p "$BIDFLOW_SPLIT_E2E_REPORT_DIR"
-          sh scripts/run-marketplace-activity-e2e.sh --split-product-edit > "$RUNNER_TEMP/split-e2e.log" 2>&1
+          sh harness/scripts/run-marketplace-activity-e2e.sh --split-product-edit > "$RUNNER_TEMP/split-e2e.log" 2>&1
           test -s "$BIDFLOW_SPLIT_E2E_REPORT_DIR/run.txt"
       - name: Publish result and diagnostics summary
         if: always()
