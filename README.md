@@ -119,6 +119,10 @@ Catalog·Auction·Search를 별도 실행해 출품·검색·입찰·낙찰과 A
 sh scripts/run-marketplace-activity-e2e.sh --split-product-edit
 ```
 
+GitHub에서도 Actions의 **Split service E2E**를 수동으로 실행할 수 있다. **Run workflow**의 `commit` 입력에 검증할 전체 커밋 SHA를 넣는다. 실행 결과와 마지막 단계, 브라우저 테스트 수, Compose 정리 결과는 실행 요약과 `split-e2e-summary` 아티팩트에서 확인한다. 상품 수정 테스트가 한 건 실행되어 통과해야 성공으로 표시된다.
+
+분리 회귀 시나리오를 추가할 때는 [marketplace-activity.spec.ts](apps/web/e2e/marketplace-activity.spec.ts)에 테스트를 두고, [실행기](scripts/run-marketplace-activity-e2e.sh)에서 시나리오를 선택한다. 수동 검증 대상에 포함할 때는 [워크플로](.github/workflows/split-e2e.yml)의 실행 단계와 [리포터](apps/web/e2e-fixtures/split-e2e-reporter.ts)의 필수 테스트 목록을 함께 갱신한다.
+
 출품 접수 복구 시나리오는 같은 격리 환경에서 다음 명령으로 실행한다.
 
 ```sh

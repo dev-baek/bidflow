@@ -1,6 +1,7 @@
 #!/bin/sh
 set -eu
-cd "$(dirname "$0")/.."
+runner_root=$(cd "$(dirname "$0")/.." && pwd)
+cd "${BIDFLOW_SPLIT_E2E_TARGET_DIR:-$runner_root}"
 
 recovery=0
 trade=0
@@ -15,6 +16,15 @@ case "$#:$*" in
   *) printf '%s\n' "Usage: $0 [--bid-regression | --split-product-edit | --split-registration-recovery | --split-trade | --split-revision-conflict]" >&2; exit 2 ;;
 esac
 
+report_dir=${BIDFLOW_SPLIT_E2E_REPORT_DIR:-}
+if [ -n "$report_dir" ]; then
+  case "${1:-}" in
+    --split-product-edit) ;;
+    *) printf '%s\n' 'A split E2E report requires --split-product-edit.' >&2; exit 2 ;;
+  esac
+  report_dir=$(cd "$report_dir" && pwd)
+fi
+
 umask 077
 work=$(mktemp -d "${TMPDIR:-/tmp}/bidflow-activity.XXXXXX")
 export COMPOSE_PROJECT_NAME="bidflow-activity-$(date +%s)-$$"
@@ -24,6 +34,7 @@ runtime_pid=
 catalog_pid=
 search_pid=
 browser_pid=
+phase=infrastructure
 compose() { docker compose --env-file .env.example -f infra/local/compose.yaml --profile search "$@"; }
 cleanup() {
   result=$?
@@ -34,10 +45,20 @@ cleanup() {
   for pid in "$runtime_pid" "$catalog_pid" "$search_pid" "$fixture_pid" "$browser_pid"; do
     if [ -n "$pid" ]; then wait "$pid" 2>/dev/null || :; fi
   done
-  compose down --volumes >/dev/null 2>&1 || :
+  cleanup_status=passed
+  if ! compose down --volumes >/dev/null 2>&1; then
+    cleanup_status=failed
+    if [ -n "$report_dir" ]; then result=1; fi
+  fi
   for file in "$work/localhost.key" "$work/localhost.crt"; do
     if [ -f "$file" ]; then unlink "$file"; fi
   done
+  if [ -n "$report_dir" ]; then
+    status=failed
+    if [ "$result" -eq 0 ]; then status=passed; fi
+    printf 'Result: %s\nLast phase: %s\nCompose cleanup: %s\n' \
+      "$status" "$phase" "$cleanup_status" >"$report_dir/run.txt"
+  fi
   if [ "$result" -ne 0 ]; then
     printf '%s\n' "Activity verification failed. Logs: $work" >&2
   fi
@@ -49,12 +70,14 @@ trap 'exit 143' TERM
 
 compose up -d --wait postgres kafka redis object-storage opensearch
 sh scripts/provision-kafka-topics.sh
+phase=build
 if [ "$split" = 1 ]; then
   ./backend/gradlew -p backend :runtime:bootJar :search-runtime:bootJar
 else
   BIDFLOW_OPENSEARCH_ENDPOINT=http://127.0.0.1:19200 sh scripts/provision-opensearch-index.sh
   ./backend/gradlew -p backend :runtime:bootJar
 fi
+phase=fixture
 openssl req -x509 -newkey rsa:2048 -nodes -days 1 \
   -keyout "$work/localhost.key" -out "$work/localhost.crt" \
   -subj /CN=localhost -addext 'subjectAltName=DNS:localhost,IP:127.0.0.1' >"$work/tls.log" 2>&1
@@ -114,6 +137,7 @@ if [ "$recovery" = 1 ]; then
 else
   start_auction true runtime
 fi
+phase=readiness
 wait_ready 18085 "$runtime_pid"
 if [ "$split" = 1 ]; then
   wait_ready 18086 "$catalog_pid"
@@ -132,11 +156,18 @@ run_browser() (
   cd apps/web
   export BIDFLOW_ACTIVITY_E2E=1 BIDFLOW_SPLIT_PRODUCT_EDIT="$((split - recovery - trade))"
   export BIDFLOW_BID_REGRESSION="$bid_regression"
+  if [ -n "$report_dir" ]; then
+    export BIDFLOW_SPLIT_E2E_REPORT_DIR="$report_dir"
+    set -- "$@" --reporter "$runner_root/apps/web/e2e-fixtures/split-e2e-reporter.ts"
+  fi
   exec node node_modules/@playwright/test/cli.js test --config playwright.activity.config.ts "$@"
 )
 
 if [ "$recovery" = 0 ]; then
+  phase=browser
   run_browser "$@"
+  if [ -n "$report_dir" ]; then test -s "$report_dir/browser.txt"; fi
+  phase=completed
   exit
 fi
 
