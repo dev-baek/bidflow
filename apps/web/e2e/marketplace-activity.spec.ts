@@ -958,13 +958,14 @@ test.describe("Cognito bid regression", () => {
   test("direct bid replay keeps the receipt while a new key creates a new bid", async ({ browser, request }) => {
     const accounts = await request.get(oidc + "/accounts");
     await expect(accounts).toBeOK();
-    const [seller, buyer]: TestAccount[] = await accounts.json();
-    const contexts = await Promise.all([seller, buyer].map(() => browser.newContext({ ignoreHTTPSErrors: true })));
+    const [seller, buyer, rival]: TestAccount[] = await accounts.json();
+    const contexts = await Promise.all([seller, buyer, rival].map(() => browser.newContext({ ignoreHTTPSErrors: true })));
     try {
-      const [selling, bidding] = await Promise.all(contexts.map(context => context.newPage()));
+      const [selling, bidding, competing] = await Promise.all(contexts.map(context => context.newPage()));
       await setClock(request, seller, "2030-01-01T12:00:00Z");
-      await Promise.all([login(selling, seller), login(bidding, buyer)]);
-      await Promise.all([registerProfile(selling, "멱등 검증 판매자"), registerProfile(bidding, "멱등 검증 입찰자")]);
+      await Promise.all([login(selling, seller), login(bidding, buyer), login(competing, rival)]);
+      await Promise.all([registerProfile(selling, "멱등 검증 판매자"), registerProfile(bidding, "멱등 검증 입찰자"),
+        registerProfile(competing, "멱등 검증 경쟁자")]);
       const title = "입찰 재시도 카메라 " + randomUUID().slice(0, 8);
       const id = await registerAuction(selling, title);
       await setClock(request, seller, "2030-01-01T12:20:00Z");
@@ -981,11 +982,13 @@ test.describe("Cognito bid regression", () => {
       expect(await mismatch.json()).toEqual({ code: "IDEMPOTENCY_KEY_PAYLOAD_MISMATCH" });
       expect(await readAuction(request, id)).toMatchObject({ currentPrice: 12_000, acceptedBidCount: 1 });
 
-      const next = await bidFromPage(bidding, "13000", "DIRECT");
+      expect((await postBid(request, id, rival, 13_000)).status()).toBe(202);
+      await expect(price.getByText("13,000원", { exact: true })).toBeVisible({ timeout: 15_000 });
+      const next = await bidFromPage(bidding, "14000", "DIRECT");
       expect(next.bidRequestId).not.toBe(first.bidRequestId);
       expect(next.key).not.toBe(first.key);
-      await expect(price.getByText("13,000원", { exact: true })).toBeVisible({ timeout: 15_000 });
-      await expect.poll(() => readAuction(request, id)).toMatchObject({ currentPrice: 13_000, acceptedBidCount: 2 });
+      await expect(price.getByText("14,000원", { exact: true })).toBeVisible({ timeout: 15_000 });
+      await expect.poll(() => readAuction(request, id)).toMatchObject({ currentPrice: 14_000, acceptedBidCount: 3 });
     } finally {
       await Promise.all(contexts.map(context => context.close()));
     }
