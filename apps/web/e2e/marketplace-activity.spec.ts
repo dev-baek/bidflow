@@ -971,7 +971,8 @@ test.describe("Cognito bid regression", () => {
       await openAuction(bidding, id, title);
 
       const first = await bidFromPage(bidding, "12000", "DIRECT");
-      await expect(bidding.getByText("12,000원", { exact: true })).toBeVisible({ timeout: 15_000 });
+      const price = bidding.getByText("현재가", { exact: true }).locator("..");
+      await expect(price.getByText("12,000원", { exact: true })).toBeVisible({ timeout: 15_000 });
       const replay = await postBid(request, id, buyer, 12_000, first.key);
       expect(replay.status()).toBe(202);
       expect(await replay.json()).toMatchObject({ bidRequestId: first.bidRequestId });
@@ -983,8 +984,8 @@ test.describe("Cognito bid regression", () => {
       const next = await bidFromPage(bidding, "13000", "DIRECT");
       expect(next.bidRequestId).not.toBe(first.bidRequestId);
       expect(next.key).not.toBe(first.key);
-      await expect(bidding.getByText("13,000원", { exact: true })).toBeVisible({ timeout: 15_000 });
-      expect(await readAuction(request, id)).toMatchObject({ currentPrice: 13_000, acceptedBidCount: 2 });
+      await expect(price.getByText("13,000원", { exact: true })).toBeVisible({ timeout: 15_000 });
+      await expect.poll(() => readAuction(request, id)).toMatchObject({ currentPrice: 13_000, acceptedBidCount: 2 });
     } finally {
       await Promise.all(contexts.map(context => context.close()));
     }
