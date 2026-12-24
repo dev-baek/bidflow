@@ -4,13 +4,15 @@ cd "$(dirname "$0")/.."
 
 recovery=0
 trade=0
+bid_regression=0
 case "$#:$*" in
   0:) split=0 ;;
+  1:--bid-regression) split=0; bid_regression=1 ;;
   1:--split-product-edit) split=1; export POSTGRES_DB=postgres ;;
   1:--split-revision-conflict) split=1; export POSTGRES_DB=postgres BIDFLOW_SPLIT_REVISION_CONFLICT=1 ;;
   1:--split-registration-recovery) split=1; recovery=1; export POSTGRES_DB=postgres ;;
   1:--split-trade) split=1; trade=1; export POSTGRES_DB=postgres ;;
-  *) printf '%s\n' "Usage: $0 [--split-product-edit | --split-registration-recovery | --split-trade | --split-revision-conflict]" >&2; exit 2 ;;
+  *) printf '%s\n' "Usage: $0 [--bid-regression | --split-product-edit | --split-registration-recovery | --split-trade | --split-revision-conflict]" >&2; exit 2 ;;
 esac
 
 umask 077
@@ -121,12 +123,15 @@ if [ "$split" = 1 ]; then
   else
     set -- --grep 'product details and photos across split services'
   fi
+elif [ "$bid_regression" = 1 ]; then
+  set -- --grep 'Cognito bid regression'
 else
   set --
 fi
 run_browser() (
   cd apps/web
   export BIDFLOW_ACTIVITY_E2E=1 BIDFLOW_SPLIT_PRODUCT_EDIT="$((split - recovery - trade))"
+  export BIDFLOW_BID_REGRESSION="$bid_regression"
   exec node node_modules/@playwright/test/cli.js test --config playwright.activity.config.ts "$@"
 )
 

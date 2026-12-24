@@ -4,6 +4,7 @@ import { expect, test, type APIRequestContext, type Page } from "@playwright/tes
 import { randomUUID } from "node:crypto";
 import { auctionPhoto } from "../e2e-fixtures/auction-photo";
 import { auctionRevision, catalogRevisionCounts, withAuctionVersionConflict } from "../e2e-fixtures/split-revision-conflict";
+import { parseBidResultMessage } from "../src/features/auction-realtime/auction-realtime-client";
 import { mockNativeCognito, nativeTokens, submitNativeLogin } from "../e2e-fixtures/native-cognito";
 
 const web = "http://localhost:15700";
@@ -807,4 +808,185 @@ test("seller recovers the same split registration after Auction restarts", async
   } finally {
     await context.close();
   }
+});
+
+test.describe("Cognito bid regression", () => {
+  test.skip(process.env.BIDFLOW_BID_REGRESSION !== "1", "Requires the isolated bid regression runner.");
+  test.setTimeout(100_000);
+
+  function auth(account: TestAccount) {
+    return { Authorization: "Bearer " + account.token };
+  }
+
+  async function readAuction(request: APIRequestContext, auctionId: string) {
+    const response = await request.get(runtime + "/api/v1/auctions/" + auctionId);
+    await expect(response).toBeOK();
+    return response.json();
+  }
+
+  async function openAuction(page: Page, auctionId: string, title: string) {
+    const [socket] = await Promise.all([
+      page.waitForEvent("websocket", { predicate: value => value.url() === "wss://localhost:18443/ws" }),
+      page.evaluate(id => {
+        window.history.pushState({}, "", "/auctions/" + id);
+        window.dispatchEvent(new PopStateEvent("popstate"));
+      }, auctionId),
+    ]);
+    await expect(page.getByRole("heading", { name: title, exact: true })).toBeVisible();
+    return socket;
+  }
+
+  async function bidFromPage(page: Page, amount: string, kind: "DIRECT" | "AUTO_MAX") {
+    await page.getByLabel("입찰 방식").selectOption(kind);
+    await page.getByLabel("입찰 금액", { exact: true }).fill(amount);
+    await page.getByRole("button", { name: "입찰 내용 확인" }).click();
+    const [receipt] = await Promise.all([
+      page.waitForResponse(response => response.request().method() === "POST" && response.url().endsWith("/bid-requests")),
+      page.getByRole("button", { name: "입찰 요청", exact: true }).click(),
+    ]);
+    expect(receipt.status()).toBe(202);
+    const { bidRequestId } = await receipt.json();
+    const key = await receipt.request().headerValue("idempotency-key");
+    expect(bidRequestId).toBeTruthy();
+    expect(key).toBeTruthy();
+    return { bidRequestId, key: key! };
+  }
+
+  async function postBid(request: APIRequestContext, auctionId: string, actor: TestAccount, amount: number, key: string = randomUUID()) {
+    return request.post(runtime + "/api/v1/auctions/" + auctionId + "/bid-requests", {
+      headers: { ...auth(actor), "Idempotency-Key": key }, data: { bidKind: "DIRECT", amount },
+    });
+  }
+
+  function parseBidFrame(payload: string) {
+    const body = /^MESSAGE\r?\n[\s\S]*?\r?\n\r?\n([^\0]+)\0?$/.exec(payload)?.[1];
+    return body ? parseBidResultMessage(body) : null;
+  }
+
+  test("authenticated seller registers an auction that closes unsold without bids", async ({ browser, request }) => {
+    const accounts = await request.get(oidc + "/accounts");
+    await expect(accounts).toBeOK();
+    const [seller]: TestAccount[] = await accounts.json();
+    const context = await browser.newContext({ ignoreHTTPSErrors: true });
+    try {
+      const page = await context.newPage();
+      await setClock(request, seller, "2030-01-01T12:00:00Z");
+      await login(page, seller);
+      await registerProfile(page, "유찰 회귀 판매자");
+      const title = "무입찰 유찰 카메라 " + randomUUID().slice(0, 8);
+      const id = await registerAuction(page, title);
+      await openAuction(page, id, title);
+      await setClock(request, seller, "2030-01-01T12:30:00Z");
+      await expect(page.getByText("유찰", { exact: true })).toBeVisible({ timeout: 15_000 });
+      await expect(page.getByRole("form", { name: "입찰 요청" })).toHaveCount(0);
+      expect(await readAuction(request, id)).toMatchObject({ status: "ENDED", outcome: "UNSOLD", finalPrice: null });
+    } finally {
+      await context.close();
+    }
+  });
+
+  test("competing automatic bids extend closing and a late bid is rejected privately", async ({ browser, request }) => {
+    const accounts = await request.get(oidc + "/accounts");
+    await expect(accounts).toBeOK();
+    const [seller, buyerA, buyerB]: TestAccount[] = await accounts.json();
+    const contexts = await Promise.all([seller, buyerA, buyerB].map(() => browser.newContext({ ignoreHTTPSErrors: true })));
+    try {
+      const [selling, firstBuyer, secondBuyer] = await Promise.all(contexts.map(context => context.newPage()));
+      await setClock(request, seller, "2030-01-01T12:00:00Z");
+      await Promise.all([login(selling, seller), login(firstBuyer, buyerA), login(secondBuyer, buyerB)]);
+      await Promise.all([registerProfile(selling, "자동 입찰 판매자"), registerProfile(firstBuyer, "첫 입찰자"),
+        registerProfile(secondBuyer, "둘째 입찰자")]);
+      const title = "자동 입찰 카메라 " + randomUUID().slice(0, 8);
+      const id = await registerAuction(selling, title);
+      await setClock(request, seller, "2030-01-01T12:29:00Z");
+      const [firstSocket, secondSocket] = await Promise.all([
+        openAuction(firstBuyer, id, title), openAuction(secondBuyer, id, title),
+      ]);
+      const otherResults = new Set<string>();
+      firstSocket.on("framereceived", ({ payload }) => {
+        const result = parseBidFrame(payload.toString());
+        if (result) otherResults.add(result.bidRequestId);
+      });
+      await bidFromPage(firstBuyer, "30000", "AUTO_MAX");
+      await expect(firstBuyer.getByText("입찰이 승인되었습니다. 이 요청 처리 당시 최고 입찰자였습니다.")).toBeVisible({ timeout: 15_000 });
+      await expect(firstBuyer.locator('time[datetime="2030-01-01T12:35:00Z"]')).toBeVisible();
+      const second = await bidFromPage(secondBuyer, "20000", "AUTO_MAX");
+      await expect(secondBuyer.getByText("입찰이 승인되었습니다. 이 요청 처리 당시 최고 입찰자가 아니었습니다.")).toBeVisible();
+      await expect(firstBuyer.getByText("21,000원", { exact: true })).toBeVisible();
+      await expect(secondBuyer.getByText("21,000원", { exact: true })).toBeVisible();
+      await expect(secondBuyer.getByText("30,000원", { exact: true })).toHaveCount(0);
+
+      await setClock(request, seller, "2030-01-01T12:30:00Z");
+      expect(await readAuction(request, id)).toMatchObject({
+        status: "ACTIVE", endsAt: "2030-01-01T12:35:00Z", currentPrice: 21_000, outcome: null,
+      });
+      await setClock(request, seller, "2030-01-01T12:35:00Z");
+      for (const buyer of [firstBuyer, secondBuyer]) {
+        await expect(buyer.getByText("낙찰 · 21,000원", { exact: true })).toBeVisible({ timeout: 15_000 });
+        await expect(buyer.getByRole("form", { name: "입찰 요청" })).toHaveCount(0);
+      }
+      await expect(firstBuyer.getByText("내가 낙찰받았습니다.", { exact: true })).toBeVisible();
+      await expect(secondBuyer.getByText("패찰했습니다.", { exact: true })).toBeVisible();
+      const closed = await readAuction(request, id);
+      expect(closed).toMatchObject({ status: "ENDED", outcome: "SOLD", finalPrice: 21_000 });
+
+      const [frame, late] = await Promise.all([
+        secondSocket.waitForEvent("framereceived", {
+          timeout: 15_000,
+          predicate: ({ payload }) => {
+            const result = parseBidFrame(payload.toString());
+            return result?.auctionId === id && result.reason === "AUCTION_ENDED";
+          },
+        }),
+        postBid(request, id, buyerB, 35_000),
+      ]);
+      expect(late.status()).toBe(202);
+      const { bidRequestId } = await late.json();
+      expect(parseBidFrame(frame.payload.toString())).toMatchObject({
+        bidRequestId, decision: "REJECTED", reason: "AUCTION_ENDED", currentPrice: 21_000,
+      });
+      for (const privateId of [second.bidRequestId, bidRequestId]) {
+        expect(otherResults.has(privateId)).toBe(false);
+        expect((await request.get(runtime + "/api/v1/bid-requests/" + privateId, { headers: auth(buyerA) })).status()).toBe(404);
+      }
+      expect(await readAuction(request, id)).toEqual(closed);
+    } finally {
+      await Promise.all(contexts.map(context => context.close()));
+    }
+  });
+
+  test("direct bid replay keeps the receipt while a new key creates a new bid", async ({ browser, request }) => {
+    const accounts = await request.get(oidc + "/accounts");
+    await expect(accounts).toBeOK();
+    const [seller, buyer]: TestAccount[] = await accounts.json();
+    const contexts = await Promise.all([seller, buyer].map(() => browser.newContext({ ignoreHTTPSErrors: true })));
+    try {
+      const [selling, bidding] = await Promise.all(contexts.map(context => context.newPage()));
+      await setClock(request, seller, "2030-01-01T12:00:00Z");
+      await Promise.all([login(selling, seller), login(bidding, buyer)]);
+      await Promise.all([registerProfile(selling, "멱등 검증 판매자"), registerProfile(bidding, "멱등 검증 입찰자")]);
+      const title = "입찰 재시도 카메라 " + randomUUID().slice(0, 8);
+      const id = await registerAuction(selling, title);
+      await setClock(request, seller, "2030-01-01T12:20:00Z");
+      await openAuction(bidding, id, title);
+
+      const first = await bidFromPage(bidding, "12000", "DIRECT");
+      await expect(bidding.getByText("12,000원", { exact: true })).toBeVisible({ timeout: 15_000 });
+      const replay = await postBid(request, id, buyer, 12_000, first.key);
+      expect(replay.status()).toBe(202);
+      expect(await replay.json()).toMatchObject({ bidRequestId: first.bidRequestId });
+      const mismatch = await postBid(request, id, buyer, 13_000, first.key);
+      expect(mismatch.status()).toBe(409);
+      expect(await mismatch.json()).toEqual({ code: "IDEMPOTENCY_KEY_PAYLOAD_MISMATCH" });
+      expect(await readAuction(request, id)).toMatchObject({ currentPrice: 12_000, acceptedBidCount: 1 });
+
+      const next = await bidFromPage(bidding, "13000", "DIRECT");
+      expect(next.bidRequestId).not.toBe(first.bidRequestId);
+      expect(next.key).not.toBe(first.key);
+      await expect(bidding.getByText("13,000원", { exact: true })).toBeVisible({ timeout: 15_000 });
+      expect(await readAuction(request, id)).toMatchObject({ currentPrice: 13_000, acceptedBidCount: 2 });
+    } finally {
+      await Promise.all(contexts.map(context => context.close()));
+    }
+  });
 });
