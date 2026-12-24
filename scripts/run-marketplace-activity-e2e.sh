@@ -7,9 +7,10 @@ trade=0
 case "$#:$*" in
   0:) split=0 ;;
   1:--split-product-edit) split=1; export POSTGRES_DB=postgres ;;
+  1:--split-revision-conflict) split=1; export POSTGRES_DB=postgres BIDFLOW_SPLIT_REVISION_CONFLICT=1 ;;
   1:--split-registration-recovery) split=1; recovery=1; export POSTGRES_DB=postgres ;;
   1:--split-trade) split=1; trade=1; export POSTGRES_DB=postgres ;;
-  *) printf '%s\n' "Usage: $0 [--split-product-edit | --split-registration-recovery | --split-trade]" >&2; exit 2 ;;
+  *) printf '%s\n' "Usage: $0 [--split-product-edit | --split-registration-recovery | --split-trade | --split-revision-conflict]" >&2; exit 2 ;;
 esac
 
 umask 077

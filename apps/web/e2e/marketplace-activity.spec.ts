@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
 import { randomUUID } from "node:crypto";
 import { auctionPhoto } from "../e2e-fixtures/auction-photo";
+import { auctionRevision, catalogRevisionCounts, withAuctionVersionConflict } from "../e2e-fixtures/split-revision-conflict";
 import { mockNativeCognito, nativeTokens, submitNativeLogin } from "../e2e-fixtures/native-cognito";
 
 const web = "http://localhost:15700";
@@ -671,6 +672,60 @@ test("seller edits Catalog product details and photos across split services", as
     const firstPhoto = buying.getByRole("img", { name: title + " 사진 1", exact: true });
     await expect(firstPhoto).toHaveAttribute("src", new RegExp("/images/" + imageIds[0] + "$"));
     await expect.poll(() => firstPhoto.evaluate(image => (image as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
+    if (process.env.BIDFLOW_SPLIT_REVISION_CONFLICT === "1") {
+      const beforeConflict = await auctionRevision();
+      expect(beforeConflict.revision).toBeTruthy();
+      expect(await catalogRevisionCounts()).toEqual({ revisions: 1, images: 2, objects: 2 });
+      const searchDocument = "http://127.0.0.1:19200/bidflow-search-read/_doc/" + beforeConflict.productId;
+      const indexedVersion = async () => {
+        const response = await request.get(searchDocument);
+        return response.ok() ? (await response.json())._source?.searchVersion : null;
+      };
+      await expect.poll(indexedVersion).toBe(beforeConflict.searchVersion);
+
+      const productEdit = runtime + "/api/v1/me/sales/" + id + "/product";
+      const update = (version: number) => request.patch(productEdit, {
+        headers: { Authorization: "Bearer " + seller.token },
+        data: { version, description: "충돌 후 재시도에서 채택한 상품 설명입니다.",
+          images: [{ imageId: imageIds[1] }, { imageId: imageIds[0] }] },
+        timeout: 25_000,
+      });
+      const conflict = await withAuctionVersionConflict(async advanceVersion => {
+        const [response] = await Promise.all([
+          update(beforeConflict.version),
+          (async () => {
+            // Observe the committed Catalog revision before simulating an Auction-side competing write.
+            await expect.poll(catalogRevisionCounts).toEqual({ revisions: 2, images: 4, objects: 2 });
+            await advanceVersion();
+          })(),
+        ]);
+        return response;
+      });
+      expect(conflict.status()).toBe(409);
+      expect(await conflict.json()).toEqual({ code: "AUCTION_VERSION_MISMATCH" });
+      const rejected = await auctionRevision();
+      expect(rejected).toEqual({ ...beforeConflict, version: beforeConflict.version + 1 });
+      expect(await indexedVersion()).toBe(beforeConflict.searchVersion);
+      expect(await (await request.get(publicAuction)).json()).toMatchObject({
+        auctionVersion: rejected.version, product: { description },
+      });
+      expect(await (await request.get(publicAuction + "/images")).json()).toEqual({ imageIds });
+      expect(await catalogRevisionCounts()).toEqual({ revisions: 2, images: 4, objects: 2 });
+
+      const retry = await update(rejected.version);
+      expect(retry.status()).toBe(204);
+      const accepted = await auctionRevision();
+      expect(accepted.revision).not.toBe(rejected.revision);
+      expect(accepted).toMatchObject({
+        version: rejected.version + 1, searchVersion: rejected.searchVersion + 1, searchEvents: rejected.searchEvents + 1,
+      });
+      await expect.poll(indexedVersion).toBe(accepted.searchVersion);
+      expect(await catalogRevisionCounts()).toEqual({ revisions: 3, images: 6, objects: 2 });
+      expect(await (await request.get(publicAuction)).json()).toMatchObject({
+        auctionVersion: accepted.version, product: { description: "충돌 후 재시도에서 채택한 상품 설명입니다." },
+      });
+      expect(await (await request.get(publicAuction + "/images")).json()).toEqual({ imageIds: [...imageIds].reverse() });
+    }
   } finally {
     await Promise.all([sellerContext.close(), buyerContext.close()]);
   }

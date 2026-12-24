@@ -135,6 +135,8 @@ sh scripts/run-marketplace-activity-e2e.sh --split-trade
 
 독립 Search의 상품 노출·가격 갱신·마감 후 제외, 공개 낙찰가, 판매자와 낙찰자의 거래 확인, 완료 알림 중복 방지와 제3자의 조회·확인 차단을 검증한다. Search의 테스트 시각은 마감 직전으로 고정하므로 결과에서 상품이 사라지려면 마감 이벤트가 색인에 반영돼야 한다.
 
+Catalog가 상품 수정본을 준비한 뒤 Auction에서 버전 충돌이 나는 경우는 `sh scripts/run-marketplace-activity-e2e.sh --split-revision-conflict`로 확인한다. 관측값과 보존 기준은 [Catalog 수정본 보존 사양](docs/specs/issue-630-catalog-revision-retention.md)에 기록했다.
+
 ```bash
 SPRING_PROFILES_ACTIVE=local ./backend/gradlew -p backend :runtime:bootRun \
   --args='--bidflow.outbox.fixed-delay-ms=1000'
