@@ -339,9 +339,18 @@ test("seller edits and cancels scheduled auctions, then relists an unsold produc
     const edited = await registerAuction(selling, editedTitle, activitySchedule("13"));
     const cancelled = await registerAuction(selling, cancelledTitle, activitySchedule("13"));
     const scheduled = await (await request.get(endpoint(edited), { headers: requestHeaders(seller) })).json();
+    expect(scheduled).toEqual({
+      title: editedTitle, startingPrice: 10000, startsAt: "2030-01-01T13:10:00Z", endsAt: "2030-01-01T13:30:00Z",
+      version: expect.any(Number), editable: true,
+    });
     const changes = { version: scheduled.version, startingPrice: 17000,
       startsAt: "2030-01-01T13:20:00Z", endsAt: "2030-01-01T13:40:00Z" };
 
+    const invalidTerms = await request.patch(endpoint(edited), {
+      headers: requestHeaders(seller), data: { ...changes, startsAt: null },
+    });
+    expect(invalidTerms.status()).toBe(400);
+    expect(await invalidTerms.json()).toEqual({ code: "INVALID_AUCTION_TERMS" });
     expect((await request.get(endpoint(edited), { headers: requestHeaders(buyer) })).status()).toBe(404);
     expect((await request.patch(endpoint(edited), { headers: requestHeaders(buyer), data: changes })).status()).toBe(404);
     expect((await request.patch(endpoint(edited) + "/cancel", {
@@ -359,7 +368,12 @@ test("seller edits and cancels scheduled auctions, then relists an unsold produc
     await selling.getByLabel("시작 시각 (UTC)").fill("2030-01-01T13:20");
     await selling.getByLabel("마감 시각 (UTC)").fill("2030-01-01T13:40");
     await capture(selling, "02-edit");
-    await selling.getByRole("button", { name: "변경 저장" }).click();
+    const [savedSchedule] = await Promise.all([
+      selling.waitForResponse((response) => response.request().method() === "PATCH"
+        && response.url().endsWith("/me/sales/" + edited)),
+      selling.getByRole("button", { name: "변경 저장" }).click(),
+    ]);
+    expect(savedSchedule.status()).toBe(204);
     await expect(selling).toHaveURL(/\/me\/sales\?state=SCHEDULED$/);
     expect(await publicDetail(edited)).toMatchObject({
       startingPrice: 17000, currentPrice: 17000, startsAt: changes.startsAt, endsAt: changes.endsAt, auctionVersion: scheduled.version + 1,
@@ -390,6 +404,9 @@ test("seller edits and cancels scheduled auctions, then relists an unsold produc
     const editedIds = (await (await request.get(imageEndpoint)).json()).imageIds;
     expect(editedIds).toHaveLength(2);
     expect(editedIds[1]).toBe(originalIds[0]);
+    const product = await request.get(endpoint(edited) + "/product", { headers: requestHeaders(seller) });
+    expect(product.status()).toBe(200);
+    expect(await product.json()).toEqual({ version: scheduled.version + 2, description, imageIds: editedIds });
     const thumbnail = await request.get(imageEndpoint + "/thumbnail", { maxRedirects: 0 });
     const firstImage = await request.get(imageEndpoint + "/" + editedIds[0], { maxRedirects: 0 });
     expect(thumbnail.status()).toBe(307);
@@ -458,7 +475,14 @@ test("seller edits and cancels scheduled auctions, then relists an unsold produc
     expect((await request.get(unsoldTrade, { headers: requestHeaders(seller) })).status()).toBe(404);
     expect((await request.patch(unsoldTrade + "/confirmation", { headers: requestHeaders(seller) })).status()).toBe(404);
     expect((await request.get(endpoint(edited) + "/relist", { headers: requestHeaders(buyer) })).status()).toBe(404);
-    expect((await request.get(endpoint(cancelled) + "/relist", { headers: requestHeaders(seller) })).status()).toBe(409);
+    const blockedRelist = await request.get(endpoint(cancelled) + "/relist", { headers: requestHeaders(seller) });
+    expect(blockedRelist.status()).toBe(409);
+    expect(await blockedRelist.json()).toEqual({ code: "AUCTION_NOT_UNSOLD" });
+    const relist = await request.get(endpoint(edited) + "/relist", { headers: requestHeaders(seller) });
+    expect(relist.status()).toBe(200);
+    expect(await relist.json()).toEqual({
+      title: editedTitle, description, categoryId: "DIGITAL", conditionGrade: "GOOD", imageIds: editedIds,
+    });
     await selling.getByRole("combobox", { name: "경매 상태" }).selectOption("UNSOLD");
     await expect(selling.getByRole("link", { name: editedTitle + " 재등록" })).toBeVisible();
     await selling.getByRole("link", { name: editedTitle + " 재등록" }).click();
@@ -476,7 +500,15 @@ test("seller edits and cancels scheduled auctions, then relists an unsold produc
     expect((await request.post(endpoint(edited) + "/relist/images/" + editedIds[0], {
       headers: requestHeaders(buyer), data: {},
     })).status()).toBe(404);
-    await selling.getByRole("button", { name: "이전 사진 1 가져오기" }).click();
+    const [copied] = await Promise.all([
+      selling.waitForResponse((response) => response.request().method() === "POST"
+        && response.url().endsWith("/me/sales/" + edited + "/relist/images/" + editedIds[0])),
+      selling.getByRole("button", { name: "이전 사진 1 가져오기" }).click(),
+    ]);
+    expect(copied.status()).toBe(200);
+    expect(await copied.json()).toEqual({
+      uploadId: expect.stringMatching(/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/),
+    });
     await expect(selling.getByText("업로드 완료")).toBeVisible({ timeout: 15_000 });
     await capture(selling, "611-relist-photos");
     await selling.getByRole("button", { name: "상품 등록", exact: true }).click();

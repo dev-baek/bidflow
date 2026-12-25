@@ -3,29 +3,37 @@ package com.bidflow.runtime;
 import com.bidflow.adapters.persistence.JdbcSellerAuctions;
 import com.bidflow.adapters.persistence.JdbcSellerAuctions.Result;
 import com.bidflow.application.auction.PublicAuctionProduct;
-import com.bidflow.domain.bid.WonAmount;
 import com.bidflow.application.auction.SellerProductEdit;
 import com.bidflow.application.storage.ObjectStorage;
-import java.util.List;
-import org.springframework.web.bind.annotation.PostMapping;
-import org.springframework.web.bind.annotation.ExceptionHandler;
-import software.amazon.awssdk.core.exception.SdkException;
+import com.bidflow.domain.bid.WonAmount;
+import com.bidflow.runtime.seller.dto.CancelAuctionRequest;
+import com.bidflow.runtime.seller.dto.CopiedImageResponse;
+import com.bidflow.runtime.seller.dto.EditSellerProductRequest;
+import com.bidflow.runtime.seller.dto.RelistAuctionResponse;
+import com.bidflow.runtime.seller.dto.SellerAuctionDetailsResponse;
+import com.bidflow.runtime.seller.dto.SellerAuctionErrorResponse;
+import com.bidflow.runtime.seller.dto.SellerProductDetailsResponse;
+import com.bidflow.runtime.seller.dto.UpdateAuctionRequest;
 import com.fasterxml.jackson.databind.JsonNode;
 import java.security.Principal;
 import java.time.Clock;
 import java.time.Instant;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import org.slf4j.MDC;
 import org.springframework.http.CacheControl;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
+import software.amazon.awssdk.core.exception.SdkException;
 
 @RestController
 @RequestMapping("/api/v1/me/sales/{auctionId}")
@@ -52,12 +60,12 @@ class SellerAuctionController {
         var entry = auctions.find(auctionId, viewer.getName()).orElse(null);
         if (entry == null) return result(Result.NOT_FOUND);
         var auction = entry.auction();
-        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(new Details(entry.title(),
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(new SellerAuctionDetailsResponse(entry.title(),
                 auction.startingPrice(), auction.startsAt(), auction.endsAt(), auction.version(), entry.editableAt(clock.instant())));
     }
 
     @PatchMapping
-    ResponseEntity<?> update(Principal viewer, @PathVariable UUID auctionId, @RequestBody Update request) {
+    ResponseEntity<?> update(Principal viewer, @PathVariable UUID auctionId, @RequestBody UpdateAuctionRequest request) {
         Long version = version(request.version());
         if (version == null) return error(HttpStatus.BAD_REQUEST, "INVALID_AUCTION_VERSION");
         long price;
@@ -72,7 +80,7 @@ class SellerAuctionController {
     }
 
     @PatchMapping("/cancel")
-    ResponseEntity<?> cancel(Principal viewer, @PathVariable UUID auctionId, @RequestBody Cancel request) {
+    ResponseEntity<?> cancel(Principal viewer, @PathVariable UUID auctionId, @RequestBody CancelAuctionRequest request) {
         Long version = version(request.version());
         if (version == null) return error(HttpStatus.BAD_REQUEST, "INVALID_AUCTION_VERSION");
         return result(members.trade(viewer.getName(), () -> auctions.cancel(auctionId, viewer.getName(), version, correlationId())));
@@ -83,16 +91,16 @@ class SellerAuctionController {
         var entry = auctions.find(auctionId, viewer.getName()).orElse(null);
         if (entry == null) return result(Result.NOT_FOUND);
         if (!entry.editableAt(clock.instant())) return result(Result.NOT_EDITABLE);
-        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(new ProductDetails(
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(new SellerProductDetailsResponse(
                 entry.auction().version(), productOf(entry).description(), imageIds(entry)));
     }
 
     @PatchMapping("/product")
-    ResponseEntity<?> editProduct(Principal viewer, @PathVariable UUID auctionId, @RequestBody ProductUpdate request) {
+    ResponseEntity<?> editProduct(Principal viewer, @PathVariable UUID auctionId, @RequestBody EditSellerProductRequest request) {
         Long version = version(request.version());
         if (version == null) return error(HttpStatus.BAD_REQUEST, "INVALID_AUCTION_VERSION");
         return result(productEdits.edit(auctionId, viewer.getName(), version,
-                new SellerProductEdit(request.description(), request.images()), SellerAuctionController::correlationId));
+                request.toEdit(), SellerAuctionController::correlationId));
     }
 
     @GetMapping("/relist")
@@ -102,7 +110,8 @@ class SellerAuctionController {
         if (!entry.unsold()) return error(HttpStatus.CONFLICT, "AUCTION_NOT_UNSOLD");
         var product = productOf(entry);
         return ResponseEntity.ok().cacheControl(CacheControl.noStore())
-                .body(new Relist(entry.title(), product.description(), product.categoryId(), product.conditionGrade(), imageIds(entry)));
+                .body(new RelistAuctionResponse(entry.title(), product.description(), product.categoryId(),
+                        product.conditionGrade(), imageIds(entry)));
     }
 
     @PostMapping("/relist/images/{imageId}")
@@ -122,7 +131,7 @@ class SellerAuctionController {
             if (catalog.isPresent()) catalog.get().copyLegacy(auctionId, seller, photo.objectKey(), upload);
             else storage.copyListingImage(photo.objectKey(), SellerProductEdit.key(seller, upload));
         }
-        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(new CopiedImage(upload));
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(new CopiedImageResponse(upload));
     }
 
     private PublicAuctionProduct productOf(JdbcSellerAuctions.Entry entry) {
@@ -172,16 +181,7 @@ class SellerAuctionController {
         };
     }
 
-    private static ResponseEntity<Error> error(HttpStatus status, String code) {
-        return ResponseEntity.status(status).cacheControl(CacheControl.noStore()).body(new Error(code));
+    private static ResponseEntity<SellerAuctionErrorResponse> error(HttpStatus status, String code) {
+        return ResponseEntity.status(status).cacheControl(CacheControl.noStore()).body(new SellerAuctionErrorResponse(code));
     }
-
-    record Update(JsonNode version, JsonNode startingPrice, Instant startsAt, Instant endsAt) {}
-    record Cancel(JsonNode version) {}
-    record Details(String title, long startingPrice, Instant startsAt, Instant endsAt, long version, boolean editable) {}
-    record ProductUpdate(JsonNode version, String description, List<SellerProductEdit.Image> images) {}
-    record ProductDetails(long version, String description, List<UUID> imageIds) {}
-    record CopiedImage(UUID uploadId) {}
-    record Relist(String title, String description, String categoryId, String conditionGrade, List<UUID> imageIds) {}
-    record Error(String code) {}
 }
