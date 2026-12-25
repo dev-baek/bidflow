@@ -97,7 +97,8 @@ class SellerProductEditHttpTest {
                 .thenReturn(Result.VERSION_MISMATCH);
 
         mvc.perform(edit("2", existingImage())).andExpect(status().isConflict())
-                .andExpect(content().json("{\"code\":\"AUCTION_VERSION_MISMATCH\"}", JsonCompareMode.STRICT));
+                .andExpect(content().json("{\"code\":\"AUCTION_VERSION_MISMATCH\"}", JsonCompareMode.STRICT))
+                .andExpect(OpenApiResponse.documented(PATH));
 
         var order = inOrder(members, catalog, auctions);
         order.verify(members).checkTrade("seller");
