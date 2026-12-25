@@ -103,16 +103,18 @@ class LocalCatalogRegistrationRouteTest {
             mvc.perform(registration().header("Idempotency-Key", "duplicate")).andExpect(status().isBadRequest());
             assertThat(calls.get()).isZero();
             mvc.perform(registration()).andExpect(status().isAccepted()).andExpect(jsonPath("$.state").value("PENDING"))
-                    .andExpect(header().string("Cache-Control", "no-store"));
+                    .andExpect(header().string("Cache-Control", "no-store"))
+                    .andExpect(OpenApiResponse.documented(LISTINGS));
             mvc.perform(get(RECEIPT).principal(() -> "alice").header("Idempotency-Key", "same-key"))
-                    .andExpect(status().isOk());
+                    .andExpect(status().isOk()).andExpect(OpenApiResponse.documented(RECEIPT));
             receiptCode.set(404);
             mvc.perform(get(RECEIPT).principal(() -> "alice").header("Idempotency-Key", "same-key"))
                     .andExpect(status().isNotFound()).andExpect(header().string("Cache-Control", "no-store"));
             mvc.perform(post(UPLOAD).principal(() -> "alice").contentType("application/json").content("{}"))
                     .andExpect(status().isCreated()).andExpect(jsonPath("$.uploadId").value(ID));
             code.set(201);
-            mvc.perform(registration()).andExpect(status().isCreated()).andExpect(jsonPath("$.status").value("SCHEDULED"));
+            mvc.perform(registration()).andExpect(status().isCreated()).andExpect(jsonPath("$.status").value("SCHEDULED"))
+                    .andExpect(OpenApiResponse.documented(LISTINGS));
             code.set(409);
             mvc.perform(registration()).andExpect(status().isConflict());
             code.set(307);

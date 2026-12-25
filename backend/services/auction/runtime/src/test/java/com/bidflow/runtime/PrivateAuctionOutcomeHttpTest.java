@@ -70,8 +70,10 @@ class PrivateAuctionOutcomeHttpTest {
 
         mvc.perform(get(PRIVATE)).andExpect(status().isUnauthorized())
                 .andExpect(header().string(HttpHeaders.CACHE_CONTROL, containsString("no-store")))
-                .andExpect(jsonPath("$.code").value("UNAUTHENTICATED"));
+                .andExpect(jsonPath("$.code").value("UNAUTHENTICATED"))
+                .andExpect(OpenApiResponse.documented("/api/v1/me/auctions/{auctionId}/outcome"));
         mvc.perform(get(PUBLIC)).andExpect(status().isOk())
+                .andExpect(OpenApiResponse.documentedPublic("/api/v1/auctions/{auctionId}"))
                 .andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-store"))
                 .andExpect(jsonPath("$.startsAt").value("2030-01-01T12:20:00Z"))
                 .andExpect(jsonPath("$.serverTime").value("2030-01-01T12:36:00.123456Z"))

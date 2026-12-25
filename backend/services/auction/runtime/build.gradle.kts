@@ -2,6 +2,11 @@ plugins {
     alias(libs.plugins.spring.boot)
 }
 
+tasks.withType<Test>().configureEach {
+    inputs.file(rootProject.projectDir.resolve("../docs/api/bidflow.openapi.json"))
+            .withPathSensitivity(PathSensitivity.RELATIVE)
+}
+
 tasks.register<JavaExec>("replayListingEvent") {
     description = "Dry-run or explicitly replay one local listing-event DLT record without starting Spring"
     classpath = sourceSets["main"].runtimeClasspath

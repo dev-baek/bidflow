@@ -65,13 +65,16 @@ class TradeNotificationHttpTest {
                 """.formatted(AUCTION, SOLD_AT, trade.sellerConfirmedAt());
         mvc.perform(get(detailPath).principal(SELLER))
                 .andExpect(status().isOk()).andExpect(header().string("Cache-Control", "no-store"))
-                .andExpect(content().json(detail, JsonCompareMode.STRICT));
+                .andExpect(content().json(detail, JsonCompareMode.STRICT))
+                .andExpect(OpenApiResponse.documented("/api/v1/me/auctions/{auctionId}/trade"));
         mvc.perform(get("/api/v1/me/trades").principal(SELLER).param("role", "SELLER").param("state", "PENDING"))
                 .andExpect(status().isOk()).andExpect(header().string("Cache-Control", "no-store"))
-                .andExpect(content().json("{\"items\":[" + detail + "],\"nextCursor\":null}", JsonCompareMode.STRICT));
+                .andExpect(content().json("{\"items\":[" + detail + "],\"nextCursor\":null}", JsonCompareMode.STRICT))
+                .andExpect(OpenApiResponse.documented("/api/v1/me/trades"));
         mvc.perform(patch(detailPath + "/confirmation").principal(OUTSIDER))
                 .andExpect(status().isNotFound()).andExpect(header().string("Cache-Control", "no-store"))
-                .andExpect(content().json("{\"code\":\"TRADE_NOT_FOUND\"}", JsonCompareMode.STRICT));
+                .andExpect(content().json("{\"code\":\"TRADE_NOT_FOUND\"}", JsonCompareMode.STRICT))
+                .andExpect(OpenApiResponse.documented("/api/v1/me/auctions/{auctionId}/trade/confirmation"));
         verifyNoInteractions(members);
     }
 
@@ -80,7 +83,7 @@ class TradeNotificationHttpTest {
         var notifications = mock(JdbcAuctionNotifications.class);
         List<JdbcAuctionNotifications.Entry> entries = IntStream.rangeClosed(1, 21)
                 .mapToObj(i -> new JdbcAuctionNotifications.Entry(new UUID(0, i), AUCTION, "Camera", "TRADE_COMPLETED",
-                        SOLD_AT.minusSeconds(i), SOLD_AT, null)).toList();
+                        SOLD_AT.minusSeconds(i), null, null)).toList();
         when(notifications.find("seller", null, null, 21)).thenReturn(entries);
         var last = entries.get(19);
         String cursor = AuctionHistoryCursor.encode(new AuctionHistoryPosition(last.occurredAt(), last.id()));
@@ -93,13 +96,17 @@ class TradeNotificationHttpTest {
         String path = "/api/v1/me/notifications";
         mvc.perform(get(path).principal(SELLER))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.items.length()").value(20))
-                .andExpect(jsonPath("$.nextCursor").value(cursor));
+                .andExpect(jsonPath("$.nextCursor").value(cursor))
+                .andExpect(OpenApiResponse.documented(path));
+        mvc.perform(get(path).principal(SELLER).param("cursor", "!"))
+                .andExpect(status().isBadRequest()).andExpect(OpenApiResponse.documented(path));
         mvc.perform(get(path).principal(SELLER).param("cursor", cursor))
                 .andExpect(status().isOk()).andExpect(header().string("Cache-Control", "no-store"))
                 .andExpect(content().json("""
                         {"items":[{"id":"%s","auctionId":"%s","title":"Camera","kind":"TRADE_COMPLETED",
-                                   "occurredAt":"%s","endsAt":"%s","readAt":null}],"nextCursor":null}
-                        """.formatted(finalEntry.id(), AUCTION, finalEntry.occurredAt(), SOLD_AT), JsonCompareMode.STRICT));
+                                   "occurredAt":"%s","endsAt":null,"readAt":null}],"nextCursor":null}
+                        """.formatted(finalEntry.id(), AUCTION, finalEntry.occurredAt()), JsonCompareMode.STRICT))
+                .andExpect(OpenApiResponse.documented(path));
         mvc.perform(get(path + "/unread").principal(SELLER))
                 .andExpect(status().isOk()).andExpect(content().json("{\"unread\":true}", JsonCompareMode.STRICT));
         mvc.perform(patch(path + "/{id}/read", finalEntry.id()).principal(SELLER)).andExpect(status().isNoContent());

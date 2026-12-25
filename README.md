@@ -88,6 +88,18 @@ Auction의 입찰 접수·결과 API 타입은 [bid/request/dto](backend/service
 
 Catalog의 [등록·업로드 DTO](backend/services/catalog/runtime/src/main/java/com/bidflow/catalog/registration/dto)와 [상품·이미지 DTO](backend/services/catalog/runtime/src/main/java/com/bidflow/catalog/media/dto)는 Catalog 실행 모듈에 둔다. [검색 DTO](backend/services/search/query/src/main/java/com/bidflow/searchquery/web/dto)는 Search의 조회 모듈에 둔다.
 
+## HTTP API 계약
+
+[현행 OpenAPI 명세](docs/api/bidflow.openapi.json)는 공개·회원 API의 Cognito 인증, 출품 접수와 상태 조회, 페이지 커서, 판매·거래·알림 요청과 응답을 다룬다. 이전 계약과 문서는 [2026년 12월 17일 기준본](docs/reference/README.md)에 보관한다.
+
+`make verify`에서 공개 경매 조회와 회원 인증, 출품 `201`·`202` 및 상태 조회, 판매 수정 오류, 거래·알림 응답을 MockMvc의 실제 HTTP 상태와 JSON 본문으로 명세와 대조한다. 해당 비교만 실행하려면 다음 명령을 사용한다.
+
+```sh
+./backend/gradlew -p backend :runtime:unitTest \
+  --tests '*PrivateAuctionOutcomeHttpTest' --tests '*LocalCatalogRegistrationRouteTest' \
+  --tests '*SellerProductEditHttpTest' --tests '*TradeNotificationHttpTest'
+```
+
 ## 로컬 실행
 
 ### 필요 환경
