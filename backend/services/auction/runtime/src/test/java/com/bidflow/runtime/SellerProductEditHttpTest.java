@@ -129,6 +129,17 @@ class SellerProductEditHttpTest {
     }
 
     @Test
+    void nullImageListAndNullImageEntryReturnTheProductEditError() throws Exception {
+        when(auctions.find(AUCTION, "seller")).thenReturn(Optional.of(entry(true, NOW.plusSeconds(60))));
+
+        for (String images : List.of("null", "[null]")) {
+            mvc.perform(edit("2", images)).andExpect(status().isBadRequest())
+                    .andExpect(content().json("{\"code\":\"INVALID_PRODUCT_EDIT\"}", JsonCompareMode.STRICT));
+        }
+        verifyNoInteractions(catalog, storage);
+    }
+
+    @Test
     void catalogFailureDoesNotEnterTheMemberTrade() throws Exception {
         when(auctions.find(AUCTION, "seller")).thenReturn(Optional.of(entry(true, NOW.plusSeconds(60))));
         doThrow(new CatalogPublicAuctionRoute.Unavailable()).when(catalog)
