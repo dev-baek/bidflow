@@ -5,13 +5,11 @@ import {tmpdir} from 'node:os';
 import {join,resolve} from 'node:path';
 import {spawnSync} from 'node:child_process';
 
-test('fixture lifecycle removes its project after success and rejection',async ()=>{
-  let successfulRoot, failedRoot;
-  await withFixture(async root=>{successfulRoot=root;assert.ok(existsSync(root));});
-  assert.equal(existsSync(successfulRoot),false);
-  const failure=new Error('fixture failure');
-  await assert.rejects(withFixture(async root=>{failedRoot=root;throw failure;}),{message:failure.message});
-  assert.equal(existsSync(failedRoot),false);
+test('fixture lifecycle keeps the project available until test teardown', t=>{
+  const root=createFixture(t);
+  writeFileSync(join(root,'settings.gradle'), 'fixture');
+  t.after(()=>assert.equal(existsSync(root),false));
+  assert.equal(readFileSync(join(root,'settings.gradle'),'utf8'),'fixture');
 });
 
 test('fixture diagnostics distinguish timeouts, signals and normal nonzero exits',()=>{
@@ -27,10 +25,10 @@ test('fixture diagnostics distinguish timeouts, signals and normal nonzero exits
   assert.match(messages.join(''),/scenario=tag-filter.*\d+ ms.*exit 1/);
 });
 
-async function withFixture(run){
+function createFixture(t){
   const root=mkdtempSync(join(tmpdir(),'bidflow-strict-gradle.'));
-  try{return await run(root);}
-  finally{rmSync(root,{recursive:true,force:true});}
+  t.after(()=>rmSync(root,{recursive:true,force:true}));
+  return root;
 }
 
 function runGradle(args,diagnostic,spawn=spawnSync){
@@ -49,7 +47,8 @@ function runGradle(args,diagnostic,spawn=spawnSync){
   return {...result,output};
 }
 
-test('strict integration uses real Gradle results and rejects skip, empty, missing, filtered and stale execution', {timeout:600000}, t=>withFixture(async root=>{
+test('strict integration uses real Gradle results and rejects skip, empty, missing, filtered and stale execution', {timeout:600000}, async t=>{
+  const root=createFixture(t);
   const modules=['domain','application','event-contract','adapters','runtime','search-runtime','search-query','catalog-runtime','listing-io'];
   writeFileSync(join(root,'settings.gradle'),`rootProject.name='strict-fixture'\ninclude ${modules.map(m=>`'${m}'`).join(',')}`);
   const guard='backend/gradle/strict-integration.gradle';
@@ -83,6 +82,7 @@ project(':adapters').tasks.named('test') {
     writeFileSync(join(dir,'FixtureTest.java'),`class FixtureTest {${body}}`);}}
   let invocation=0;
   function run(mode='normal',flags=['-Pbidflow.strictIntegration=true'],target='check'){
+    assert.ok(existsSync(join(root,'settings.gradle')),`Gradle fixture is missing before scenario=${mode} (${target})`);
     sources(mode);
     return runGradle(['-p',root,target,'--console=plain',`-Pscenario=${mode}`,...flags],
       summary=>t.diagnostic(`#${++invocation} ${summary}`));
@@ -105,4 +105,4 @@ project(':adapters').tasks.named('test') {
     for(const flags of [[],['-Pbidflow.strictIntegration=false']]){const r=run('disabled',flags);assert.equal(r.status,0,r.output);assert.doesNotMatch(r.output,/STRICT_INTEGRATION_COMPLETE/);}
     const r=run('disabled',[],'unitTest');assert.equal(r.status,0,r.output);
   });
-}));
+});
