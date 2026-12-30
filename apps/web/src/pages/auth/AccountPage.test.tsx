@@ -10,7 +10,8 @@ afterEach(() => { cleanup(); vi.useRealTimers(); });
 
 function setup(path: string, account = vi.fn(async (action: AccountAction): Promise<AccountResult> => {
   if (action.kind === "signup") return { kind: "verify" };
-  if (action.kind === "resend" || action.kind === "request-reset") return { kind: "code-sent" };
+  if (action.kind === "resend") return { kind: "code-sent" };
+  if (action.kind === "request-reset") return { kind: "reset-requested" };
   return { kind: "complete" };
 })) {
   const native = { signIn: vi.fn(), clear: vi.fn(), account };
@@ -70,9 +71,11 @@ it("supports direct verification and resend cooldown without duplicate submissio
 
 it("requests and confirms password reset using an email and new password, not sign-in", async () => {
   const { account, native } = setup("/auth/reset-password");
+  expect(screen.queryByRole("button", { name: "이미 인증번호가 있어요" })).not.toBeInTheDocument();
   fill("이메일", "member@example.test");
   click("인증번호 요청");
   await waitFor(() => expect(screen.getByLabelText("새 비밀번호")).toBeVisible());
+  expect(screen.getByText(/복구할 수 있는 계정이라면/)).toHaveTextContent("가장 최근에 받은 번호");
   fill("인증번호", "123456");
   fill("새 비밀번호", "New123!pass");
   fill("비밀번호 확인", "New123!pass");
@@ -100,14 +103,26 @@ it("ignores a late result after leaving the form and prevents a new login until 
   expect(screen.getByLabelText("session")).toHaveTextContent("anonymous");
 });
 
-it("allows entering an already received code after a reset request response is lost", async () => {
+it("requires a new request when a reset request response is lost", async () => {
   const account = vi.fn(async (): Promise<AccountResult> => ({ kind: "error", message: "요청 결과를 확인할 수 없습니다." }));
   setup("/auth/reset-password", account);
   fill("이메일", "member@example.test");
   click("인증번호 요청");
   expect(await screen.findByRole("alert")).toHaveTextContent("요청 결과를 확인할 수 없습니다.");
-  click("이미 인증번호가 있어요");
-  expect(screen.getByLabelText("인증번호")).toBeVisible();
-  expect(screen.getByLabelText("새 비밀번호")).toBeVisible();
-  expect(account).toHaveBeenCalledTimes(1);
+  expect(screen.queryByLabelText("인증번호")).not.toBeInTheDocument();
+  expect(screen.queryByLabelText("새 비밀번호")).not.toBeInTheDocument();
+  click("인증번호 요청");
+  await waitFor(() => expect(account).toHaveBeenCalledTimes(2));
+});
+
+it("clears the previous code when requesting another recovery code", async () => {
+  vi.useFakeTimers();
+  setup("/auth/reset-password");
+  fill("이메일", "member@example.test");
+  await act(async () => click("인증번호 요청"));
+  fill("인증번호", "123456");
+  vi.setSystemTime(Date.now() + 30_000);
+  await act(async () => vi.advanceTimersByTimeAsync(1_000));
+  await act(async () => click("인증번호 재전송"));
+  expect(screen.getByLabelText("인증번호")).toHaveValue("");
 });

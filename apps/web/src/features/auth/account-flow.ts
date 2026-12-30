@@ -4,7 +4,7 @@ export type AccountAction =
   | { kind: "resend" | "request-reset"; email: string }
   | { kind: "confirm-reset"; email: string; code: string; password: string };
 export type AccountResult =
-  | { kind: "verify" | "code-sent" | "complete" }
+  | { kind: "verify" | "code-sent" | "reset-requested" | "complete" }
   | { kind: "error"; message: string };
 export type AccountHint = { email: string; purpose: "verify" | "reset"; resendAt: number };
 
@@ -30,13 +30,15 @@ export function signupResult(complete: boolean, step: string): AccountResult {
 }
 
 export function resetResult(step: string): AccountResult {
-  if (step === "CONFIRM_RESET_PASSWORD_WITH_CODE") return { kind: "code-sent" };
+  if (step === "CONFIRM_RESET_PASSWORD_WITH_CODE") return { kind: "reset-requested" };
   return step === "DONE" ? { kind: "complete" } : unsupported();
 }
 
 export function accountError(action: AccountAction["kind"], error: unknown): AccountResult {
   const name = typeof error === "object" && error !== null && "name" in error ? error.name : "";
-  if (action === "request-reset" && name === "UserNotFoundException") return { kind: "code-sent" };
+  // Cognito can simulate delivery or reject a request when the account cannot receive a recovery code.
+  if (action === "request-reset" && (name === "UserNotFoundException" || name === "InvalidParameterException"))
+    return { kind: "reset-requested" };
   if (name === "CodeMismatchException" || name === "ExpiredCodeException")
     return { kind: "error", message: "인증번호가 올바르지 않거나 만료되었습니다. 확인하거나 다시 요청하세요." };
   if (name === "InvalidPasswordException" || name === "PasswordHistoryPolicyViolationException")

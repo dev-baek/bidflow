@@ -73,9 +73,14 @@ export function AccountPage({ mode }: { mode: Mode }) {
         return;
       }
       if (result.kind === "code-sent") {
-        remember(mode === "verify" ? "verify" : "reset", true);
-        if (mode === "reset") setResetCode(true);
-        setNotice("입력한 이메일로 인증번호가 발송되었는지 확인해 주세요.");
+        remember("verify", true);
+        setNotice("이메일로 받은 인증번호를 확인해 주세요.");
+        return;
+      }
+      if (result.kind === "reset-requested") {
+        remember("reset", true);
+        setResetCode(true);
+        setNotice("복구할 수 있는 계정이라면 입력한 이메일로 인증번호가 발송됩니다. 가장 최근에 받은 번호를 입력해 주세요.");
         return;
       }
       rememberAccount({ email: action.email, purpose: mode === "reset" ? "reset" : "verify", resendAt: 0 });
@@ -110,7 +115,7 @@ export function AccountPage({ mode }: { mode: Mode }) {
     <p className="auth-panel__intro">{mode === "signup" ? "이메일로 가입하고 인증을 완료하세요."
       : mode === "verify" ? "이메일로 받은 인증번호를 입력하세요." : "이메일 인증 후 새 비밀번호를 설정하세요."}</p>
     {error && <div ref={errorPanel} tabIndex={-1}><StatusMessage kind="error">{error}</StatusMessage></div>}
-    {notice && <StatusMessage kind="success">{notice}</StatusMessage>}
+    {notice && <StatusMessage kind={mode === "reset" ? "info" : "success"}>{notice}</StatusMessage>}
     {nativeBusy && <StatusMessage kind="loading">인증 요청을 처리하고 있습니다.</StatusMessage>}
     <form ref={form} className="auth-form" aria-label={titles[mode]} noValidate onSubmit={submit}>
       <Field id="account-email" label="이메일" error={errors.email}>
@@ -137,9 +142,6 @@ export function AccountPage({ mode }: { mode: Mode }) {
       {codeVisible && <Button variant="secondary" disabled={nativeBusy || remaining > 0} onClick={resend}>
         인증번호 재전송{remaining > 0 ? ` (${remaining}초)` : ""}
       </Button>}
-      {mode === "reset" && !resetCode && <Button variant="ghost" disabled={nativeBusy} onClick={() => {
-        if (validate({ email: validateEmail(email) })) setResetCode(true);
-      }}>이미 인증번호가 있어요</Button>}
       {mode === "reset" && resetCode && <Button variant="ghost" disabled={nativeBusy} onClick={() => {
         setResetCode(false); setCode(""); setPassword(""); setConfirmation(""); setErrors({}); setError(""); setNotice("");
       }}>이메일 수정</Button>}
