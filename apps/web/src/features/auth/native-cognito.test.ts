@@ -29,7 +29,7 @@ it("uses public signup, confirmation, resend and recovery operations without aut
   expect(sdk.resendSignUpCode).toHaveBeenCalledWith({ username: email });
   expect(await native.account({ kind: "verify", email, code: "123456" })).toEqual({ kind: "complete" });
   expect(sdk.confirmSignUp).toHaveBeenCalledWith({ username: email, confirmationCode: "123456" });
-  expect(await native.account({ kind: "request-reset", email })).toEqual({ kind: "code-sent" });
+  expect(await native.account({ kind: "request-reset", email })).toEqual({ kind: "reset-requested" });
   expect(sdk.resetPassword).toHaveBeenCalledWith({ username: email });
   expect(await native.account({ kind: "confirm-reset", email, code: "123456", password: "new pass" })).toEqual({ kind: "complete" });
   expect(sdk.confirmResetPassword).toHaveBeenCalledWith({ username: email, confirmationCode: "123456", newPassword: "new pass" });

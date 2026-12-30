@@ -1,6 +1,7 @@
 export type FeedbackTone = "neutral" | "info" | "success" | "warning" | "error";
 
 const statusTones = {
+  info: "info",
   loading: "info",
   empty: "neutral",
   success: "success",

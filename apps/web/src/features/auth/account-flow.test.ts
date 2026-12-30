@@ -16,7 +16,7 @@ describe("account form and Cognito result policy", () => {
     expect(signupResult(true, "DONE")).toEqual({ kind: "complete" });
     expect(signupResult(false, "DONE")).toMatchObject({ kind: "error" });
     expect(signupResult(true, "COMPLETE_AUTO_SIGN_IN")).toMatchObject({ kind: "error" });
-    expect(resetResult("CONFIRM_RESET_PASSWORD_WITH_CODE")).toEqual({ kind: "code-sent" });
+    expect(resetResult("CONFIRM_RESET_PASSWORD_WITH_CODE")).toEqual({ kind: "reset-requested" });
     expect(resetResult("DONE")).toEqual({ kind: "complete" });
   });
 
@@ -24,7 +24,11 @@ describe("account form and Cognito result policy", () => {
     const sensitive = "raw secret";
     expect(accountError("signup", { name: "UsernameExistsException", message: sensitive }))
       .toEqual(accountError("signup", new Error(sensitive)));
-    expect(accountError("request-reset", { name: "UserNotFoundException", message: sensitive })).toEqual({ kind: "code-sent" });
+    for (const name of ["UserNotFoundException", "InvalidParameterException"]) {
+      expect(accountError("request-reset", { name, message: sensitive }))
+        .toEqual(resetResult("CONFIRM_RESET_PASSWORD_WITH_CODE"));
+    }
+    expect(accountError("request-reset", { name: "LimitExceededException" })).toMatchObject({ kind: "error" });
     expect(accountError("verify", { name: "CodeMismatchException", message: sensitive })).toMatchObject({ kind: "error", message: expect.stringContaining("인증번호") });
     expect(JSON.stringify(accountError("confirm-reset", new Error(sensitive)))).not.toContain(sensitive);
   });
